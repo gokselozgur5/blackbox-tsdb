@@ -21,3 +21,46 @@ General-purpose networked time-series databases exceed embedded memory budgets a
 | `blackbox-segment` | Immutable `.seg` file layout, sparse min-max time index, and bounds-checked zero-copy `mmap` block readers | `v0.3.0` |
 | `blackbox-engine` | Write path orchestration, bounded active head buffers, segment sealing, and ring-buffer retention compaction | `v0.3.0` - `v0.4.0` |
 | `blackbox-cli` | Offline `.wal` / `.seg` frame inspector, integrity verifier, and deterministic multi-channel telemetry replay tool | `v0.4.0` |
+
+## Storage Pipeline
+
+```mermaid
+flowchart LR
+    Ingest["Telemetry Stream (10 kHz IMU / CAN / CoT)"] --> WAL["Append-Only WAL (CRC32C Framed)"]
+    WAL --> Head["Bounded In-Memory Head Chunk"]
+    Head --> Codec["Delta-of-Delta + Gorilla-XOR Encoder"]
+    Codec --> Seg["Immutable Segment (.seg + Sparse Index)"]
+    Seg --> Query["Zero-Copy mmap Range Scan & k-Way Replay"]
+```
+
+Every ingested sample is persisted to the active WAL frame before entering the in-memory head chunk so crash recovery replays uncommitted samples deterministically.
+
+## Binary Framing & Compression Model
+
+### 1. Write-Ahead Log Frame
+
+```text
++------------+---------+----------------+-----------+-------------------+
+| CRC32C (4) | len (2) | channel_id (4) | t_ns (8)  | payload (N bytes) |
++------------+---------+----------------+-----------+-------------------+
+```
+
+All integer headers are little-endian, and `CRC32C` covers `len | channel_id | t_ns | payload` to detect torn tail writes and media bit rot.
+
+### 2. Timestamp Delta-of-Delta Packing
+
+Monotonic nanosecond timestamps `t_n` within a block are encoded relative to block header `t_0` and initial delta `d_1 = t_1 - t_0` via `D_n = (t_n - t_{n-1}) - (t_{n-1} - t_{n-2})`:
+
+| Range of `D_n` | Bit Tag | Payload Bits | Total Bits |
+| --- | --- | --- | --- |
+| `D_n == 0` | `0` | `0` | `1` |
+| `[-63, 64]` | `10` | `7` | `9` |
+| `[-255, 256]` | `110` | `9` | `12` |
+| `[-2047, 2048]` | `1110` | `12` | `16` |
+| Full `i64` fallback | `1111` | `64` | `68` |
+
+### 3. IEEE-754 Gorilla-XOR Windowing
+
+Each `f64` sample is mapped to raw bits (`u64::to_bits`) and XORed against the preceding sample `X_n = V_n ^ V_{n-1}`.
+
+If `X_n == 0`, a single `0` bit is written; otherwise `10` reuses the previous leading/trailing zero window, while `11` emits a 5-bit leading-zero count, 6-bit meaningful bit length, and the significant XOR slice.
