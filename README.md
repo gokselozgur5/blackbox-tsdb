@@ -64,3 +64,35 @@ Monotonic nanosecond timestamps `t_n` within a block are encoded relative to blo
 Each `f64` sample is mapped to raw bits (`u64::to_bits`) and XORed against the preceding sample `X_n = V_n ^ V_{n-1}`.
 
 If `X_n == 0`, a single `0` bit is written; otherwise `10` reuses the previous leading/trailing zero window, while `11` emits a 5-bit leading-zero count, 6-bit meaningful bit length, and the significant XOR slice.
+
+## Durability & Design Invariants
+
+| Invariant | Specification Contract |
+| --- | --- |
+| Deterministic Torn-Tail Truncation | Recovery scans WAL frames sequentially and truncates cleanly at the first incomplete header or CRC32C mismatch at the log tail. |
+| Mid-Log Corruption Refusal | Checksum mismatch followed by valid downstream frame bytes surfaces an explicit corruption error instead of silently dropping history. |
+| Lossless IEEE-754 Round-Trip | Decompression restores bit-exact 64-bit IEEE-754 values, preserving `-0.0`, subnormals, `+/-Infinity`, and `NaN` bit payloads. |
+| Bounded-Memory Ingestion | Active head chunk capacities and segment flush thresholds remain strictly bounded under sustained `10 kHz` sensor bursts. |
+| Bounds-Checked Zero-Copy Reads | Memory-mapped `.seg` readers verify magic headers, block bounds, and CRC32C digests prior to yielding zero-allocation slice cursors. |
+| Zero External DB Dependencies | Storage, indexing, and replay execute entirely in-process without external database daemons or C runtime dependencies. |
+
+## Performance & Efficiency Targets
+
+| Dimension | Design Target |
+| --- | --- |
+| Periodic Telemetry Footprint (`100 Hz` - `10 kHz`) | `<= 2.5 bytes/sample` combined (`t_ns` + `f64`) on steady periodic channels |
+| Single-Thread Ingestion Throughput | `>= 1,000,000 samples/sec` across buffered WAL append and head chunk encoding |
+| Sealed Segment Range Scan | `0` heap allocations per yielded sample after iterator setup |
+
+## Milestone Roadmap
+
+| Milestone | Planned Deliverables |
+| --- | --- |
+| `v0.1.0` Crash-Safe WAL & Segment Framing | CRC32C framed append-only write-ahead log, torn-write recovery, and monotonic channel catalog |
+| `v0.2.0` Gorilla-XOR & Delta-of-Delta Codec | Bit-packed delta-of-delta nanosecond timestamps and IEEE-754 XOR floating-point block compression |
+| `v0.3.0` Immutable Segments & Zero-Copy Queries | Sealed segment layout, sparse min-max time index, and zero-allocation time-range scan iterators |
+| `v0.4.0` Deterministic Telemetry Replay & CLI | Multi-channel k-way merge replay cursor, ring-buffer retention compaction, and inspection CLI |
+
+## License
+
+Released under the [MIT License](LICENSE).
