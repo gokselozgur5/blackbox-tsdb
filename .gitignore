@@ -1,0 +1,10 @@
+# Rust build outputs
+/target
+
+# Storage engine test and runtime artifacts
+*.wal
+*.seg
+*.idx
+
+# OS metadata
+.DS_Store
