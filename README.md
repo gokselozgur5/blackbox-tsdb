@@ -4,6 +4,15 @@ Crash-safe embedded time-series storage engine specification for high-rate robot
 
 > **Status:** Pre-implementation architecture specification. All workspace crates listed below define the planned storage engine boundary starting with `v0.1.0`.
 
+## Specification Documents
+
+| Document | Scope |
+| --- | --- |
+| [`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md) | Functional storage/query contracts (`REQ-001`..`REQ-012`), non-goals, durability, IEEE-754 fidelity, and resource budgets (`REQ-013`..`REQ-022`) |
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Acyclic workspace crate DAG, ownership boundaries, little-endian `.wal`/`.seg` headers, and locked core Rust traits |
+| [`docs/VERIFICATION.md`](docs/VERIFICATION.md) | Torn-write truncation, `CRC32C` bit-rot refusal, `NaN`/subnormal round-trip invariants, fault-injected I/O rules, and CI gates |
+| [`docs/ROADMAP.md`](docs/ROADMAP.md) | Eight-milestone delivery sequence (`v0.1.0`..`v1.0.0`), crate mapping, and objective Definition of Done criteria |
+
 ## Architectural Scope
 
 Autonomous airframes and field robotics platforms emit continuous `1 Hz` to `10 kHz` sensor streams across IMU inertial samples, CAN-bus actuators, GNSS kinematics, and Cursor-on-Target (CoT) state frames.
@@ -21,6 +30,9 @@ General-purpose networked time-series databases exceed embedded memory budgets a
 | `blackbox-segment` | Immutable `.seg` file layout, sparse min-max time index, and bounds-checked zero-copy `mmap` block readers | `v0.3.0` |
 | `blackbox-engine` | Write path orchestration, bounded active head buffers, segment sealing, and ring-buffer retention compaction | `v0.3.0` - `v0.4.0` |
 | `blackbox-cli` | Offline `.wal` / `.seg` frame inspector, integrity verifier, and deterministic multi-channel telemetry replay tool | `v0.4.0` |
+| `blackbox-index` | Bitmap-compressed series tag inverted index and `key=value` / set-membership label matchers | `v0.5.0` |
+| `blackbox-query` | Vectorized columnar rollups, LTTB visual downsampling, and multi-rate telemetry `ASOF` joins | `v0.6.0` |
+| `blackbox-bridge` | Robotics `MCAP` / `CSV` import-export adapters and framed TCP telemetry ingestion daemon | `v0.7.0` |
 
 ## Storage Pipeline
 
@@ -92,6 +104,10 @@ If `X_n == 0`, a single `0` bit is written; otherwise `10` reuses the previous l
 | `v0.2.0` Gorilla-XOR & Delta-of-Delta Codec | Bit-packed delta-of-delta nanosecond timestamps and IEEE-754 XOR floating-point block compression |
 | `v0.3.0` Immutable Segments & Zero-Copy Queries | Sealed segment layout, sparse min-max time index, and zero-allocation time-range scan iterators |
 | `v0.4.0` Deterministic Telemetry Replay & CLI | Multi-channel k-way merge replay cursor, ring-buffer retention compaction, and inspection CLI |
+| `v0.5.0` Tag Inverted Index & Multi-Level LSM Compaction | Bitmap-compressed series tag index, label matchers, background segment compaction, and tombstone retention |
+| `v0.6.0` Vectorized Aggregation, LTTB Downsampling & ASOF Joins | Zero-copy columnar rollups, Largest-Triangle-Three-Buckets visual downsampling, and multi-rate telemetry ASOF alignment |
+| `v0.7.0` MCAP/CSV Bridges, Ingestion Daemon & Trace Explorer | Robotics MCAP/CSV import-export, framed TCP telemetry ingestion server, and TUI/WASM oscilloscope explorer |
+| `v1.0.0` Fault-Injected Crash Proofs, Fuzzing & Production Release | Simulated power-loss fsync fault injection, bit-flip corruption fuzzing, format stability freeze, and 1.0 release |
 
 ## License
 
