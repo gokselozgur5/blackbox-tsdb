@@ -28,3 +28,18 @@
 - **No In-Place Block Mutation:** Sealed `.seg` blocks are strictly write-once; retention and compaction operate exclusively by creating new segments or unlinking expired files.
 
 - **No External Runtime Daemons:** All storage, indexing, and recovery logic executes in-process in Rust without external C/C++ database libraries.
+
+## 3. Durability, Bit-Exactness & Resource Budgets (`REQ-013` .. `REQ-022`)
+
+| ID | Category | Non-Functional Invariant & Budget | Verification Gate |
+| --- | --- | --- | --- |
+| `REQ-013` | Fsync Discipline | Support configurable immediate `fsync` and bounded-interval group commit policies on active `.wal` descriptors. | Fault-injected power-loss suite |
+| `REQ-014` | Torn-Tail Recovery | Truncate incomplete tail headers or tail `CRC32C` mismatches deterministically to the last valid frame boundary. | Byte-by-byte tail truncation matrix |
+| `REQ-015` | Bit-Rot Refusal | Return `StorageError::CorruptFrame` when a checksum mismatch precedes valid downstream bytes instead of dropping data. | Mid-file single-bit flip test |
+| `REQ-016` | Atomic Segment Seal | Write `.seg.tmp`, `fsync` file data, atomically `rename` to `.seg`, and `fsync` the parent directory before advancing WAL checkpoints. | Crash-between-syscalls replay test |
+| `REQ-017` | IEEE-754 Fidelity | Preserve bit-exact `u64` payloads (`f64::to_bits`) across `-0.0`, subnormals, `+/-Infinity`, and distinct `NaN` patterns. | Exhaustive IEEE-754 edge corpus |
+| `REQ-018` | Timestamp Ordering | Enforce monotonic `i64` nanosecond progression per series block and return `StorageError::OutOfOrderTimestamp` on violation. | Monotonic boundary unit tests |
+| `REQ-019` | Memory Ceiling | Bound active in-memory head buffers and flush queues to a configurable ceiling (`<= 16 MiB` default across `256` channels). | Sustained `10 kHz` soak benchmark |
+| `REQ-020` | Zero-Copy Scans | Guarantee `0` per-sample heap allocations during sealed `.seg` range iteration after cursor construction. | Custom allocator counting harness |
+| `REQ-021` | Storage Density | Achieve `<= 2.5 bytes/sample` combined (`t_ns` + `f64`) on periodic `100 Hz` to `10 kHz` inertial and actuator streams. | Corpus compression ratio gate |
+| `REQ-022` | Throughput & Latency | Sustain `>= 1,000,000 samples/sec` buffered single-thread ingestion and `< 1.0 ms` p99 latency for indexed `10k`-sample scans. | Criterion regression benchmark |
