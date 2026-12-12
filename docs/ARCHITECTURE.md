@@ -34,3 +34,50 @@ flowchart TD
 | `blackbox-query` | Multi-channel `k`-way replay cursors, vectorized columnar rollups, LTTB downsampling, and `ASOF` joins. | Must treat segments as read-only snapshots without mutating storage state. |
 | `blackbox-bridge` | External format adapters (`MCAP`, `CSV`) and framed TCP ingestion transport. | Must ingest exclusively through `blackbox-engine` public write APIs. |
 | `blackbox-cli` | Command-line argument parsing, offline `.wal`/`.seg` diagnostics, and trace inspection entrypoints. | Must contain zero core storage or compression algorithms. |
+
+## 3. Little-Endian Binary Framing Schema
+
+| Structure | Byte Size | Little-Endian Layout & `CRC32C` Coverage |
+| --- | --- | --- |
+| `.wal` Header | `16 B` | `magic: *b"BWAL" (0..4)`, `version: u16 (4..6)`, `flags: u16 (6..8)`, `created_ns: i64 (8..16)` |
+| `.wal` Frame | `18+N B` | `crc32c: u32 (0..4 over 4..18+N)`, `len: u16 (4..6)`, `series_id: u32 (6..10)`, `t_ns: i64 (10..18)`, `payload (18..18+N)` |
+| `.seg` Header | `32 B` | `magic: *b"BSEG" (0..4)`, `ver: u16`, `flags: u16`, `min_t_ns: i64`, `max_t_ns: i64`, `blocks: u32`, `hdr_crc32c: u32` |
+| `.seg` Block | `16+M B` | `block_crc32c: u32 (0..4)`, `series_id: u32 (4..8)`, `samples: u32 (8..12)`, `bit_len: u32 (12..16)`, `bitstream (16..16+M)` |
+| `.seg` Index & Footer | `32*K+16 B` | `K` entries of `(series_id, count, min_t_ns, max_t_ns, offset, len)` followed by `(index_offset: u64, idx_crc32c: u32, *b"GESB")` |
+
+## 4. Locked Core Rust Types & Trait Contracts
+
+```rust
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SeriesId(pub u32);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sample { pub t_ns: i64, pub value: f64 }
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum StorageError {
+    Io(std::io::ErrorKind),
+    InvalidMagic,
+    UnsupportedVersion(u16),
+    CorruptFrame { offset: u64, expected_crc: u32, actual_crc: u32 },
+    OutOfOrderTimestamp { series: SeriesId, prev_ns: i64, got_ns: i64 },
+    BoundsViolation { offset: u64, len: usize },
+}
+
+pub trait BitWriter {
+    fn write_bit(&mut self, bit: bool);
+    fn write_bits(&mut self, value: u64, bit_len: u8);
+    fn finish(self) -> Vec<u8>;
+}
+
+pub trait BitReader<'a> {
+    fn read_bit(&mut self) -> Result<bool, StorageError>;
+    fn read_bits(&mut self, bit_len: u8) -> Result<u64, StorageError>;
+}
+
+pub trait SegmentReader {
+    type Iter<'a>: Iterator<Item = Result<Sample, StorageError>> where Self: 'a;
+    fn scan_series(&self, series: SeriesId, start_ns: i64, end_ns: i64) -> Result<Self::Iter<'_>, StorageError>;
+}
+```
