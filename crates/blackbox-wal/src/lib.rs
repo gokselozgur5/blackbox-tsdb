@@ -2,4 +2,4 @@
 
 mod types;
 
-pub use types::{Sample, SeriesId};
+pub use types::{Sample, SeriesId, StorageError};
