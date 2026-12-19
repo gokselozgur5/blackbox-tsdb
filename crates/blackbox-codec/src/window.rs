@@ -1,14 +1,34 @@
 use crate::{BitWriter, VecBitWriter, WriteError};
 
 /// An in-memory Gorilla encoder for raw IEEE-754 binary64 bits.
+///
+/// Fields are written most significant bit first. The first value occupies
+/// 64 bits without a tag. Later records encode the XOR with the previous value.
+///
+/// | Tag | Remaining fields |
+/// | --- | --- |
+/// | `0` | None. The raw bits repeat. |
+/// | `10` | XOR payload across the entire previous window. |
+/// | `11` | Five-bit leading zero count, six-bit payload width, then XOR payload. |
+///
+/// A window is the bit range between its leading and trailing zeros. A fresh
+/// window clamps its leading zero count to 31 and uses the exact trailing zero
+/// count. Its payload width is 64 minus those two counts and is encoded as zero
+/// when it equals 64. A nonzero XOR reuses the previous window when all of its
+/// set bits fit. Reuse and repetition leave the previous window intact.
 #[derive(Debug, Default)]
 pub struct XorEncoder {
     writer: VecBitWriter,
     previous: Option<u64>,
     window: Option<(u8, u8)>,
 }
+
 impl XorEncoder {
-    /// Append a value, preserving the stream and encoder state on error.
+    /// Append the raw bits of a value, preserving the stream and state on error.
+    ///
+    /// # Errors
+    ///
+    /// Returns a write error if the record cannot fit or allocation fails.
     pub fn push(&mut self, bits: u64) -> Result<(), WriteError> {
         let mut window = self.window;
         let fields = match self.previous.map(|previous| previous ^ bits) {
@@ -36,10 +56,12 @@ impl XorEncoder {
         self.window = window;
         Ok(())
     }
+
     /// Return the number of encoded bits, excluding padding.
     pub fn bit_len(&self) -> usize {
         self.writer.bit_len()
     }
+
     /// Consume the encoder and return the bytes, with zero padding.
     pub fn finish(self) -> Vec<u8> {
         self.writer.finish()
