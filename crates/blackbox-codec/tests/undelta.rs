@@ -1,4 +1,4 @@
-use blackbox_codec::{DeltaDecoder, StorageError, UndeltaError};
+use blackbox_codec::{DeltaDecoder, DeltaEncoder, StorageError, UndeltaError};
 
 #[test]
 fn decreasing_timestamp_leaves_record_unconsumed() {
@@ -86,4 +86,25 @@ fn rejects_delta_overflow_even_if_timestamp_would_fit() {
             Err(UndeltaError::ArithmeticOverflow)
         );
     }
+}
+
+#[test]
+fn interoperates_with_encoder_across_compact_tiers_and_signed_escapes() {
+    let deltas = [64, 1, 66, 322, 67, 324, 2372, 325, 2374, 326, 0, i64::MAX];
+    let mut timestamps = vec![i64::MIN];
+    for delta in deltas {
+        timestamps.push(timestamps.last().unwrap() + delta);
+    }
+
+    let mut encoder = DeltaEncoder::default();
+    for &timestamp in &timestamps {
+        encoder.push(timestamp).unwrap();
+    }
+    let valid_bits = encoder.bit_len();
+    let bytes = encoder.finish();
+    let mut decoder = DeltaDecoder::new(&bytes, valid_bits).unwrap();
+    for timestamp in timestamps {
+        assert_eq!(decoder.next_timestamp(), Ok(Some(timestamp)));
+    }
+    assert_eq!(decoder.next_timestamp(), Ok(None));
 }
