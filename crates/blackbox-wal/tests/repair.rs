@@ -14,6 +14,8 @@ struct MemoryWal {
     bytes: Vec<u8>,
     truncates: usize,
     syncs: usize,
+    fail_sync: bool,
+    fail_truncate: bool,
     reads: usize,
     fail_read_at: Option<usize>,
     replacement_at_revalidation: Option<Vec<u8>>,
@@ -35,12 +37,18 @@ impl RepairIo for MemoryWal {
 
     fn truncate(&mut self, len: u64) -> io::Result<()> {
         self.truncates += 1;
+        if self.fail_truncate {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
         self.bytes.truncate(len as usize);
         Ok(())
     }
 
     fn sync(&mut self) -> io::Result<()> {
         self.syncs += 1;
+        if self.fail_sync {
+            return Err(io::ErrorKind::WriteZero.into());
+        }
         Ok(())
     }
 }
@@ -130,4 +138,44 @@ fn repairs_terminal_checksum_damage() {
     );
     assert_eq!(plan.apply().unwrap(), prefix);
     assert_eq!((wal.truncates, wal.syncs), (1, 1));
+}
+
+#[test]
+fn propagates_truncate_sync_and_readback_failures() {
+    let prefix = [HEADER.as_slice(), &A].concat();
+    let original = [prefix.as_slice(), &B[..10]].concat();
+    for (expected, syncs) in [
+        (io::ErrorKind::PermissionDenied, 0),
+        (io::ErrorKind::WriteZero, 1),
+        (io::ErrorKind::Interrupted, 1),
+    ] {
+        let mut wal = MemoryWal {
+            bytes: original.clone(),
+            fail_truncate: expected == io::ErrorKind::PermissionDenied,
+            fail_sync: expected == io::ErrorKind::WriteZero,
+            fail_read_at: (expected == io::ErrorKind::Interrupted).then_some(3),
+            ..MemoryWal::default()
+        };
+        assert_eq!(
+            plan_repair(&mut wal).unwrap().apply(),
+            Err(RepairError::Io(expected))
+        );
+        assert_eq!((wal.truncates, wal.syncs), (1, syncs));
+        assert_eq!(
+            wal.reads,
+            if expected == io::ErrorKind::Interrupted {
+                3
+            } else {
+                2
+            }
+        );
+        assert_eq!(
+            wal.bytes,
+            if syncs == 0 {
+                &original[..]
+            } else {
+                &prefix[..]
+            }
+        );
+    }
 }
