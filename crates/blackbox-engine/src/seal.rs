@@ -1,8 +1,22 @@
 use blackbox_segment::footer::{SegmentError, SegmentView};
 use std::io::{self, Write};
 
+/// The result of comparing the destination with the complete expected image.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Destination {
+    Missing,
+    Identical,
+    Different,
+}
+
 /// Storage for one stable segment destination in a private directory.
+///
+/// The caller must exclude other writers for the entire publication attempt.
+/// The destination may only contain images installed after a successful file sync.
 pub trait SealStorage {
+    /// Compare all bytes, including the length, when the destination exists.
+    fn destination(&mut self, expected: &[u8]) -> io::Result<Destination>;
+
     /// Open a fresh staging file, discarding any incomplete staging data.
     fn temporary(&mut self) -> io::Result<&mut dyn Write>;
     fn sync_file(&mut self) -> io::Result<()>;
@@ -15,6 +29,8 @@ pub trait SealStorage {
 #[derive(Debug)]
 pub enum SealError {
     InvalidImage(SegmentError),
+    Inspect(io::Error),
+    Collision,
     Write(io::Error),
     FileSync(io::Error),
     Rename(io::Error),
@@ -23,18 +39,27 @@ pub enum SealError {
 }
 
 /// Publish a complete segment before retiring the source represented by it.
+///
+/// Retry with the same destination and image after an interrupted attempt.
+/// Source retirement must be retryable if it can itself be interrupted.
 pub fn seal<T>(
     storage: &mut impl SealStorage,
     image: &[u8],
     retire_source: impl FnOnce() -> T,
 ) -> Result<T, SealError> {
     SegmentView::open(image).map_err(SealError::InvalidImage)?;
-    storage
-        .temporary()
-        .and_then(|file| file.write_all(image))
-        .map_err(SealError::Write)?;
-    storage.sync_file().map_err(SealError::FileSync)?;
-    storage.rename().map_err(SealError::Rename)?;
+    match storage.destination(image).map_err(SealError::Inspect)? {
+        Destination::Different => return Err(SealError::Collision),
+        Destination::Identical => {}
+        Destination::Missing => {
+            storage
+                .temporary()
+                .and_then(|file| file.write_all(image))
+                .map_err(SealError::Write)?;
+            storage.sync_file().map_err(SealError::FileSync)?;
+            storage.rename().map_err(SealError::Rename)?;
+        }
+    }
     storage.sync_directory().map_err(SealError::DirectorySync)?;
     Ok(retire_source())
 }
