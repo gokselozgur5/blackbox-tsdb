@@ -1,6 +1,8 @@
 use blackbox_segment::{
-    blocks::{encode_block, Sample, SeriesId},
+    blocks::{decode_block, encode_block, Sample, SeriesId},
     directory::DirectoryEntry,
+    prune::PruneError,
+    views::IndexedSegmentView,
 };
 
 fn checksum(bytes: &[u8]) -> u32 {
@@ -18,9 +20,9 @@ fn image() -> (Vec<u8>, Vec<DirectoryEntry>) {
     bytes.extend(checksum(&bytes).to_le_bytes());
     let mut entries = Vec::new();
     for (id, times) in [
-        (1, [0, 2, 3]),
-        (2, [1, 2, 3]),
         (1, [3, 3, 5]),
+        (2, [1, 2, 3]),
+        (1, [0, 2, 3]),
         (1, [29, 30, 31]),
     ] {
         let series_id = SeriesId(id);
@@ -46,4 +48,43 @@ fn image() -> (Vec<u8>, Vec<DirectoryEntry>) {
     bytes.extend(crc.to_le_bytes());
     bytes.extend(b"GESB");
     (bytes, entries)
+}
+
+#[test]
+fn inclusive_scan_matches_decoded_records_across_block_edges() {
+    let (bytes, mut entries) = image();
+    let view = IndexedSegmentView::open(&bytes).unwrap();
+    entries.sort_by_key(|entry| (entry.min_t_ns, entry.offset));
+    let decoded: Vec<_> = entries
+        .iter()
+        .filter(|entry| entry.series_id == SeriesId(1))
+        .flat_map(|entry| {
+            let start = entry.offset as usize;
+            decode_block(&bytes[start..start + entry.len as usize])
+                .unwrap()
+                .samples
+        })
+        .collect();
+
+    for (start, end) in [(2, 4), (3, 3), (0, 0), (31, 31), (6, 28)] {
+        let expected: Vec<_> = decoded
+            .iter()
+            .copied()
+            .filter(|sample| (start..=end).contains(&sample.t_ns))
+            .collect();
+        let actual = view
+            .scan_series(SeriesId(1), start, end)
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(actual, expected);
+    }
+    assert_eq!(view.scan_series(SeriesId(0), 0, 31).unwrap().count(), 0);
+    assert!(matches!(
+        view.scan_series(SeriesId(1), 4, 3),
+        Err(PruneError::ReversedBounds {
+            start_ns: 4,
+            end_ns: 3
+        })
+    ));
 }
