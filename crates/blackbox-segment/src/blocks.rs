@@ -1,4 +1,21 @@
 //! Independent compressed series blocks.
+//!
+//! The 16-byte header consists of four little-endian u32 fields in order:
+//! CRC-32C, series ID, nonzero sample count, and payload bit length. The
+//! checksum covers every byte after the checksum field, including padding.
+//!
+//! The payload begins with a little-endian u32 timestamp bit length, followed
+//! by the delta-of-delta stream and then the Gorilla XOR stream. Each stream
+//! starts on a byte boundary. The header bit length includes the 32-bit
+//! prefix, the timestamp stream rounded up to whole bytes, and the valid XOR
+//! bits. Thus subtracting the prefix and the aligned timestamp length gives
+//! the valid XOR bit length, and rounding the header bit length up to whole
+//! bytes gives the on-disk payload size.
+//!
+//! Unused low bits in each stream's final byte must be zero. Each decoder
+//! must consume exactly its valid bits while producing the declared count.
+//! Timestamps are nondecreasing, and the first and last decoded timestamps
+//! give the inclusive bounds for the segment index.
 
 use blackbox_codec::{DeltaDecoder, DeltaEncoder, XorDecoder, XorEncoder};
 /// The identifier stored in a segment block header.
@@ -96,6 +113,7 @@ impl BlockHeader {
         let header = block.get(..HEADER_LEN).ok_or(BlockError::InvalidLength)?;
         let [stored, id, count, bit_len] = [0, 4, 8, 12].map(|offset| read_u32(header, offset));
         let count_after_first = u64::from(count.checked_sub(1).ok_or(BlockError::EmptyBlock)?);
+        // The first pair uses 128 bits. Each later pair uses 2 through 145 bits.
         let fixed_bits = (STREAM_PREFIX_LEN as u64 + 16) * 8;
         if block.len() != HEADER_LEN + (bit_len as usize).div_ceil(8)
             || u64::from(bit_len) < fixed_bits + count_after_first * 2
