@@ -2,6 +2,7 @@ use blackbox_engine::{
     budget::{BudgetError, DEFAULT_BUFFER_BYTES},
     engine::{Engine, EngineError},
     head::{Head, HeadError},
+    seal::{Destination, SealError},
 };
 use blackbox_wal::{AppendIo, RepairIo, Sample, SeriesId, WalAppender, WalHeader};
 use std::{io, mem::size_of};
@@ -143,12 +144,16 @@ const IMAGE: &[u8] = b"\
     \x24\x00\x00\x00\x44\x00\x00\x00\x00\x00\x00\x00\xc5\xb2\x83\x79\
     \x47\x45\x53\x42";
 
-struct SealStorage<F>(io::Sink, F, usize);
+struct SealStorage<F>(io::Sink, F, usize, bool);
 
 impl<F: FnMut() -> io::Result<()>> blackbox_engine::seal::SealStorage for SealStorage<F> {
-    fn destination(&mut self, _: &[u8]) -> io::Result<blackbox_engine::seal::Destination> {
+    fn destination(&mut self, _: &[u8]) -> io::Result<Destination> {
         self.2 += 1;
-        Ok(blackbox_engine::seal::Destination::Missing)
+        Ok(if self.3 {
+            Destination::Identical
+        } else {
+            Destination::Missing
+        })
     }
 
     fn temporary(&mut self) -> io::Result<&mut dyn io::Write> {
@@ -160,6 +165,8 @@ impl<F: FnMut() -> io::Result<()>> blackbox_engine::seal::SealStorage for SealSt
     }
 
     fn rename(&mut self) -> io::Result<()> {
+        assert!(!self.3, "retry must reuse the published image");
+        self.3 = true;
         Ok(())
     }
 
@@ -170,7 +177,8 @@ impl<F: FnMut() -> io::Result<()>> blackbox_engine::seal::SealStorage for SealSt
 
 #[test]
 fn seal_rejects_an_image_one_byte_over_the_shared_limit() {
-    let image = IMAGE.to_vec();
+    let mut image = Vec::with_capacity(IMAGE.len() + 1);
+    image.extend_from_slice(IMAGE);
     let head_bytes = size_of::<Sample>();
     let observer = Head::with_buffer_limit(1, 1, head_bytes + image.capacity() - 1);
     let engine = Engine::new(observer.clone());
@@ -184,7 +192,7 @@ fn seal_rejects_an_image_one_byte_over_the_shared_limit() {
         )
         .unwrap();
     let pinned = engine.snapshot().unwrap();
-    let mut storage = SealStorage(io::sink(), || Ok(()), 0);
+    let mut storage = SealStorage(io::sink(), || Ok(()), 0, false);
 
     assert!(matches!(
         engine.seal(&mut storage, image),
@@ -215,6 +223,7 @@ fn stalled_publication_keeps_the_source_reserved_until_readers_release_it() {
         .unwrap();
 
     let mut pinned = None;
+    let mut fail = true;
     let sync = || {
         pinned = Some(engine.snapshot().unwrap());
         for _ in 0..2 {
@@ -224,11 +233,24 @@ fn stalled_publication_keeps_the_source_reserved_until_readers_release_it() {
             );
             assert_eq!(contender.reserved_buffer_bytes(), limit);
         }
+        if std::mem::take(&mut fail) {
+            return Err(io::Error::other("directory sync failed"));
+        }
         Ok(())
     };
-    let mut storage = SealStorage(io::sink(), sync, 0);
+    let mut storage = SealStorage(io::sink(), sync, 0, false);
+    assert!(matches!(
+        engine.seal(&mut storage, IMAGE.to_vec()),
+        Err(EngineError::Seal(SealError::DirectorySync(_)))
+    ));
+    assert_eq!(contender.reserved_buffer_bytes(), capacity);
+    assert_eq!(
+        engine.snapshot().unwrap().scan(series, 29, 29).unwrap(),
+        [SAMPLE]
+    );
     engine.seal(&mut storage, IMAGE.to_vec()).unwrap();
 
+    assert_eq!(storage.2, 2);
     let pinned = pinned.unwrap();
     assert_eq!(pinned.scan(series, 29, 29).unwrap(), [SAMPLE]);
     assert_eq!(contender.reserved_buffer_bytes(), capacity);
