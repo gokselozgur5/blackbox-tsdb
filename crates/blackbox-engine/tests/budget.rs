@@ -143,10 +143,11 @@ const IMAGE: &[u8] = b"\
     \x24\x00\x00\x00\x44\x00\x00\x00\x00\x00\x00\x00\xc5\xb2\x83\x79\
     \x47\x45\x53\x42";
 
-struct SealStorage<F>(io::Sink, F);
+struct SealStorage<F>(io::Sink, F, usize);
 
 impl<F: FnMut() -> io::Result<()>> blackbox_engine::seal::SealStorage for SealStorage<F> {
     fn destination(&mut self, _: &[u8]) -> io::Result<blackbox_engine::seal::Destination> {
+        self.2 += 1;
         Ok(blackbox_engine::seal::Destination::Missing)
     }
 
@@ -168,6 +169,35 @@ impl<F: FnMut() -> io::Result<()>> blackbox_engine::seal::SealStorage for SealSt
 }
 
 #[test]
+fn seal_rejects_an_image_one_byte_over_the_shared_limit() {
+    let image = IMAGE.to_vec();
+    let head_bytes = size_of::<Sample>();
+    let observer = Head::with_buffer_limit(1, 1, head_bytes + image.capacity() - 1);
+    let engine = Engine::new(observer.clone());
+    let series = SeriesId(3);
+    let mut backend = MemoryWal::default();
+    engine
+        .append(
+            &mut WalAppender::open(&mut backend).unwrap(),
+            series,
+            SAMPLE,
+        )
+        .unwrap();
+    let pinned = engine.snapshot().unwrap();
+    let mut storage = SealStorage(io::sink(), || Ok(()), 0);
+
+    assert!(engine.seal(&mut storage, image).is_err());
+    assert_eq!(storage.2, 0);
+    assert_eq!(observer.reserved_buffer_bytes(), head_bytes);
+    drop(pinned);
+    assert_eq!(observer.reserved_buffer_bytes(), head_bytes);
+    assert_eq!(
+        engine.snapshot().unwrap().scan(series, 29, 29).unwrap(),
+        [SAMPLE]
+    );
+}
+
+#[test]
 fn stalled_publication_keeps_the_source_reserved_until_readers_release_it() {
     let capacity = size_of::<Sample>();
     let mut contender = Head::with_buffer_limit(1, 1, capacity);
@@ -181,7 +211,7 @@ fn stalled_publication_keeps_the_source_reserved_until_readers_release_it() {
         .unwrap();
 
     let mut pinned = None;
-    let mut storage = SealStorage(io::sink(), || {
+    let sync = || {
         pinned = Some(engine.snapshot().unwrap());
         for _ in 0..2 {
             assert_eq!(
@@ -191,7 +221,8 @@ fn stalled_publication_keeps_the_source_reserved_until_readers_release_it() {
             assert_eq!(contender.reserved_buffer_bytes(), capacity);
         }
         Ok(())
-    });
+    };
+    let mut storage = SealStorage(io::sink(), sync, 0);
     engine.seal(&mut storage, IMAGE.to_vec()).unwrap();
 
     let pinned = pinned.unwrap();
