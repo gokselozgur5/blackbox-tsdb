@@ -124,6 +124,7 @@ enum Cut {
     FileSync,
     Rename,
     DirectorySync,
+    SourceRetirement,
 }
 
 struct InterruptedSeal(FileSeal, Cut);
@@ -157,7 +158,10 @@ impl SealStorage for InterruptedSeal {
     }
 
     fn sync_directory(&mut self) -> io::Result<()> {
-        Err(io::Error::other("interrupted before directory sync"))
+        if self.1 == Cut::DirectorySync {
+            return Err(io::Error::other("interrupted before directory sync"));
+        }
+        self.0.sync_directory()
     }
 }
 
@@ -180,10 +184,13 @@ fn check_restart(cut: Cut) {
     acknowledge(&source, &[SEALED]);
     acknowledge(&tail, &TAIL);
     let staging = current.with_extension("seg.tmp");
-    let result: Result<(), SealError> = seal(
+    let result = seal(
         &mut InterruptedSeal(FileSeal::new(current.clone()), cut),
         IMAGE,
-        || panic!("retired at {cut:?}"),
+        || {
+            assert_eq!(cut, Cut::SourceRetirement, "retired before publication");
+            Err::<(), _>(io::ErrorKind::Interrupted)
+        },
     );
     assert!(
         matches!(
@@ -192,10 +199,11 @@ fn check_restart(cut: Cut) {
                 | (Cut::FileSync, Err(SealError::FileSync(_)))
                 | (Cut::Rename, Err(SealError::Rename(_)))
                 | (Cut::DirectorySync, Err(SealError::DirectorySync(_)))
+                | (Cut::SourceRetirement, Ok(Err(io::ErrorKind::Interrupted)))
         ),
         "{cut:?}: {result:?}"
     );
-    if cut == Cut::DirectorySync {
+    if matches!(cut, Cut::DirectorySync | Cut::SourceRetirement) {
         assert_eq!(read_segment(&current), [SEALED]);
         assert!(!staging.exists());
     } else {
