@@ -76,3 +76,18 @@ fn read_length(rest: &mut &[u8]) -> Result<usize, FormatError> {
     *rest = tail;
     Ok(u32::from_le_bytes(*bytes) as usize)
 }
+
+impl std::fmt::Display for FormatError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::ImageTooLarge => "dictionary image exceeds its size limits",
+            Self::InvalidHeader => "invalid dictionary header",
+            Self::Truncated => "truncated dictionary image",
+            Self::InvalidUtf8 => "dictionary string contains invalid UTF-8",
+            Self::DuplicateString => "dictionary image contains a duplicate string",
+            Self::TrailingBytes => "dictionary image contains trailing bytes",
+        })
+    }
+}
+
+impl std::error::Error for FormatError {}

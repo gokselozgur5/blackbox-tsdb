@@ -108,3 +108,17 @@ impl TagDictionary {
             .collect()
     }
 }
+
+impl std::fmt::Display for DictionaryError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::TooManyStrings => formatter.write_str("dictionary exhausted its identifiers"),
+            Self::UnknownString(id) => write!(formatter, "unknown string identifier {}", id.0),
+            Self::TruncatedReference => formatter.write_str("truncated tag reference"),
+            Self::OversizeReference => formatter.write_str("oversize tag reference"),
+            Self::DuplicateTagKey(id) => write!(formatter, "duplicate tag key identifier {}", id.0),
+        }
+    }
+}
+
+impl std::error::Error for DictionaryError {}
