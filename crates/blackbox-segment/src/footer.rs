@@ -24,6 +24,17 @@ pub enum SegmentError {
     UnsupportedVersion(u16),
     HeaderChecksumMismatch,
     InvertedTimeBounds,
+    BlockCountMismatch,
+    BlockRegionHasGaps,
+    BlockMetadataMismatch {
+        offset: u32,
+    },
+    SegmentTimeBoundsMismatch,
+    Directory(crate::directory::DirectoryError),
+    Block {
+        offset: u32,
+        error: crate::blocks::BlockError,
+    },
 }
 
 impl std::fmt::Display for SegmentError {
@@ -37,11 +48,32 @@ impl std::fmt::Display for SegmentError {
             Self::UnsupportedVersion(version) => write!(f, "unsupported segment version {version}"),
             Self::HeaderChecksumMismatch => f.write_str("segment header CRC mismatch"),
             Self::InvertedTimeBounds => f.write_str("inverted segment time bounds"),
+            Self::BlockCountMismatch => f.write_str("directory does not match the block count"),
+            Self::BlockRegionHasGaps => f.write_str("block region contains unindexed bytes"),
+            Self::BlockMetadataMismatch { offset } => {
+                write!(
+                    f,
+                    "directory metadata does not match the block at offset {offset}"
+                )
+            }
+            Self::SegmentTimeBoundsMismatch => {
+                f.write_str("segment bounds do not match the directory")
+            }
+            Self::Directory(error) => write!(f, "invalid segment directory: {error}"),
+            Self::Block { offset, error } => write!(f, "invalid block at offset {offset}: {error}"),
         }
     }
 }
 
-impl std::error::Error for SegmentError {}
+impl std::error::Error for SegmentError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Directory(error) => Some(error),
+            Self::Block { error, .. } => Some(error),
+            _ => None,
+        }
+    }
+}
 
 impl SegmentHeader {
     /// Validate and read the fixed header at the beginning of an image.
