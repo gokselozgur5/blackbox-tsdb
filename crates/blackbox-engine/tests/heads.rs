@@ -187,3 +187,36 @@ fn failed_publication_leaves_the_head_visible_and_retries_without_replay() {
     let current = engine.snapshot().unwrap();
     assert_eq!(current.scan(SERIES, 29, 29).unwrap(), [BOUNDARY, BOUNDARY]);
 }
+
+#[test]
+fn mismatched_image_leaves_acknowledged_values_and_storage_untouched() {
+    use blackbox_engine::{engine::EngineError, snapshot::ScanError};
+
+    let engine = Engine::new(Head::default());
+    let mut backend = MemoryWal::new();
+    let mut wal = WalAppender::open(&mut backend).unwrap();
+    let actual = Sample {
+        value: f64::from_bits(BOUNDARY.value.to_bits() + 1),
+        ..BOUNDARY
+    };
+    engine.append(&mut wal, SERIES, actual).unwrap();
+    let mut storage = Storage {
+        staged: vec![],
+        published: None,
+        sync_directory: || panic!("unexpected directory sync"),
+    };
+
+    assert!(matches!(
+        engine.seal(&mut storage, IMAGE.to_vec()),
+        Err(EngineError::HeadMismatch)
+    ));
+    assert!(storage.published.is_none());
+    assert!(storage.staged.is_empty());
+    let snapshot = engine.snapshot().unwrap();
+    assert_eq!(snapshot.scan(SERIES, 29, 29).unwrap(), [actual]);
+    assert!(snapshot.scan(SeriesId(4), 29, 29).unwrap().is_empty());
+    assert!(matches!(
+        snapshot.scan(SERIES, 30, 29),
+        Err(ScanError::Range(_))
+    ));
+}
