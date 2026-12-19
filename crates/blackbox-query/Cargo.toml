@@ -1,0 +1,7 @@
+[package]
+name = "blackbox-query"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+blackbox-segment = { path = "../blackbox-segment" }
