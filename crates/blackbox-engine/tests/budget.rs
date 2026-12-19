@@ -236,3 +236,23 @@ fn failed_wal_sync_releases_the_unpublished_buffer() {
     assert_eq!(head.reserved_buffer_bytes(), capacity);
     assert_eq!(head.samples(series), [SAMPLE]);
 }
+
+#[test]
+fn copied_series_remains_charged_in_both_generations_until_snapshot_drops() {
+    let capacity = 2 * size_of::<Sample>();
+    let observer = Head::with_buffer_limit(1, 2, 2 * capacity);
+    let engine = Engine::new(observer.clone());
+    let mut backend = MemoryWal::default();
+    let mut wal = WalAppender::open(&mut backend).unwrap();
+    let series = SeriesId(0);
+
+    engine.append(&mut wal, series, SAMPLE).unwrap();
+    let pinned = engine.snapshot().unwrap();
+    assert_eq!(observer.reserved_buffer_bytes(), capacity);
+    engine.append(&mut wal, series, SAMPLE).unwrap();
+    assert_eq!(observer.reserved_buffer_bytes(), 2 * capacity);
+    assert_eq!(pinned.scan(series, 29, 29).unwrap(), [SAMPLE]);
+
+    drop(pinned);
+    assert_eq!(observer.reserved_buffer_bytes(), capacity);
+}
