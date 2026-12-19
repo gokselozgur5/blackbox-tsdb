@@ -1,5 +1,6 @@
 use blackbox_wal::{
-    decode_sample, AppendIo, RepairIo, Sample, SeriesId, WalGroup, WalHeader, WAL_HEADER_LEN,
+    decode_sample, AppendError, AppendIo, GroupError, RepairIo, Sample, SeriesId, WalAppender,
+    WalGroup, WalHeader, WAL_HEADER_LEN,
 };
 use std::{
     io,
@@ -11,6 +12,7 @@ struct MemoryWal {
     bytes: Vec<u8>,
     durable_len: usize,
     syncs: usize,
+    fail_sync_at: Option<usize>,
 }
 
 impl MemoryWal {
@@ -41,6 +43,9 @@ impl RepairIo for MemoryWal {
 
     fn sync(&mut self) -> io::Result<()> {
         self.syncs += 1;
+        if self.fail_sync_at == Some(self.syncs) {
+            return Err(io::ErrorKind::Other.into());
+        }
         self.durable_len = self.bytes.len();
         Ok(())
     }
@@ -92,4 +97,35 @@ fn burst_shares_one_sync_and_idle_poll_flushes_at_the_first_deadline() {
         offset += size;
     }
     assert_eq!(offset, wal.durable_len);
+}
+
+#[test]
+fn failed_sync_reaches_every_ticket_and_preserves_the_acknowledged_prefix() {
+    let mut wal = MemoryWal::new();
+    WalAppender::open(&mut wal)
+        .unwrap()
+        .append(SERIES, SAMPLE)
+        .unwrap();
+    let prefix = wal.bytes.clone();
+    wal.fail_sync_at = Some(2);
+    {
+        let mut group = open(&mut wal);
+        let first = group.enqueue(0, SERIES, SAMPLE).unwrap();
+        let second = group.enqueue(1, SERIES, SAMPLE).unwrap();
+        let failure = GroupError::Append(AppendError::Io(io::ErrorKind::Other).into());
+        assert_eq!(group.poll(10), Err(failure.clone()));
+        assert_eq!(first.outcome(), Some(&Err(failure.clone())));
+        assert_eq!(second.outcome(), Some(&Err(failure)));
+        assert_eq!(group.durable_end(), prefix.len());
+        assert!(!group.poll(11).unwrap());
+        assert_eq!(
+            group.enqueue(11, SERIES, SAMPLE).unwrap_err(),
+            GroupError::Append(AppendError::Poisoned.into())
+        );
+    }
+    assert_eq!(wal.syncs, 2);
+    assert!(wal.bytes.len() > wal.durable_len);
+    wal.bytes.truncate(wal.durable_len);
+    assert_eq!(wal.bytes, prefix);
+    WalAppender::open(&mut wal).unwrap();
 }
