@@ -206,3 +206,19 @@ fn destination_collision_preserves_existing_bytes() {
     assert_eq!(fs::read(&destination).unwrap(), b"existing");
     assert!(!destination.with_extension("seg.tmp").exists());
 }
+
+#[test]
+fn dangling_destination_symlink_is_a_collision() {
+    let fixture = Fixture::new();
+    let destination = fixture.0.join("7.seg");
+    let target = fixture.0.join("absent");
+    std::os::unix::fs::symlink(&target, &destination).unwrap();
+
+    assert!(matches!(
+        seal(&mut FileSeal::new(destination.clone()), IMAGE, || {
+            panic!("retired on collision")
+        }),
+        Err(SealError::Collision)
+    ));
+    assert_eq!(fs::read_link(destination).unwrap(), target);
+}
