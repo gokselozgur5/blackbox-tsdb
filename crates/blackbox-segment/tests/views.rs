@@ -48,3 +48,29 @@ fn borrows_from_the_image() {
     let (entry, block) = view.cursor(SeriesId(1), 10, 10).next().unwrap();
     assert_eq!(block.as_ptr(), bytes[entry.offset as usize..].as_ptr());
 }
+
+#[test]
+fn cursors_traverse_independently_and_borrow_whole_blocks() {
+    let (bytes, index) = image();
+    let view = SegmentView::open(&bytes).unwrap();
+    let mut first = view.cursor(SeriesId(1), 10, 20);
+    let mut second = view.cursor(SeriesId(1), 10, 20);
+    for time in [10, 20] {
+        let (entry, block) = first.next().unwrap();
+        let (other_entry, other_block) = second.next().unwrap();
+        assert_eq!(entry.min_t_ns, time);
+        assert_eq!(entry, other_entry);
+        assert_eq!(block.as_ptr(), other_block.as_ptr());
+        assert_eq!(block.len(), entry.len as usize);
+        let start = entry.offset as usize;
+        let end = start + block.len();
+        assert!(start >= 32 && end <= index);
+        assert_eq!(block.as_ptr(), bytes[start..end].as_ptr());
+        assert_eq!(view.cursor(SeriesId(1), time, time).count(), 1);
+    }
+    assert!(first.next().is_none());
+    assert!(second.next().is_none());
+    assert!(view.cursor(SeriesId(1), 20, 10).next().is_none());
+    assert!(view.cursor(SeriesId(1), 11, 19).next().is_none());
+    assert!(view.cursor(SeriesId(2), 10, 20).next().is_none());
+}
