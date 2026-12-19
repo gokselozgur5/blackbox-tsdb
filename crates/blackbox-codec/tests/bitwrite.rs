@@ -1,4 +1,4 @@
-use blackbox_codec::{BitWriter, VecBitWriter};
+use blackbox_codec::{BitWriter, VecBitWriter, WriteError};
 
 #[test]
 fn packs_mixed_widths_in_stream_order() {
@@ -20,4 +20,21 @@ fn finishes_empty_and_zero_pads_partial_bytes() {
     writer.write_bit(false);
     writer.write_bit(true);
     assert_eq!(writer.finish(), [0xa0]);
+}
+
+#[test]
+fn rejects_cross_byte_write_without_changing_bytes_or_cursor() {
+    let mut retry = VecBitWriter::default();
+    let mut finish_after_error = VecBitWriter::default();
+    for writer in [&mut retry, &mut finish_after_error] {
+        writer.write_bits(0b101_0101, 7);
+        assert_eq!(
+            writer.try_write_bits(0x3ff, 10, 2),
+            Err(WriteError::InsufficientCapacity)
+        );
+    }
+
+    assert_eq!(finish_after_error.finish(), [0xaa]);
+    assert_eq!(retry.try_write_bits(0x101, 9, 2), Ok(()));
+    assert_eq!(retry.finish(), [0xab, 0x01]);
 }
