@@ -2,7 +2,7 @@ use blackbox_engine::head::Head;
 use blackbox_wal::{AppendIo, RepairIo, Sample, SeriesId, WalAppender, WalHeader};
 use std::io;
 
-struct MemoryWal(Vec<u8>);
+struct MemoryWal(Vec<u8>, bool);
 
 impl RepairIo for MemoryWal {
     fn read_snapshot(&mut self) -> io::Result<Vec<u8>> {
@@ -15,6 +15,9 @@ impl RepairIo for MemoryWal {
     }
 
     fn sync(&mut self) -> io::Result<()> {
+        if self.1 {
+            return Err(io::ErrorKind::Other.into());
+        }
         Ok(())
     }
 }
@@ -39,7 +42,7 @@ fn sample(t_ns: i64) -> Sample {
 
 #[test]
 fn interleaved_writes_advance_independent_frontiers() {
-    let mut backend = MemoryWal(HEADER.encode().to_vec());
+    let mut backend = MemoryWal(HEADER.encode().to_vec(), false);
     let mut wal = WalAppender::open(&mut backend).unwrap();
     let mut head = Head::new(2, 3);
     for (series, t_ns) in [(A, 10), (B, i64::MIN), (A, i64::MAX), (B, -1), (B, -1)] {
@@ -56,7 +59,7 @@ fn reversal_is_invisible_to_head_and_wal() {
 
     let mut expected = HEADER.encode().to_vec();
     expected.extend(encode_sample(A, sample(10), expected.len() as u64).unwrap());
-    let mut backend = MemoryWal(HEADER.encode().to_vec());
+    let mut backend = MemoryWal(HEADER.encode().to_vec(), false);
     let mut head = Head::new(1, 2);
     {
         let mut wal = WalAppender::open(&mut backend).unwrap();
@@ -81,7 +84,7 @@ fn capacity_rejections_do_not_reach_the_wal() {
     use blackbox_engine::head::HeadError;
     use blackbox_wal::encode_sample;
 
-    let mut backend = MemoryWal(HEADER.encode().to_vec());
+    let mut backend = MemoryWal(HEADER.encode().to_vec(), false);
     let mut head = Head::new(1, 1);
     {
         let mut wal = WalAppender::open(&mut backend).unwrap();
@@ -108,4 +111,43 @@ fn capacity_rejections_do_not_reach_the_wal() {
     assert_eq!(backend.0, expected);
     assert_eq!(head.samples(A), [sample(1)]);
     assert!(head.samples(B).is_empty());
+}
+
+#[test]
+fn failed_sync_preserves_head_and_allows_retry_after_reopen() {
+    use blackbox_engine::head::HeadError;
+    use blackbox_wal::AppendError;
+
+    let mut backend = MemoryWal(HEADER.encode().to_vec(), false);
+    let mut head = Head::new(2, 1);
+    head.append(&mut WalAppender::open(&mut backend).unwrap(), A, sample(10))
+        .unwrap();
+    let durable = backend.0.clone();
+    let pending = Sample {
+        t_ns: -1,
+        value: f64::from_bits(0x7ff8_0000_0000_0001),
+    };
+    backend.1 = true;
+    {
+        let mut wal = WalAppender::open(&mut backend).unwrap();
+        assert_eq!(
+            head.append(&mut wal, B, pending),
+            Err(HeadError::Wal(AppendError::Io(io::ErrorKind::Other)))
+        );
+    }
+    assert_eq!(head.samples(A), [sample(10)]);
+    assert!(head.samples(B).is_empty());
+    assert!(backend.0.len() > durable.len());
+    backend.0.truncate(durable.len());
+    backend.1 = false;
+    head.append(&mut WalAppender::open(&mut backend).unwrap(), B, pending)
+        .unwrap();
+    let stored = head.samples(B)[0];
+    assert_eq!(stored.t_ns, pending.t_ns);
+    assert_eq!(stored.value.to_bits(), pending.value.to_bits());
+    assert_eq!(&backend.0[..durable.len()], durable.as_slice());
+    assert_eq!(
+        &backend.0[durable.len()..],
+        b"\x62\xd6\xa9\x61\x08\x00\x02\x00\x00\x00\xff\xff\xff\xff\xff\xff\xff\xff\x01\x00\x00\x00\x00\x00\xf8\x7f"
+    );
 }
