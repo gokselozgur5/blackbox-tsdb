@@ -82,7 +82,7 @@ impl std::error::Error for BlockError {
 
 const HEADER_LEN: usize = 16;
 const STREAM_PREFIX_LEN: usize = 4;
-fn crc32c(bytes: &[u8]) -> u32 {
+pub(crate) fn crc32c(bytes: &[u8]) -> u32 {
     let mut crc = u32::MAX;
     for &byte in bytes {
         crc ^= u32::from(byte);
