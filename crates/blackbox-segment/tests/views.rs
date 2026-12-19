@@ -74,3 +74,50 @@ fn cursors_traverse_independently_and_borrow_whole_blocks() {
     assert!(view.cursor(SeriesId(1), 11, 19).next().is_none());
     assert!(view.cursor(SeriesId(2), 10, 20).next().is_none());
 }
+
+#[test]
+fn rejects_truncated_footers_and_invalid_index_offsets() {
+    use blackbox_segment::views::SegmentError;
+
+    let (original, _) = image();
+    let footer = original.len() - 16;
+    for end in footer..original.len() {
+        assert!(SegmentView::open(&original[..end]).is_err());
+    }
+    for offset in [31, footer as u64 + 1, u64::MAX] {
+        let mut bytes = original.clone();
+        bytes[footer..footer + 8].copy_from_slice(&offset.to_le_bytes());
+        assert_eq!(
+            SegmentView::open(&bytes).unwrap_err(),
+            SegmentError::InvalidDirectoryOffset
+        );
+    }
+}
+
+#[test]
+fn rejects_forged_extents_with_a_valid_directory_checksum() {
+    use blackbox_segment::{directory::DirectoryError, views::SegmentError};
+
+    let (original, index) = image();
+    let footer = original.len() - 16;
+    let outside = (index - 1) as u32;
+    for (offset, expected) in [
+        (
+            u32::MAX,
+            DirectoryError::ExtentOverflow { offset: u32::MAX },
+        ),
+        (
+            outside,
+            DirectoryError::ExtentOutsideBlockRegion { offset: outside },
+        ),
+    ] {
+        let mut bytes = original.clone();
+        bytes[index + 24..index + 28].copy_from_slice(&offset.to_le_bytes());
+        let crc = checksum(&bytes[index..footer]);
+        bytes[footer + 8..footer + 12].copy_from_slice(&crc.to_le_bytes());
+        assert_eq!(
+            SegmentView::open(&bytes).unwrap_err(),
+            SegmentError::Directory(expected)
+        );
+    }
+}
