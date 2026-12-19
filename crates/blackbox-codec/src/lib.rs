@@ -29,3 +29,6 @@ pub use bitread::{BitReader, SliceBitReader, StorageError};
 
 mod delta;
 pub use delta::{DeltaEncoder, DeltaError};
+
+mod window;
+pub use window::XorEncoder;
