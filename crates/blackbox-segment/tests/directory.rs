@@ -20,8 +20,8 @@ fn selects_shared_timestamps_from_a_handcrafted_sparse_layout() {
         0, 0, // Series 1 through timestamp 7, offset 32.
         1, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 32, 0, 0, 0, 8, 0,
         0, 0, // Series 1 from timestamp 12, adjacent to its earlier block.
-        1, 0, 0, 0, 1, 0, 0, 0, 12, 0, 0, 0, 0, 0, 0, 0, 14, 0, 0, 0, 0, 0, 0, 0, 40, 0, 0, 0, 8, 0,
-        0, 0,
+        1, 0, 0, 0, 1, 0, 0, 0, 12, 0, 0, 0, 0, 0, 0, 0, 14, 0, 0, 0, 0, 0, 0, 0, 40, 0, 0, 0, 8,
+        0, 0, 0,
     ];
     let directory = BlockDirectory::from_bytes(&bytes, 32..88).unwrap();
     let first = entry(1, 32, 3, 7);
@@ -34,4 +34,48 @@ fn selects_shared_timestamps_from_a_handcrafted_sparse_layout() {
     assert_eq!(directory.select(SeriesId(1), 8, 11).count(), 0);
     assert_eq!(directory.select(SeriesId(1), 7, 12).count(), 2);
     assert_eq!(directory.select(SeriesId(3), 7, 7).count(), 0);
+}
+
+#[test]
+fn rejects_cross_series_overlap_and_inverted_entry_times() {
+    use blackbox_segment::directory::DirectoryError;
+
+    let a = entry(1, 32, 7, 7);
+    let b = entry(2, 39, 7, 7);
+    for entries in [vec![a, b], vec![b, a]] {
+        let bytes: Vec<_> = entries
+            .into_iter()
+            .flat_map(DirectoryEntry::to_bytes)
+            .collect();
+        assert_eq!(
+            BlockDirectory::from_bytes(&bytes, 32..80),
+            Err(DirectoryError::OverlappingExtents { offset: 39 })
+        );
+    }
+    let inverted = entry(1, 40, i64::MAX, i64::MIN);
+    assert_eq!(
+        BlockDirectory::new(vec![a, inverted], 32..80),
+        Err(DirectoryError::InvertedTimeBounds { offset: 40 })
+    );
+}
+
+#[test]
+fn selects_at_extreme_times_and_handles_inverted_queries() {
+    let low = entry(1, 40, i64::MIN, i64::MIN);
+    let high = entry(1, 32, i64::MAX, i64::MAX);
+    let directory = BlockDirectory::new(vec![high, low], 32..48).unwrap();
+    let selected: Vec<_> = directory
+        .select(SeriesId(1), i64::MIN, i64::MAX)
+        .copied()
+        .collect();
+    assert_eq!(selected, vec![low, high]);
+    assert_eq!(
+        directory.select(SeriesId(1), i64::MIN, i64::MIN).next(),
+        Some(&low)
+    );
+    assert_eq!(
+        directory.select(SeriesId(1), i64::MAX, i64::MAX).next(),
+        Some(&high)
+    );
+    assert_eq!(directory.select(SeriesId(1), i64::MAX, i64::MIN).count(), 0);
 }
