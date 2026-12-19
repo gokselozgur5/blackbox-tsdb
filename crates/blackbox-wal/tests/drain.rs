@@ -6,6 +6,7 @@ use std::io;
 
 struct MemoryWal {
     bytes: Vec<u8>,
+    durable_end: usize,
     syncs: usize,
     fail_sync_at: Option<usize>,
 }
@@ -25,6 +26,7 @@ impl RepairIo for MemoryWal {
         if self.fail_sync_at == Some(self.syncs) {
             return Err(io::ErrorKind::Other.into());
         }
+        self.durable_end = self.bytes.len();
         Ok(())
     }
 }
@@ -44,6 +46,7 @@ fn new_wal() -> MemoryWal {
     .encode()
     .to_vec();
     MemoryWal {
+        durable_end: bytes.len(),
         bytes,
         syncs: 0,
         fail_sync_at: None,
@@ -82,6 +85,10 @@ fn close_before_deadline_persists_every_acknowledged_sample() {
     let tickets = samples.map(|sample| group.enqueue(0, series, sample).unwrap());
     assert!(!group.poll(9).unwrap());
     group.close().unwrap();
+    assert_eq!(
+        group.enqueue(0, series, samples[0]).unwrap_err(),
+        GroupError::Closed
+    );
     assert!(tickets
         .iter()
         .all(|ticket| ticket.outcome() == Some(&Ok(()))));
@@ -89,6 +96,7 @@ fn close_before_deadline_persists_every_acknowledged_sample() {
     drop(group);
 
     assert_eq!(wal.syncs, 1);
+    wal.bytes.truncate(wal.durable_end);
     assert_eq!(open(&mut wal).durable_end(), end);
     let mut offset = WAL_HEADER_LEN;
     for expected in samples {
@@ -131,5 +139,7 @@ fn close_reports_final_and_prior_sync_failures_and_seals_the_writer() {
         drop(group);
         assert_eq!(wal.syncs, 1);
         assert!(wal.bytes.starts_with(&prefix));
+        wal.bytes.truncate(wal.durable_end);
+        assert_eq!(wal.bytes, prefix);
     }
 }
