@@ -1,4 +1,4 @@
-use blackbox_wal::{plan_repair, RepairIo};
+use blackbox_wal::{plan_repair, RepairError, RepairIo};
 use std::io;
 
 const HEADER: [u8; 16] = [0x42, 0x57, 0x41, 0x4c, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
@@ -14,10 +14,22 @@ struct MemoryWal {
     bytes: Vec<u8>,
     truncates: usize,
     syncs: usize,
+    reads: usize,
+    fail_read_at: Option<usize>,
+    replacement_at_revalidation: Option<Vec<u8>>,
 }
 
 impl RepairIo for MemoryWal {
     fn read_snapshot(&mut self) -> io::Result<Vec<u8>> {
+        self.reads += 1;
+        if self.fail_read_at == Some(self.reads) {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        if self.reads == 2 {
+            if let Some(replacement) = self.replacement_at_revalidation.take() {
+                self.bytes = replacement;
+            }
+        }
         Ok(self.bytes.clone())
     }
 
@@ -46,5 +58,35 @@ fn repairs_each_small_tail_cut_without_writing_on_the_second_pass() {
             let writes = usize::from(retained != 0);
             assert_eq!((wal.truncates, wal.syncs), (writes, writes));
         }
+    }
+}
+
+#[test]
+fn stale_plan_with_same_length_makes_no_writes() {
+    let mut wal = MemoryWal {
+        bytes: [HEADER.as_slice(), &A, &B[..10]].concat(),
+        replacement_at_revalidation: Some([HEADER.as_slice(), &A, &A[..10]].concat()),
+        ..MemoryWal::default()
+    };
+    assert_eq!(
+        plan_repair(&mut wal).unwrap().apply(),
+        Err(RepairError::StalePlan)
+    );
+    assert_eq!((wal.truncates, wal.syncs), (0, 0));
+}
+
+#[test]
+fn read_failures_before_mutation_make_no_writes() {
+    for read in 1..=2 {
+        let mut wal = MemoryWal {
+            bytes: [HEADER.as_slice(), &A, &B[..10]].concat(),
+            fail_read_at: Some(read),
+            ..MemoryWal::default()
+        };
+        assert_eq!(
+            plan_repair(&mut wal).and_then(|plan| plan.apply()),
+            Err(RepairError::Io(io::ErrorKind::Interrupted))
+        );
+        assert_eq!((wal.truncates, wal.syncs), (0, 0));
     }
 }
