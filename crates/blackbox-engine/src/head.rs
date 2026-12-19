@@ -70,19 +70,21 @@ impl Head {
         if self.samples(series).len() == self.samples_per_series {
             return Err(HeadError::SeriesFull);
         }
-        if let Some(head) = self.samples.get_mut(&series) {
-            head.samples
-                .try_reserve(1)
-                .map_err(|_| HeadError::AllocationFailed)?;
-            if sample.t_ns < head.last_ns {
+        if let Some(last_ns) = self.samples.get(&series).map(|head| head.last_ns) {
+            if sample.t_ns < last_ns {
                 return Err(HeadError::Wal(AppendError::Storage(
                     StorageError::OutOfOrderTimestamp {
                         series,
-                        prev_ns: head.last_ns,
+                        prev_ns: last_ns,
                         got_ns: sample.t_ns,
                     },
                 )));
             }
+        }
+        if let Some(head) = self.samples.get_mut(&series) {
+            head.samples
+                .try_reserve(1)
+                .map_err(|_| HeadError::AllocationFailed)?;
             wal.append(series, sample).map_err(HeadError::Wal)?;
             head.samples.push(sample);
             head.last_ns = sample.t_ns;
