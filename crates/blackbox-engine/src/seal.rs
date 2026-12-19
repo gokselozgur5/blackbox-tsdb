@@ -18,6 +18,12 @@ pub enum Destination {
 /// The caller must exclude other writers for the entire publication attempt.
 /// The destination may only contain images installed after a successful file sync.
 pub trait SealStorage {
+    /// Return the filesystem destination for the engine's reservation check.
+    /// The path must remain stable throughout publication.
+    fn destination_path(&self) -> Option<&Path> {
+        None
+    }
+
     /// Compare all bytes, including the length, when the destination exists.
     fn destination(&mut self, expected: &[u8]) -> io::Result<Destination>;
 
@@ -75,7 +81,9 @@ impl std::fmt::Display for SealError {
         match self {
             Self::InvalidImage(error) => write!(f, "invalid segment image: {error}"),
             Self::Inspect(error) => write!(f, "inspect segment destination: {error}"),
-            Self::Collision => f.write_str("segment destination contains different bytes"),
+            Self::Collision => {
+                f.write_str("segment destination is reserved or contains different bytes")
+            }
             Self::Write(error) => write!(f, "write temporary segment: {error}"),
             Self::FileSync(error) => write!(f, "sync temporary segment: {error}"),
             Self::Rename(error) => write!(f, "rename temporary segment: {error}"),
@@ -146,6 +154,10 @@ fn matches_image(mut file: fs::File, expected: &[u8]) -> io::Result<bool> {
 }
 
 impl SealStorage for FileSeal {
+    fn destination_path(&self) -> Option<&Path> {
+        Some(&self.destination)
+    }
+
     fn destination(&mut self, expected: &[u8]) -> io::Result<Destination> {
         if self.destination.extension().and_then(|ext| ext.to_str()) != Some("seg") {
             return Err(io::Error::new(

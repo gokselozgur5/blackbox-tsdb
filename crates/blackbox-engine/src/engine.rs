@@ -120,17 +120,7 @@ impl Engine {
     /// stable until cleanup succeeds.
     /// Retry failed publication with the same destination and image.
     pub fn seal_file(&self, path: &Path, image: Vec<u8>) -> Result<(), EngineError> {
-        let name = path.file_name().ok_or_else(|| {
-            EngineError::Seal(SealError::Inspect(std::io::ErrorKind::InvalidInput.into()))
-        })?;
-        let parent = path
-            .parent()
-            .filter(|parent| !parent.as_os_str().is_empty());
-        let path = parent
-            .unwrap_or_else(|| Path::new("."))
-            .canonicalize()
-            .map_err(|error| EngineError::Seal(SealError::Inspect(error)))?
-            .join(name);
+        let path = canonical_destination(path)?;
         self.publish_segment(&mut FileSeal::new(path.clone()), image, Some(path))
     }
 
@@ -142,7 +132,15 @@ impl Engine {
     ) -> Result<(), EngineError> {
         let pending = self.writer.lock().map_err(|_| EngineError::Poisoned)?;
         let mut state = self.state.lock().map_err(|_| EngineError::Poisoned)?;
-        if path.as_deref().is_some_and(|path| {
+        let storage_path = match &path {
+            Some(_) => None,
+            None => storage
+                .destination_path()
+                .map(canonical_destination)
+                .transpose()?,
+        };
+        let destination = path.as_deref().or(storage_path.as_deref());
+        if destination.is_some_and(|path| {
             pending.iter().any(|segment| segment.reserves(path))
                 || state
                     .sealed
@@ -178,6 +176,20 @@ impl Engine {
         })
         .map_err(EngineError::Seal)?
     }
+}
+
+fn canonical_destination(path: &Path) -> Result<PathBuf, EngineError> {
+    let name = path.file_name().ok_or_else(|| {
+        EngineError::Seal(SealError::Inspect(std::io::ErrorKind::InvalidInput.into()))
+    })?;
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty());
+    Ok(parent
+        .unwrap_or_else(|| Path::new("."))
+        .canonicalize()
+        .map_err(|error| EngineError::Seal(SealError::Inspect(error)))?
+        .join(name))
 }
 
 /// An engine operation could not complete.
