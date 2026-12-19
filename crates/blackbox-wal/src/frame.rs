@@ -1,4 +1,4 @@
-use crate::{crc32c, SeriesId, StorageError};
+use crate::{crc32c, Sample, SeriesId, StorageError};
 
 const FRAME_HEADER_LEN: usize = 18;
 
@@ -64,4 +64,33 @@ impl<'a> WalFrame<'a> {
             consumed,
         ))
     }
+}
+
+/// Encodes a sample with its eight-byte IEEE-754 payload.
+pub fn encode_sample(
+    series: SeriesId,
+    sample: Sample,
+    offset: u64,
+) -> Result<Vec<u8>, StorageError> {
+    WalFrame {
+        series,
+        t_ns: sample.t_ns,
+        payload: &sample.value.to_bits().to_le_bytes(),
+    }
+    .encode(offset)
+}
+
+/// Decodes one sample record and returns its series, sample, and consumed byte count.
+pub fn decode_sample(bytes: &[u8], offset: u64) -> Result<(SeriesId, Sample, usize), StorageError> {
+    let (frame, consumed) = WalFrame::decode(bytes, offset)?;
+    let payload =
+        <[u8; 8]>::try_from(frame.payload).map_err(|_| StorageError::BoundsViolation {
+            offset,
+            len: frame.payload.len(),
+        })?;
+    let sample = Sample {
+        t_ns: frame.t_ns,
+        value: f64::from_bits(u64::from_le_bytes(payload)),
+    };
+    Ok((frame.series, sample, consumed))
 }
