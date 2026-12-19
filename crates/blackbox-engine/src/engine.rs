@@ -134,7 +134,7 @@ impl Engine {
         image: Vec<u8>,
         level: u32,
     ) -> Result<(), EngineError> {
-        let path = canonical_destination(path)?;
+        let path = canonical_destination(path).map_err(inspect_destination)?;
         self.publish_segment(&mut FileSeal::new(path.clone()), image, Some(path), level)
     }
 
@@ -152,7 +152,8 @@ impl Engine {
             None => storage
                 .destination_path()
                 .map(canonical_destination)
-                .transpose()?,
+                .transpose()
+                .map_err(inspect_destination)?,
         };
         let destination = path.as_deref().or(storage_path.as_deref());
         if destination.is_some_and(|path| {
@@ -197,17 +198,18 @@ impl Engine {
     }
 }
 
-fn canonical_destination(path: &Path) -> Result<PathBuf, EngineError> {
-    let name = path.file_name().ok_or_else(|| {
-        EngineError::Seal(SealError::Inspect(std::io::ErrorKind::InvalidInput.into()))
-    })?;
+fn inspect_destination(error: std::io::Error) -> EngineError {
+    EngineError::Seal(SealError::Inspect(error))
+}
+
+fn canonical_destination(path: &Path) -> std::io::Result<PathBuf> {
+    let name = path.file_name().ok_or(std::io::ErrorKind::InvalidInput)?;
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty());
     Ok(parent
         .unwrap_or_else(|| Path::new("."))
-        .canonicalize()
-        .map_err(|error| EngineError::Seal(SealError::Inspect(error)))?
+        .canonicalize()?
         .join(name))
 }
 
