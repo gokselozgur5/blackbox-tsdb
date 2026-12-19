@@ -3,6 +3,7 @@ use std::fs;
 #[cfg(unix)]
 use std::os::unix::fs::DirBuilderExt;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 // One sample for series 3 at timestamp 29, with value 1.25.
@@ -24,8 +25,10 @@ impl Fixture {
     }
 
     fn with_nonce(nonce: Duration) -> Self {
+        static NEXT_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+        let sequence = NEXT_SEQUENCE.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!(
-            "blackbox-seal-{}-{}",
+            "blackbox-seal-{}-{}-{sequence}",
             std::process::id(),
             nonce.as_nanos()
         ));
