@@ -46,7 +46,8 @@ fn check_timestamp(
 pub struct WalAppender<'a, B: ?Sized> {
     backend: &'a mut B,
     timestamps: HashMap<SeriesId, i64>,
-    end: Option<usize>,
+    end: usize,
+    poisoned: bool,
 }
 
 impl<'a, B: crate::AppendIo + ?Sized> WalAppender<'a, B> {
@@ -60,7 +61,8 @@ impl<'a, B: crate::AppendIo + ?Sized> WalAppender<'a, B> {
         Ok(Self {
             backend,
             timestamps: scan_timestamps(&bytes)?,
-            end: Some(bytes.len()),
+            end: bytes.len(),
+            poisoned: false,
         })
     }
 
@@ -90,8 +92,15 @@ impl<'a, B: crate::AppendIo + ?Sized> WalAppender<'a, B> {
         Ok(())
     }
 
+    pub(crate) fn durable_end(&self) -> usize {
+        self.end
+    }
+
     fn batch_end(&self, batch: &[u8]) -> Result<usize, AppendError> {
-        Self::checked_end(self.end.ok_or(AppendError::Poisoned)?, batch.len())
+        if self.poisoned {
+            return Err(AppendError::Poisoned);
+        }
+        Self::checked_end(self.end, batch.len())
     }
 
     fn checked_end(end: usize, len: usize) -> Result<usize, AppendError> {
@@ -104,7 +113,7 @@ impl<'a, B: crate::AppendIo + ?Sized> WalAppender<'a, B> {
 
     pub(crate) fn persist(&mut self, bytes: &[u8]) -> Result<(), AppendError> {
         let next_end = self.batch_end(bytes)?;
-        self.end = None;
+        self.poisoned = true;
         let mut remaining = bytes;
         while !remaining.is_empty() {
             match self.backend.write_at_end(remaining) {
@@ -121,7 +130,8 @@ impl<'a, B: crate::AppendIo + ?Sized> WalAppender<'a, B> {
         self.backend
             .sync()
             .map_err(|error| AppendError::Io(error.kind()))?;
-        self.end = Some(next_end);
+        self.end = next_end;
+        self.poisoned = false;
         Ok(())
     }
 }
