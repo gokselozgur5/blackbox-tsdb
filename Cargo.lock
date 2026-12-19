@@ -3,5 +3,9 @@
 version = 4
 
 [[package]]
+name = "blackbox-codec"
+version = "0.2.0"
+
+[[package]]
 name = "blackbox-wal"
 version = "0.1.0"
