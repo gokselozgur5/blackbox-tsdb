@@ -7,5 +7,12 @@ name = "blackbox-codec"
 version = "0.2.0"
 
 [[package]]
+name = "blackbox-segment"
+version = "0.1.0"
+dependencies = [
+ "blackbox-codec",
+]
+
+[[package]]
 name = "blackbox-wal"
 version = "0.1.0"
