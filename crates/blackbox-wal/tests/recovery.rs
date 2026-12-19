@@ -1,4 +1,4 @@
-use blackbox_wal::{scan_recovery, RecoveryAction, RecoveryScan};
+use blackbox_wal::{scan_recovery, RecoveryAction, RecoveryScan, StorageError};
 
 const HEADER: [u8; 16] = [0x42, 0x57, 0x41, 0x4c, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 const A: [u8; 26] = [
@@ -30,4 +30,48 @@ fn scans_every_tail_cut_without_changing_input() {
         assert_eq!(scan_recovery(&bytes), Ok(expected), "retained {retained}");
         assert_eq!(bytes, original);
     }
+}
+
+#[test]
+fn proposes_truncation_for_a_terminal_checksum_mismatch() {
+    let mut bytes = [HEADER.as_slice(), &A, &B].concat();
+    bytes[67] ^= 1;
+    let original = bytes.clone();
+    assert_eq!(
+        scan_recovery(&bytes),
+        Ok(RecoveryScan {
+            valid_prefix: 42,
+            action: RecoveryAction::Truncate,
+        })
+    );
+    assert_eq!(bytes, original);
+}
+
+#[test]
+fn refuses_checksum_damage_before_verified_downstream_data() {
+    let mut bytes = [HEADER.as_slice(), &A, &B].concat();
+    bytes[41] ^= 1;
+    assert!(matches!(
+        scan_recovery(&bytes),
+        Err(StorageError::CorruptFrame { offset: 16, .. })
+    ));
+}
+
+#[test]
+fn refuses_a_forged_length_that_hides_a_verified_frame() {
+    let mut bytes = [HEADER.as_slice(), &A, &B].concat();
+    // One length points exactly to EOF and the other extends past EOF.
+    bytes[20..22].copy_from_slice(&34u16.to_le_bytes());
+    assert!(matches!(
+        scan_recovery(&bytes),
+        Err(StorageError::CorruptFrame { offset: 16, .. })
+    ));
+    bytes[20..22].copy_from_slice(&u16::MAX.to_le_bytes());
+    assert_eq!(
+        scan_recovery(&bytes),
+        Err(StorageError::BoundsViolation {
+            offset: 16,
+            len: 18 + usize::from(u16::MAX),
+        })
+    );
 }
