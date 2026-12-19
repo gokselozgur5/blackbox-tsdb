@@ -1,3 +1,6 @@
+#[path = "compact.rs"]
+mod compact;
+
 use crate::{
     budget::BudgetError,
     expire::{expired_paths, ExpireError},
