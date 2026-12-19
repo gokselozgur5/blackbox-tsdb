@@ -7,23 +7,25 @@ use std::sync::{Arc, Mutex};
 
 /// In-process coordination for WAL-backed ingestion and point-in-time reads.
 pub struct Engine {
-    state: Mutex<Arc<Head>>,
+    state: Mutex<Snapshot>,
+    writer: Mutex<()>,
 }
 
 impl Engine {
     /// Take ownership of the head containing the current acknowledged samples.
     pub fn new(head: Head) -> Self {
         Self {
-            state: Mutex::new(Arc::new(head)),
+            state: Mutex::new(Snapshot {
+                head: Arc::new(head),
+            }),
+            writer: Mutex::new(()),
         }
     }
 
     /// Pin the current view so later writes cannot change it.
     pub fn snapshot(&self) -> Result<Snapshot, EngineError> {
-        let head = self.state.lock().map_err(|_| EngineError::Poisoned)?;
-        Ok(Snapshot {
-            head: Arc::clone(&head),
-        })
+        let state = self.state.lock().map_err(|_| EngineError::Poisoned)?;
+        Ok(state.clone())
     }
 
     /// Durably append a sample before making it visible to subsequent snapshots.
@@ -33,8 +35,9 @@ impl Engine {
         series: SeriesId,
         sample: Sample,
     ) -> Result<(), EngineError> {
-        let mut head = self.state.lock().map_err(|_| EngineError::Poisoned)?;
-        Arc::make_mut(&mut head)
+        let _writer = self.writer.lock().map_err(|_| EngineError::Poisoned)?;
+        let mut state = self.state.lock().map_err(|_| EngineError::Poisoned)?;
+        Arc::make_mut(&mut state.head)
             .append(wal, series, sample)
             .map_err(EngineError::Append)
     }
