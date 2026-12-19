@@ -139,6 +139,15 @@ impl BlockDirectory {
         Self::new(entries, block_region)
     }
 
+    /// Check that the nonoverlapping entries cover the region used to validate them.
+    pub(crate) fn covers(&self, byte_len: u32) -> bool {
+        self.entries
+            .iter()
+            .map(|entry| u64::from(entry.len))
+            .sum::<u64>()
+            == u64::from(byte_len)
+    }
+
     /// Select blocks for one series that intersect the inclusive time range.
     ///
     /// An inverted query returns no entries.
