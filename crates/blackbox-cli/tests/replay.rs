@@ -130,3 +130,41 @@ pub fn merged_snapshot(
     }
     blackbox_query::merge::merge(sources)
 }
+
+pub fn assert_replay(
+    snapshot: &blackbox_engine::snapshot::Snapshot,
+    channels: u32,
+    input: &[(SeriesId, Sample)],
+    stage: &str,
+) -> Result<(), Box<dyn Error>> {
+    let mut ordered = input.to_vec();
+    ordered.sort_by_key(|(series, sample)| (sample.t_ns, *series));
+    let mut previous = None;
+    for pass in 0..3 {
+        let mut merged = merged_snapshot(snapshot, channels)?;
+        let mut digest = 0xcbf2_9ce4_8422_2325_u64;
+        for (index, &(id, sample)) in ordered.iter().enumerate() {
+            let actual = merged
+                .next()
+                .transpose()?
+                .map(|(id, sample)| row(id.0, sample.t_ns, sample.value));
+            assert_eq!(actual, Some(row(id.0, sample.t_ns, sample.value)),
+                "{stage}, pass {pass}, row {index}, expected input {id:?} {sample:?} (bits {:016x})", sample.value.to_bits());
+            for byte in actual.unwrap() {
+                digest = (digest ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+            }
+        }
+        let extra = merged.next().transpose()?;
+        assert!(
+            extra.is_none(),
+            "{stage}, pass {pass}, first extra row {}: {extra:?}",
+            ordered.len()
+        );
+        assert_eq!(
+            *previous.get_or_insert(digest),
+            digest,
+            "{stage}, pass {pass}"
+        );
+    }
+    Ok(())
+}
