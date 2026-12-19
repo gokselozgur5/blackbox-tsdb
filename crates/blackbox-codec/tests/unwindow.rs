@@ -1,4 +1,4 @@
-use blackbox_codec::{StorageError, UnwindowError, XorDecoder};
+use blackbox_codec::{StorageError, UnwindowError, XorDecoder, XorEncoder};
 
 fn assert_decoding(bytes: &[u8], valid_bits: usize, expected: &[u64]) {
     let mut decoder = XorDecoder::new(bytes, valid_bits).unwrap();
@@ -96,4 +96,34 @@ fn rejects_truncation_without_consuming_the_record() {
             );
         }
     }
+}
+
+#[test]
+fn interoperates_with_the_writer_for_raw_binary64_values() {
+    let samples = [
+        0.0f64.to_bits(),
+        (-0.0f64).to_bits(),
+        1,
+        f64::INFINITY.to_bits(),
+        f64::NEG_INFINITY.to_bits(),
+        0x7ff8_0000_0000_0001,
+        0x7ff8_0000_0000_0001,
+        0x7ff0_0000_0000_0002,
+        0,
+    ];
+    let mut encoder = XorEncoder::default();
+    for bits in samples {
+        encoder.push(bits).unwrap();
+    }
+    let valid_bits = encoder.bit_len();
+    assert_decoding(&encoder.finish(), valid_bits, &samples);
+}
+
+#[test]
+fn respects_an_empty_logical_stream_and_rejects_excess_bits() {
+    assert_decoding(&[0xff], 0, &[]);
+    assert_eq!(
+        XorDecoder::new(&[0xff], 9).unwrap_err(),
+        StorageError::BoundsViolation { offset: 0, len: 9 }
+    );
 }
