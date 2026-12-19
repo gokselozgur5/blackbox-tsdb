@@ -44,6 +44,35 @@ impl Container {
         }
     }
 
+    pub(crate) fn remove(&mut self, id: u16) -> bool {
+        match self {
+            Self::Sparse(ids) => {
+                let Ok(index) = ids.binary_search(&id) else {
+                    return false;
+                };
+                ids.remove(index);
+            }
+            Self::Dense { words, len } => {
+                let word = &mut words[usize::from(id) / 64];
+                let mask = 1 << (id % 64);
+                if *word & mask == 0 {
+                    return false;
+                }
+                *word &= !mask;
+                *len -= 1;
+                // Leave space between the thresholds to avoid repeated conversions.
+                if *len <= SPARSE_LIMIT / 2 {
+                    *self = Self::Sparse(bitmap_members(words).collect());
+                }
+            }
+        }
+        true
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        matches!(self, Self::Sparse(ids) if ids.is_empty())
+    }
+
     pub(crate) fn iter(&self) -> impl Iterator<Item = u16> + '_ {
         let (ids, words): (&[u16], &[u64]) = match self {
             Self::Sparse(ids) => (ids, &[]),
