@@ -2,10 +2,10 @@ use blackbox_engine::engine::Engine;
 use blackbox_wal::{LockedWal, Sample, SeriesId, WalAppender, WalHeader};
 use std::{error::Error, fs, io::Write, path::PathBuf, time::SystemTime};
 
-pub struct Fixture(PathBuf);
+struct Fixture(PathBuf);
 
 impl Fixture {
-    pub fn create() -> Result<Self, Box<dyn Error>> {
+    fn create() -> Result<Self, Box<dyn Error>> {
         let nonce = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)?;
         let path = std::env::temp_dir().join(format!(
             "blackbox-replay-{}-{}",
@@ -16,7 +16,7 @@ impl Fixture {
         Ok(Self(path))
     }
 
-    pub fn ingest(
+    fn ingest(
         &self,
         engine: &Engine,
         generation: i64,
@@ -48,7 +48,7 @@ impl Drop for Fixture {
     }
 }
 
-pub fn segment_image(
+fn segment_image(
     input: &[(SeriesId, Sample)],
 ) -> Result<Vec<u8>, blackbox_segment::blocks::BlockError> {
     use blackbox_segment::{
@@ -97,7 +97,7 @@ pub fn segment_image(
     Ok(image)
 }
 
-pub fn row(series: u32, timestamp: i64, value: f64) -> [u8; 20] {
+fn row(series: u32, timestamp: i64, value: f64) -> [u8; 20] {
     let mut bytes = [0; 20];
     bytes[..4].copy_from_slice(&series.to_le_bytes());
     bytes[4..12].copy_from_slice(&timestamp.to_le_bytes());
@@ -105,7 +105,7 @@ pub fn row(series: u32, timestamp: i64, value: f64) -> [u8; 20] {
     bytes
 }
 
-pub fn merged_snapshot(
+fn merged_snapshot(
     snapshot: &blackbox_engine::snapshot::Snapshot,
     channels: u32,
 ) -> Result<
@@ -131,7 +131,7 @@ pub fn merged_snapshot(
     blackbox_query::merge::merge(sources)
 }
 
-pub fn assert_replay(
+fn assert_replay(
     snapshot: &blackbox_engine::snapshot::Snapshot,
     channels: u32,
     input: &[(SeriesId, Sample)],
@@ -169,7 +169,7 @@ pub fn assert_replay(
     Ok(())
 }
 
-pub fn generation_input(generation: i64, channels: u32) -> Vec<(SeriesId, Sample)> {
+fn generation_input(generation: i64, channels: u32) -> Vec<(SeriesId, Sample)> {
     // Adjacent generations share an endpoint. Preserve distinct bit patterns
     // when the same series and timestamp appear on both sides of a rotation.
     let mut input = Vec::new();
@@ -207,6 +207,7 @@ fn replay_is_stable_across_rotation_and_expiry() -> Result<(), Box<dyn Error>> {
     let before_rotation = engine.snapshot()?;
     engine.seal_file(&old_path, segment_image(&oldest)?)?;
     assert_replay(&before_rotation, channels, &oldest, "pinned head")?;
+    drop(before_rotation);
     assert_replay(&engine.snapshot()?, channels, &oldest, "published head")?;
 
     fixture.ingest(&engine, 1, &newer)?;
@@ -233,7 +234,7 @@ fn replay_is_stable_across_rotation_and_expiry() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-pub struct ObservedSeal<F>(pub blackbox_engine::seal::FileSeal, pub F);
+struct ObservedSeal<F>(blackbox_engine::seal::FileSeal, F);
 
 impl<F: FnMut()> blackbox_engine::seal::SealStorage for ObservedSeal<F> {
     fn destination(
@@ -283,6 +284,9 @@ fn replay_of_256_channels_stays_within_the_ingestion_budget() -> Result<(), Box<
     fixture.ingest(&engine, 1, &second)?;
     assert_eq!(observer.reserved_buffer_bytes(), 2 * one_head);
 
+    let all: Vec<_> = first.iter().chain(&second).copied().collect();
+    assert_replay(&engine.snapshot()?, CHANNELS, &all, "sealed and active")?;
+
     let image = segment_image(&second)?;
     let pending_bytes = image.capacity();
     let mut peak = 0;
@@ -298,7 +302,6 @@ fn replay_of_256_channels_stays_within_the_ingestion_budget() -> Result<(), Box<
     drop(pinned);
     assert_eq!(observer.reserved_buffer_bytes(), 0);
 
-    let all = [first, second].concat();
     assert_replay(
         &engine.snapshot()?,
         CHANNELS,
