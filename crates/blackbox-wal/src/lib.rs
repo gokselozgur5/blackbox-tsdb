@@ -12,7 +12,7 @@ pub use crc32c::crc32c;
 pub use frame::{decode_sample, encode_sample, WalFrame};
 pub use header::{WalHeader, WAL_HEADER_LEN};
 pub use identity::{ChannelKey, ChannelKeyError};
-pub use io::{LockedWal, RepairIo};
+pub use io::{AppendIo, LockedWal, RepairIo};
 pub use recovery::{
     plan_repair, scan_recovery, RecoveryAction, RecoveryScan, RepairError, RepairPlan,
 };

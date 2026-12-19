@@ -49,3 +49,23 @@ impl RepairIo for LockedWal {
         self.file.sync_all()
     }
 }
+
+/// Exclusive access to a WAL that supports appending and syncing bytes.
+///
+/// The inherited sync operation must make all appended bytes durable.
+pub trait AppendIo: RepairIo {
+    /// Writes a prefix of the buffer at EOF and returns the number of bytes written.
+    ///
+    /// A successful count cannot exceed the buffer length. An interrupted
+    /// operation must leave the WAL unchanged so it can be retried.
+    fn write_at_end(&mut self, bytes: &[u8]) -> io::Result<usize>;
+}
+
+impl AppendIo for LockedWal {
+    fn write_at_end(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        use std::io::{Seek, SeekFrom, Write};
+
+        self.file.seek(SeekFrom::End(0))?;
+        self.file.write(bytes)
+    }
+}
