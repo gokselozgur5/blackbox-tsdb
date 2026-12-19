@@ -5,3 +5,6 @@ edition = "2021"
 
 [dependencies]
 blackbox-codec = { path = "../blackbox-codec" }
+
+[dev-dependencies]
+allocation-counter = "0.8.1"
