@@ -37,3 +37,44 @@ fn push_string(payload: &mut Vec<u8>, value: &str, offset: u64) -> Result<(), Ca
     payload.extend_from_slice(value.as_bytes());
     Ok(())
 }
+
+pub(crate) fn decode(
+    bytes: &[u8],
+    offset: u64,
+) -> Result<(SeriesId, ChannelKey, usize), CatalogError> {
+    let (frame, consumed) = WalFrame::decode(bytes, offset).map_err(CatalogError::Frame)?;
+    if frame.t_ns != 0 {
+        return Err(CatalogError::InvalidKey { offset });
+    }
+    let key = decode_key(frame.payload).ok_or(CatalogError::InvalidKey { offset })?;
+    Ok((frame.series, key, consumed))
+}
+
+fn decode_key(mut bytes: &[u8]) -> Option<ChannelKey> {
+    let name = read_string(&mut bytes)?;
+    let count = usize::from(read_u16(&mut bytes)?);
+    if count > bytes.len() / 4 {
+        return None;
+    }
+    let mut tags = Vec::with_capacity(count);
+    for _ in 0..count {
+        tags.push((read_string(&mut bytes)?, read_string(&mut bytes)?));
+    }
+    if !bytes.is_empty() {
+        return None;
+    }
+    ChannelKey::new(name, &tags).ok()
+}
+
+fn read_u16(bytes: &mut &[u8]) -> Option<u16> {
+    let value = u16::from_le_bytes(*bytes.first_chunk()?);
+    *bytes = &bytes[2..];
+    Some(value)
+}
+
+fn read_string<'a>(bytes: &mut &'a [u8]) -> Option<&'a str> {
+    let len = usize::from(read_u16(bytes)?);
+    let (value, rest) = bytes.split_at_checked(len)?;
+    *bytes = rest;
+    std::str::from_utf8(value).ok()
+}
