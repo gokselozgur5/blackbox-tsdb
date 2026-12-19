@@ -1,5 +1,6 @@
 //! Independent compressed series blocks.
 
+use blackbox_codec::{DeltaEncoder, XorEncoder};
 /// The identifier stored in a segment block header.
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -110,4 +111,50 @@ impl BlockHeader {
 
 fn read_u32(bytes: &[u8], offset: usize) -> u32 {
     u32::from_le_bytes(*bytes[offset..].first_chunk().unwrap())
+}
+
+fn sample_count(count: usize) -> Result<u32, BlockError> {
+    let count = u32::try_from(count).map_err(|_| BlockError::SampleCountOverflow)?;
+    if count == 0 {
+        return Err(BlockError::EmptyBlock);
+    }
+    Ok(count)
+}
+
+fn payload_bits(timestamp_bits: usize, value_bits: usize) -> Result<u32, BlockError> {
+    let aligned = (STREAM_PREFIX_LEN as u128 + timestamp_bits.div_ceil(8) as u128) * 8;
+    u32::try_from(aligned + value_bits as u128).map_err(|_| BlockError::PayloadLengthOverflow)
+}
+
+/// Encode one nonempty, timestamp-ordered series block.
+pub fn encode_block(series_id: SeriesId, samples: &[Sample]) -> Result<Vec<u8>, BlockError> {
+    let count = sample_count(samples.len())?;
+    let minimum =
+        usize::try_from(u64::from(count) + 63).map_err(|_| BlockError::PayloadLengthOverflow)?;
+    payload_bits(minimum, minimum)?;
+    let mut timestamps = DeltaEncoder::default();
+    let mut values = XorEncoder::default();
+    for sample in samples {
+        timestamps
+            .push(sample.t_ns)
+            .map_err(BlockError::TimestampEncode)?;
+        values
+            .push(sample.value.to_bits())
+            .map_err(BlockError::ValueEncode)?;
+        payload_bits(timestamps.bit_len(), values.bit_len())?;
+    }
+    let bit_len = payload_bits(timestamps.bit_len(), values.bit_len())?;
+    let timestamp_bits = timestamps.bit_len() as u32;
+    let mut block = Vec::new();
+    block
+        .try_reserve_exact(HEADER_LEN + (bit_len as usize).div_ceil(8))
+        .map_err(|_| BlockError::AllocationFailed)?;
+    for field in [0, series_id.0, count, bit_len, timestamp_bits] {
+        block.extend_from_slice(&field.to_le_bytes());
+    }
+    block.extend_from_slice(&timestamps.finish());
+    block.extend_from_slice(&values.finish());
+    let checksum = crc32c(&block[4..]);
+    block[..4].copy_from_slice(&checksum.to_le_bytes());
+    Ok(block)
 }
