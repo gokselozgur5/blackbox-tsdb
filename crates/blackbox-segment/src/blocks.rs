@@ -232,13 +232,27 @@ impl BlockHeader {
 
 /// Decode exactly one complete block, validating both streams before returning samples.
 pub fn decode_block(block: &[u8]) -> Result<DecodedBlock, BlockError> {
+    let mut samples = Vec::new();
+    let header = visit_samples(block, |sample| {
+        samples
+            .try_reserve(1)
+            .map_err(|_| BlockError::AllocationFailed)?;
+        samples.push(sample);
+        Ok(())
+    })?;
+    Ok(DecodedBlock { header, samples })
+}
+
+pub(crate) fn visit_samples(
+    block: &[u8],
+    mut visit: impl FnMut(Sample) -> Result<(), BlockError>,
+) -> Result<BlockHeader, BlockError> {
     let header = BlockHeader::parse_envelope(block)?;
     let [(timestamp_bytes, timestamp_bits), (value_bytes, value_bits)] = header.streams(block)?;
     let mut timestamps = DeltaDecoder::new(timestamp_bytes, timestamp_bits)
         .map_err(|error| BlockError::TimestampDecode(error.into()))?;
     let mut values = XorDecoder::new(value_bytes, value_bits)
         .map_err(|error| BlockError::ValueDecode(error.into()))?;
-    let mut samples = Vec::new();
     for _ in 0..header.sample_count {
         let t_ns = timestamps
             .next_timestamp()
@@ -248,13 +262,10 @@ pub fn decode_block(block: &[u8]) -> Result<DecodedBlock, BlockError> {
             .next_bits()
             .map_err(BlockError::ValueDecode)?
             .ok_or(BlockError::InvalidSampleCount)?;
-        samples
-            .try_reserve(1)
-            .map_err(|_| BlockError::AllocationFailed)?;
-        samples.push(Sample {
+        visit(Sample {
             t_ns,
             value: f64::from_bits(bits),
-        });
+        })?;
     }
     if timestamps
         .next_timestamp()
@@ -267,7 +278,7 @@ pub fn decode_block(block: &[u8]) -> Result<DecodedBlock, BlockError> {
     {
         return Err(BlockError::InvalidSampleCount);
     }
-    Ok(DecodedBlock { header, samples })
+    Ok(header)
 }
 
 #[cfg(test)]
