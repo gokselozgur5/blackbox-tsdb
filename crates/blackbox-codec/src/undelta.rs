@@ -1,5 +1,4 @@
-use crate::StorageError;
-use crate::{BitReader, SliceBitReader};
+use crate::{BitReader, SliceBitReader, StorageError};
 
 /// An error returned when a timestamp record cannot be decoded.
 #[derive(Debug, PartialEq, Eq)]
@@ -46,14 +45,21 @@ pub struct DeltaDecoder<'a> {
 
 impl<'a> DeltaDecoder<'a> {
     /// Begin decoding with the specified bit count, excluding byte padding.
+    ///
+    /// # Errors
+    /// Returns a bounds error if the slice cannot hold the specified bit count.
     pub fn new(bytes: &'a [u8], valid_bits: usize) -> Result<Self, StorageError> {
         Ok(Self {
             reader: SliceBitReader::new(bytes, valid_bits)?,
             previous: None,
         })
     }
+
     /// Decode the next timestamp, returning `None` at the logical end.
-    /// An error preserves the cursor and reconstruction state.
+    ///
+    /// # Errors
+    /// Returns an error for a truncated record, arithmetic overflow, or a
+    /// decreasing timestamp. An error preserves the cursor and state.
     pub fn next_timestamp(&mut self) -> Result<Option<i64>, UndeltaError> {
         if self.reader.remaining_bits() == 0 {
             return Ok(None);
