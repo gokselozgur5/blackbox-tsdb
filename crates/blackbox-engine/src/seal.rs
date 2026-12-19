@@ -115,8 +115,14 @@ impl FileSeal {
 
 impl SealStorage for FileSeal {
     fn destination(&mut self, expected: &[u8]) -> io::Result<Destination> {
-        match fs::read(&self.destination) {
-            Ok(bytes) if bytes == expected => Ok(Destination::Identical),
+        match fs::symlink_metadata(&self.destination) {
+            Ok(metadata) if metadata.is_file() && metadata.len() == expected.len() as u64 => {
+                if fs::read(&self.destination)? == expected {
+                    Ok(Destination::Identical)
+                } else {
+                    Ok(Destination::Different)
+                }
+            }
             Ok(_) => Ok(Destination::Different),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Destination::Missing),
             Err(error) => Err(error),
