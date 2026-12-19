@@ -24,14 +24,22 @@ pub struct SeriesRegistry {
 
 impl Default for SeriesRegistry {
     fn default() -> Self {
-        Self {
-            entries: BTreeMap::new(),
-            next: Some(0),
-        }
+        Self::with_first_id(SeriesId(0))
     }
 }
 
 impl SeriesRegistry {
+    /// Creates an empty registry whose first allocation is `first_id`.
+    ///
+    /// The caller must own the identifier range from `first_id` through
+    /// `u32::MAX` and ensure it does not overlap another allocation range.
+    pub fn with_first_id(first_id: SeriesId) -> Self {
+        Self {
+            entries: BTreeMap::new(),
+            next: Some(first_id.0),
+        }
+    }
+
     /// Returns the channel's identifier, allocating one if needed.
     /// Existing registrations remain available after exhaustion.
     pub fn register(&mut self, key: ChannelKey) -> Result<SeriesId, SeriesIdExhausted> {
