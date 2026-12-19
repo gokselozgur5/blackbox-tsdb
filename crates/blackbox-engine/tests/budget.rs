@@ -186,7 +186,10 @@ fn seal_rejects_an_image_one_byte_over_the_shared_limit() {
     let pinned = engine.snapshot().unwrap();
     let mut storage = SealStorage(io::sink(), || Ok(()), 0);
 
-    assert!(engine.seal(&mut storage, image).is_err());
+    assert!(matches!(
+        engine.seal(&mut storage, image),
+        Err(EngineError::Budget(BudgetError::LimitExceeded))
+    ));
     assert_eq!(storage.2, 0);
     assert_eq!(observer.reserved_buffer_bytes(), head_bytes);
     drop(pinned);
@@ -200,7 +203,8 @@ fn seal_rejects_an_image_one_byte_over_the_shared_limit() {
 #[test]
 fn stalled_publication_keeps_the_source_reserved_until_readers_release_it() {
     let capacity = size_of::<Sample>();
-    let mut contender = Head::with_buffer_limit(1, 1, capacity);
+    let limit = capacity + IMAGE.len();
+    let mut contender = Head::with_buffer_limit(1, 1, limit);
     let engine = Engine::new(contender.clone());
     let series = SeriesId(3);
     let mut source = MemoryWal::default();
@@ -218,7 +222,7 @@ fn stalled_publication_keeps_the_source_reserved_until_readers_release_it() {
                 contender.append(&mut wal, series, SAMPLE),
                 Err(HeadError::Budget(BudgetError::LimitExceeded))
             );
-            assert_eq!(contender.reserved_buffer_bytes(), capacity);
+            assert_eq!(contender.reserved_buffer_bytes(), limit);
         }
         Ok(())
     };

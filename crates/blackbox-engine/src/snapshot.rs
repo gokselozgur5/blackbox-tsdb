@@ -10,7 +10,7 @@ use std::sync::Arc;
 #[derive(Clone)]
 pub struct Snapshot {
     pub(crate) head: Arc<Head>,
-    pub(crate) sealed: Arc<Vec<Arc<[u8]>>>,
+    pub(crate) sealed: Arc<Vec<Arc<Vec<u8>>>>,
 }
 
 impl Snapshot {
