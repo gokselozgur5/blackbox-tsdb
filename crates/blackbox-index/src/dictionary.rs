@@ -1,5 +1,5 @@
 use blackbox_wal::ChannelKey;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct StringId(pub u32);
@@ -15,6 +15,9 @@ pub struct TagRef {
 pub enum DictionaryError {
     TooManyStrings,
     UnknownString(StringId),
+    TruncatedReference,
+    OversizeReference,
+    DuplicateTagKey(StringId),
 }
 
 #[derive(Debug, Default)]
@@ -58,5 +61,50 @@ impl TagDictionary {
     pub fn resolve_tag(&self, tag: TagRef) -> Result<(&str, &str), DictionaryError> {
         let resolve = |id| self.resolve(id).ok_or(DictionaryError::UnknownString(id));
         Ok((resolve(tag.key)?, resolve(tag.value)?))
+    }
+}
+
+impl TagRef {
+    /// Encodes the key and value as two little-endian identifiers.
+    pub fn to_le_bytes(self) -> [u8; 8] {
+        let mut bytes = [0; 8];
+        bytes[..4].copy_from_slice(&self.key.0.to_le_bytes());
+        bytes[4..].copy_from_slice(&self.value.0.to_le_bytes());
+        bytes
+    }
+}
+
+impl TagDictionary {
+    /// Decodes one reference and checks both identifiers against this dictionary.
+    pub fn decode_tag(&self, bytes: &[u8]) -> Result<TagRef, DictionaryError> {
+        let (key, tail) = bytes
+            .split_first_chunk()
+            .ok_or(DictionaryError::TruncatedReference)?;
+        let (value, rest) = tail
+            .split_first_chunk()
+            .ok_or(DictionaryError::TruncatedReference)?;
+        if !rest.is_empty() {
+            return Err(DictionaryError::OversizeReference);
+        }
+        let tag = TagRef {
+            key: StringId(u32::from_le_bytes(*key)),
+            value: StringId(u32::from_le_bytes(*value)),
+        };
+        self.resolve_tag(tag)?;
+        Ok(tag)
+    }
+
+    /// Resolves a set of references in input order and rejects repeated keys.
+    pub fn resolve_tags(&self, tags: &[TagRef]) -> Result<Vec<(&str, &str)>, DictionaryError> {
+        let mut keys = HashSet::new();
+        tags.iter()
+            .map(|&tag| {
+                let pair = self.resolve_tag(tag)?;
+                if !keys.insert(tag.key) {
+                    return Err(DictionaryError::DuplicateTagKey(tag.key));
+                }
+                Ok(pair)
+            })
+            .collect()
     }
 }
