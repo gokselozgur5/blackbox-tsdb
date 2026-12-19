@@ -92,3 +92,49 @@ impl<F: FnMut() -> io::Result<()>> SealStorage for Storage<F> {
         (self.sync_directory)()
     }
 }
+
+#[test]
+fn snapshots_preserve_boundary_duplicates_across_concurrent_seal() {
+    use std::{sync::mpsc::channel, thread, time::Duration};
+
+    let engine = Engine::new(Head::new(1, 1));
+    let mut backend = MemoryWal::new();
+    let mut wal = WalAppender::open(&mut backend).unwrap();
+    let mut first = Storage {
+        staged: vec![],
+        published: None,
+        sync_directory: || Ok(()),
+    };
+    engine.append(&mut wal, SERIES, BOUNDARY).unwrap();
+    engine.seal(&mut first, IMAGE.to_vec()).unwrap();
+    engine.append(&mut wal, SERIES, BOUNDARY).unwrap();
+    let reference = vec![BOUNDARY, BOUNDARY];
+
+    let pinned = thread::scope(|scope| {
+        let (visible, published) = channel();
+        let (resume, proceed) = channel();
+        let engine = &engine;
+        let worker = scope.spawn(move || {
+            let mut second = Storage {
+                staged: vec![],
+                published: None,
+                sync_directory: move || {
+                    visible.send(()).unwrap();
+                    proceed.recv_timeout(Duration::from_secs(10)).unwrap();
+                    Ok(())
+                },
+            };
+            engine.seal(&mut second, IMAGE.to_vec()).unwrap();
+        });
+        published.recv_timeout(Duration::from_secs(10)).unwrap();
+        let pinned = engine.snapshot().unwrap();
+        resume.send(()).unwrap();
+        worker.join().unwrap();
+        pinned
+    });
+
+    let current = engine.snapshot().unwrap();
+    assert_eq!(pinned.scan(SERIES, 28, 30).unwrap(), reference);
+    assert_eq!(current.scan(SERIES, 29, 29).unwrap(), reference);
+    assert_eq!(first.published.as_deref(), Some(IMAGE));
+}
