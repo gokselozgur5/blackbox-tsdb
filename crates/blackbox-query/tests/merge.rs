@@ -83,3 +83,31 @@ fn reports_refill_error_after_the_selected_sample_and_stops() {
     assert_eq!(cursor.next(), None);
     assert_eq!(cursor.next(), None);
 }
+
+#[test]
+fn keeps_at_most_one_unemitted_sample_per_cursor() {
+    use std::cell::Cell;
+
+    let reads = [Cell::new(0), Cell::new(0), Cell::new(0)];
+    let inputs = reads.iter().enumerate().map(|(source, reads)| {
+        let cursor = (source as i64..).step_by(3).map(move |t_ns| {
+            reads.set(reads.get() + 1);
+            Ok::<_, ()>(Sample { t_ns, value: 0.0 })
+        });
+        (SeriesId(source as u32), cursor)
+    });
+
+    let mut cursor = merge(inputs).unwrap();
+    assert_eq!(reads.each_ref().map(Cell::get), [1; 3]);
+    let mut emitted = [0; 3];
+    for t_ns in 0..300 {
+        let (series, sample) = cursor.next().unwrap().unwrap();
+        assert_eq!(sample.t_ns, t_ns);
+        let source = series.0 as usize;
+        emitted[source] += 1;
+        for (reads, emitted) in reads.iter().zip(emitted) {
+            assert!(reads.get() >= emitted);
+            assert!(reads.get() - emitted <= 1);
+        }
+    }
+}
