@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod append;
 mod crc32c;
 mod frame;
 mod header;
@@ -8,6 +9,7 @@ mod io;
 mod recovery;
 mod types;
 
+pub use append::AppendError;
 pub use crc32c::crc32c;
 pub use frame::{decode_sample, encode_sample, WalFrame};
 pub use header::{WalHeader, WAL_HEADER_LEN};
