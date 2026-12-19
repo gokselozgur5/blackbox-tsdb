@@ -1,12 +1,22 @@
 use blackbox_engine::engine::Engine;
 use blackbox_wal::{LockedWal, Sample, SeriesId, WalAppender, WalHeader};
-use std::{error::Error, fs, io::Write, path::PathBuf, time::SystemTime};
+use std::{
+    error::Error,
+    fs,
+    io::{self, Write},
+    path::PathBuf,
+    time::{Duration, SystemTime},
+};
 
 struct Fixture(PathBuf);
 
 impl Fixture {
     fn create() -> Result<Self, Box<dyn Error>> {
         let nonce = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)?;
+        Ok(Self::create_at(nonce)?)
+    }
+
+    fn create_at(nonce: Duration) -> io::Result<Self> {
         let path = std::env::temp_dir().join(format!(
             "blackbox-replay-{}-{}",
             std::process::id(),
@@ -40,6 +50,25 @@ impl Fixture {
         }
         Ok(())
     }
+}
+
+#[test]
+fn fixtures_with_equal_timestamps_are_isolated() -> io::Result<()> {
+    let timestamp = Duration::from_secs(1);
+    let first = Fixture::create_at(timestamp)?;
+    let first_sentinel = first.0.join("first");
+    fs::write(&first_sentinel, b"first fixture")?;
+    let second = Fixture::create_at(timestamp)?;
+    let second_sentinel = second.0.join("second");
+    fs::write(&second_sentinel, b"second fixture")?;
+
+    assert_ne!(first.0, second.0);
+    assert!(!second.0.join("first").try_exists()?);
+    assert!(!first.0.join("second").try_exists()?);
+    drop(second);
+    assert!(!second_sentinel.try_exists()?);
+    assert_eq!(fs::read(first_sentinel)?, b"first fixture");
+    Ok(())
 }
 
 impl Drop for Fixture {
