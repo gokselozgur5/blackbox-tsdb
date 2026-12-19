@@ -77,3 +77,34 @@ fn raw_payload_length_is_bounded_by_u16() {
     let bytes = frame.encode(42).unwrap();
     assert_eq!(WalFrame::decode(&bytes, 42), Ok((frame, 18 + max)));
 }
+
+#[test]
+fn mutated_payload_reports_corruption_at_record_offset() {
+    let mut bytes = FRAME_B;
+    bytes[18] ^= 1;
+    assert!(matches!(
+        WalFrame::decode(&bytes, 42),
+        Err(StorageError::CorruptFrame {
+            offset: 42,
+            expected_crc: 0x5ce3_aead,
+            ..
+        }),
+    ));
+}
+
+#[test]
+fn sample_decoder_rejects_valid_raw_frames_with_non_sample_lengths() {
+    for len in [0, 7, 9] {
+        let bytes = WalFrame {
+            series: SeriesId(7),
+            t_ns: 0,
+            payload: &[0; 9][..len],
+        }
+        .encode(16)
+        .unwrap();
+        assert_eq!(
+            decode_sample(&bytes, 16),
+            Err(StorageError::BoundsViolation { offset: 16, len }),
+        );
+    }
+}
