@@ -42,3 +42,38 @@ impl Budget {
         self.used.load(Relaxed)
     }
 }
+
+impl Budget {
+    pub(crate) fn reserve(&self, bytes: usize) -> Result<Reservation, BudgetError> {
+        let mut used = self.used();
+        loop {
+            let next = used.checked_add(bytes).ok_or(BudgetError::SizeOverflow)?;
+            if next > self.limit {
+                return Err(BudgetError::LimitExceeded);
+            }
+            match self
+                .used
+                .compare_exchange_weak(used, next, Relaxed, Relaxed)
+            {
+                Ok(_) => {
+                    return Ok(Reservation {
+                        used: Arc::clone(&self.used),
+                        bytes,
+                    });
+                }
+                Err(actual) => used = actual,
+            }
+        }
+    }
+}
+
+pub(crate) struct Reservation {
+    used: Arc<AtomicUsize>,
+    bytes: usize,
+}
+
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        self.used.fetch_sub(self.bytes, Relaxed);
+    }
+}
