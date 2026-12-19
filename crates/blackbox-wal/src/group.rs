@@ -27,6 +27,8 @@ impl GroupTicket {
 }
 
 /// An exclusive WAL session with bounded batches driven by caller-supplied monotonic nanoseconds.
+///
+/// Dropping the session cancels pending tickets and discards staged samples.
 pub struct WalGroup<'a, B: ?Sized> {
     appender: WalAppender<'a, B>,
     bytes: Vec<u8>,
@@ -39,6 +41,8 @@ pub struct WalGroup<'a, B: ?Sized> {
 }
 
 impl<'a, B: AppendIo + ?Sized> WalGroup<'a, B> {
+    /// Opens an existing WAL and treats its validated length as the initial frontier.
+    /// The caller must establish durability of the existing bytes before opening.
     pub fn open(
         backend: &'a mut B,
         capacity: NonZeroUsize,
@@ -56,6 +60,8 @@ impl<'a, B: AppendIo + ?Sized> WalGroup<'a, B> {
         })
     }
 
+    /// Polls for an expired batch before admitting a new sample.
+    /// Capacity is checked after polling. Rejected samples do not start a batch.
     pub fn enqueue(
         &mut self,
         now: u64,
@@ -80,6 +86,16 @@ impl<'a, B: AppendIo + ?Sized> WalGroup<'a, B> {
         Ok(GroupTicket(Arc::clone(&self.outcome)))
     }
 
+    /// Returns the end offset of the last successfully synced batch or the opening length.
+    pub fn durable_end(&self) -> usize {
+        self.appender.durable_end()
+    }
+
+    /// Returns the pending batch deadline in caller-supplied nanoseconds.
+    pub fn deadline(&self) -> Option<u64> {
+        self.deadline
+    }
+
     /// Flushes a due batch. Call this by the deadline even when there are no submissions.
     pub fn poll(&mut self, now: u64) -> Result<bool, GroupError> {
         if now < self.last_now {
@@ -95,6 +111,10 @@ impl<'a, B: AppendIo + ?Sized> WalGroup<'a, B> {
         Ok(false)
     }
 
+    /// Flushes pending samples early with one sync. An empty batch performs no I/O.
+    ///
+    /// A write or sync failure poisons the session. Complete but unacknowledged
+    /// records may survive and be visible when the WAL is reopened.
     pub fn flush(&mut self) -> Result<bool, GroupError> {
         if self.pending == 0 {
             return Ok(false);
