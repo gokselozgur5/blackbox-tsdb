@@ -29,21 +29,25 @@ impl AppendIo for MemoryWal {
     }
 }
 
-#[test]
-fn empty_close_is_idempotent_and_does_not_sync() {
+fn new_wal() -> MemoryWal {
     let bytes = WalHeader {
         flags: 0,
         created_ns: 0,
     }
     .encode()
     .to_vec();
-    let mut wal = MemoryWal { bytes, syncs: 0 };
-    let mut group = WalGroup::open(
-        &mut wal,
-        2_usize.try_into().unwrap(),
-        10_u64.try_into().unwrap(),
-    )
-    .unwrap();
+    MemoryWal { bytes, syncs: 0 }
+}
+
+fn open(wal: &mut MemoryWal) -> WalGroup<'_, MemoryWal> {
+    WalGroup::open(wal, 2_usize.try_into().unwrap(), 10_u64.try_into().unwrap()).unwrap()
+}
+
+#[test]
+fn empty_close_is_idempotent_and_does_not_sync() {
+    let mut wal = new_wal();
+    let mut group = open(&mut wal);
+    assert_eq!(group.close(), Ok(()));
     assert_eq!(group.close(), Ok(()));
     drop(group);
     assert_eq!(wal.syncs, 0);
