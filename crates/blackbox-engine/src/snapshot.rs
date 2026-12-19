@@ -4,13 +4,18 @@ use blackbox_segment::{
     views::IndexedSegmentView,
 };
 use blackbox_wal::{Sample, SeriesId};
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
+
+pub(crate) struct PublishedSegment {
+    pub(crate) image: Vec<u8>,
+    pub(crate) path: Option<PathBuf>,
+}
 
 /// A pinned view of acknowledged samples at one instant.
 #[derive(Clone)]
 pub struct Snapshot {
     pub(crate) head: Arc<Head>,
-    pub(crate) sealed: Arc<Vec<Arc<Vec<u8>>>>,
+    pub(crate) sealed: Arc<Vec<Arc<PublishedSegment>>>,
 }
 
 impl Snapshot {
@@ -31,8 +36,8 @@ impl Snapshot {
         let start = head.partition_point(|sample| sample.t_ns < start_ns);
         let end = head.partition_point(|sample| sample.t_ns <= end_ns);
         let mut result = Vec::new();
-        for image in self.sealed.iter() {
-            let segment = IndexedSegmentView::open(image).map_err(ScanError::Segment)?;
+        for segment in self.sealed.iter() {
+            let segment = IndexedSegmentView::open(&segment.image).map_err(ScanError::Segment)?;
             let samples = segment
                 .scan_series(SegmentSeries(series.0), start_ns, end_ns)
                 .map_err(ScanError::Range)?;

@@ -2,7 +2,7 @@ use crate::{
     budget::BudgetError,
     head::{Head, HeadError},
     seal::{seal, SealError, SealStorage},
-    snapshot::Snapshot,
+    snapshot::{PublishedSegment, Snapshot},
 };
 use blackbox_wal::{AppendIo, Sample, SeriesId, WalAppender};
 use std::sync::{Arc, Mutex};
@@ -78,10 +78,10 @@ impl Engine {
             .map_err(EngineError::Budget)?;
         let mut next = state.clone();
         drop(state);
-        let image = Arc::new(image);
-        Arc::make_mut(&mut next.sealed).push(Arc::clone(&image));
+        let segment = Arc::new(PublishedSegment { image, path: None });
+        Arc::make_mut(&mut next.sealed).push(Arc::clone(&segment));
         next.head = Arc::new(next.head.retired());
-        seal(storage, &image, || {
+        seal(storage, &segment.image, || {
             *self.state.lock().map_err(|_| EngineError::Poisoned)? = next;
             Ok(())
         })
