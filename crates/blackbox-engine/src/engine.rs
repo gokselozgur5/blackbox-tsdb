@@ -1,6 +1,9 @@
 use crate::{
     budget::BudgetError,
+    expire::{expired_paths, ExpireError},
     head::{Head, HeadError},
+    retention::RetentionPolicy,
+    retire::RetiredSegment,
     seal::{seal, FileSeal, SealError, SealStorage},
     snapshot::{PublishedSegment, Snapshot},
 };
@@ -13,7 +16,7 @@ use std::{
 /// In-process coordination for WAL-backed ingestion and point-in-time reads.
 pub struct Engine {
     state: Mutex<Snapshot>,
-    writer: Mutex<()>,
+    writer: Mutex<Vec<RetiredSegment>>,
 }
 
 impl Engine {
@@ -24,7 +27,7 @@ impl Engine {
                 head: Arc::new(head),
                 sealed: Arc::default(),
             }),
-            writer: Mutex::new(()),
+            writer: Mutex::default(),
         }
     }
 
@@ -32,6 +35,34 @@ impl Engine {
     pub fn snapshot(&self) -> Result<Snapshot, EngineError> {
         let state = self.state.lock().map_err(|_| EngineError::Poisoned)?;
         Ok(state.clone())
+    }
+
+    /// Publish the retained managed segments and queue expired files for cleanup.
+    ///
+    /// Supply a nondecreasing watermark in the sample time domain. Segments
+    /// published by `seal` have no registered file and remain outside retention.
+    pub fn expire(&self, policy: RetentionPolicy, watermark_ns: i64) -> Result<usize, ExpireError> {
+        let mut pending = self.writer.lock().map_err(|_| ExpireError::Poisoned)?;
+        let mut state = self.state.lock().map_err(|_| ExpireError::Poisoned)?;
+        let paths = expired_paths(&state, policy, watermark_ns)?;
+        let count = paths.len();
+        if count != 0 {
+            let mut next = state.clone();
+            Arc::make_mut(&mut next.sealed).retain(|segment| {
+                if let Some(path) = segment
+                    .path
+                    .as_ref()
+                    .filter(|path| paths.contains(path.as_path()))
+                {
+                    pending.push(RetiredSegment::new(path.clone(), segment));
+                    false
+                } else {
+                    true
+                }
+            });
+            *state = next;
+        }
+        Ok(count)
     }
 
     /// Durably append a sample before making it visible to subsequent snapshots.
@@ -90,9 +121,15 @@ impl Engine {
         image: Vec<u8>,
         path: Option<PathBuf>,
     ) -> Result<(), EngineError> {
-        let _writer = self.writer.lock().map_err(|_| EngineError::Poisoned)?;
+        let pending = self.writer.lock().map_err(|_| EngineError::Poisoned)?;
         let mut state = self.state.lock().map_err(|_| EngineError::Poisoned)?;
-        if path.is_some() && state.sealed.iter().any(|segment| segment.path == path) {
+        if path.as_deref().is_some_and(|path| {
+            pending.iter().any(|segment| segment.reserves(path))
+                || state
+                    .sealed
+                    .iter()
+                    .any(|segment| segment.path.as_deref() == Some(path))
+        }) {
             return Err(EngineError::Seal(SealError::Collision));
         }
         if !state
