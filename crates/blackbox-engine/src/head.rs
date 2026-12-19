@@ -1,6 +1,6 @@
 use crate::budget::{Budget, BudgetError, DEFAULT_BUFFER_BYTES};
 use blackbox_wal::{AppendError, AppendIo, Sample, SeriesId, StorageError, WalAppender};
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 /// A sample could not be admitted to the head or durably logged.
 #[derive(Debug, PartialEq, Eq)]
@@ -26,7 +26,7 @@ pub struct Head {
 
 #[derive(Clone)]
 struct SeriesHead {
-    samples: Vec<Sample>,
+    samples: Arc<Vec<Sample>>,
     last_ns: i64,
 }
 
@@ -100,11 +100,12 @@ impl Head {
             }
         }
         if let Some(head) = self.samples.get_mut(&series) {
-            head.samples
+            let samples = Arc::make_mut(&mut head.samples);
+            samples
                 .try_reserve(1)
                 .map_err(|_| HeadError::AllocationFailed)?;
             wal.append(series, sample).map_err(HeadError::Wal)?;
-            head.samples.push(sample);
+            samples.push(sample);
             head.last_ns = sample.t_ns;
         } else {
             if self.samples.len() == self.max_series {
@@ -122,7 +123,7 @@ impl Head {
             self.samples.insert(
                 series,
                 SeriesHead {
-                    samples,
+                    samples: Arc::new(samples),
                     last_ns: sample.t_ns,
                 },
             );
@@ -144,7 +145,7 @@ impl Head {
                 (
                     series,
                     SeriesHead {
-                        samples: Vec::new(),
+                        samples: Arc::default(),
                         last_ns: head.last_ns,
                     },
                 )
