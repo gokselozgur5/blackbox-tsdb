@@ -2,6 +2,12 @@
 
 use std::hint::black_box;
 
+use blackbox_segment::{
+    blocks::{encode_block, Sample, SeriesId},
+    directory::DirectoryEntry,
+    views::{IndexedSegmentView, SegmentError},
+};
+
 #[test]
 fn allocation_counter_detects_a_heap_allocation() {
     let value = black_box(42_u64);
@@ -12,11 +18,6 @@ fn allocation_counter_detects_a_heap_allocation() {
     assert_eq!(allocations.count_total, 1);
     assert_eq!(allocations.bytes_total, 8);
 }
-
-use blackbox_segment::{
-    blocks::{encode_block, Sample, SeriesId},
-    directory::DirectoryEntry,
-};
 
 const BLOCK_COUNT: u32 = 128;
 const SERIES: SeriesId = SeriesId(1);
@@ -61,4 +62,34 @@ fn segment_image() -> Vec<u8> {
     bytes.extend(checksum(&directory).to_le_bytes());
     bytes.extend(b"GESB");
     bytes
+}
+
+fn summarize(
+    mut cursor: impl Iterator<Item = Result<Sample, SegmentError>>,
+) -> Result<(usize, u64), SegmentError> {
+    cursor.try_fold((0, 0_u64), |(count, checksum), sample| {
+        let sample = sample?;
+        let record = (sample.t_ns as u64).rotate_left(32) ^ sample.value.to_bits();
+        Ok((count + 1, checksum.rotate_left(1).wrapping_add(record)))
+    })
+}
+
+#[test]
+fn scan_across_short_blocks_allocates_nothing() {
+    let image = segment_image();
+    let view = IndexedSegmentView::open(&image).unwrap();
+    let (start, end) = (1, LAST_TIME - 1);
+    // The inclusive interval is 1 through 382, with values equal to 2t + 1.
+    let expected = (382, 0xae11_1aea_bfe0_1ffc);
+    let warmup = view.scan_series(SERIES, start, end).unwrap();
+    assert_eq!(summarize(warmup).unwrap(), expected);
+
+    let cursor = view.scan_series(SERIES, start, end).unwrap();
+    let mut summary = Ok((0, 0));
+    let allocations = allocation_counter::measure(|| {
+        summary = summarize(cursor);
+    });
+
+    assert_eq!(summary.unwrap(), expected);
+    assert_eq!(allocations.count_total, 0, "{allocations:?}");
 }
