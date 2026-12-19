@@ -1,4 +1,4 @@
-use blackbox_wal::{ChannelKey, SeriesId, SeriesRegistry};
+use blackbox_wal::{ChannelKey, SeriesId, SeriesIdExhausted, SeriesRegistry};
 
 #[test]
 fn repeated_registration_does_not_consume_an_identifier() {
@@ -21,4 +21,16 @@ fn delimiters_in_tags_preserve_distinct_channels() {
 
     assert_eq!(registry.register(embedded), Ok(SeriesId(0)));
     assert_eq!(registry.register(separate), Ok(SeriesId(1)));
+}
+
+#[test]
+fn final_identifier_exhausts_new_registrations() {
+    let last = SeriesId(u32::MAX);
+    let mut registry = SeriesRegistry::with_first_id(last);
+    let existing = ChannelKey::new("existing", &[]).unwrap();
+    let new = ChannelKey::new("new", &[]).unwrap();
+
+    assert_eq!(registry.register(existing.clone()), Ok(last));
+    assert_eq!(registry.register(new), Err(SeriesIdExhausted));
+    assert_eq!(registry.register(existing), Ok(last));
 }
