@@ -305,3 +305,24 @@ fn rejects_occupied_destinations_and_invalid_output() {
     assert_eq!(fs::read(occupied).unwrap(), replacement());
     assert_eq!(replay(&engine.snapshot().unwrap()), replay(&pinned));
 }
+
+#[test]
+fn accepts_an_interleaved_identical_sample_when_replay_is_preserved() {
+    let fixture = Fixture::new();
+    let engine = Engine::new(Default::default());
+    fixture.seal(&engine, "z.seg", 0, FIRST);
+    fixture.seal(&engine, "unrelated.seg", 2, SECOND);
+    fixture.seal(&engine, "a.seg", 1, SECOND);
+    let pinned = engine.snapshot().unwrap();
+    let inventory = pinned.levels().unwrap();
+    let plan = plan_compaction(&inventory, 0, u64::MAX).unwrap().unwrap();
+    engine
+        .compact_file(&pinned, &plan, &fixture.0.join("output.seg"), replacement())
+        .unwrap();
+    let next = engine.snapshot().unwrap();
+    assert_eq!(replay(&next), replay(&pinned));
+    let inventory = next.levels().unwrap();
+    assert_eq!(inventory.len(), 2);
+    assert_eq!(inventory[0].level, 1);
+    assert_eq!(inventory[1].level, 2);
+}
