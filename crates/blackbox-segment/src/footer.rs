@@ -1,5 +1,8 @@
 //! Validation for the immutable segment layout.
 
+use crate::blocks::crc32c;
+
+const HEADER_LEN: usize = 32;
 /// The checksum-verified metadata at the start of a segment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SegmentHeader {
@@ -32,3 +35,32 @@ impl std::fmt::Display for SegmentError {
 }
 
 impl std::error::Error for SegmentError {}
+
+impl SegmentHeader {
+    /// Validate and read the fixed header at the beginning of an image.
+    pub fn parse(image: &[u8]) -> Result<Self, SegmentError> {
+        let bytes = image.get(..HEADER_LEN).ok_or(SegmentError::InvalidLength)?;
+        if &bytes[..4] != b"BSEG" {
+            return Err(SegmentError::InvalidHeaderMagic);
+        }
+        let stored = u32::from_le_bytes(bytes[28..32].try_into().unwrap());
+        if crc32c(&bytes[..28]) != stored {
+            return Err(SegmentError::HeaderChecksumMismatch);
+        }
+        let version = u16::from_le_bytes(bytes[4..6].try_into().unwrap());
+        if version != 1 {
+            return Err(SegmentError::UnsupportedVersion(version));
+        }
+        let min_t_ns = i64::from_le_bytes(bytes[8..16].try_into().unwrap());
+        let max_t_ns = i64::from_le_bytes(bytes[16..24].try_into().unwrap());
+        if min_t_ns > max_t_ns {
+            return Err(SegmentError::InvertedTimeBounds);
+        }
+        Ok(Self {
+            flags: u16::from_le_bytes(bytes[6..8].try_into().unwrap()),
+            min_t_ns,
+            max_t_ns,
+            block_count: u32::from_le_bytes(bytes[24..28].try_into().unwrap()),
+        })
+    }
+}
