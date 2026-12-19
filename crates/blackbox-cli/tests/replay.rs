@@ -4,26 +4,52 @@ use std::{
     error::Error,
     fs,
     io::{self, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicUsize, Ordering},
     time::{Duration, SystemTime},
 };
 
 struct Fixture(PathBuf);
 
 impl Fixture {
-    fn create() -> Result<Self, Box<dyn Error>> {
-        let nonce = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)?;
-        Ok(Self::create_at(nonce)?)
+    fn create() -> io::Result<Self> {
+        let timestamp = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
+        Self::create_at(timestamp)
     }
 
-    fn create_at(nonce: Duration) -> io::Result<Self> {
-        let path = std::env::temp_dir().join(format!(
+    fn create_at(timestamp: Duration) -> io::Result<Self> {
+        static NEXT_SEQUENCE: AtomicUsize = AtomicUsize::new(0);
+        let prefix = format!(
             "blackbox-replay-{}-{}",
             std::process::id(),
-            nonce.as_nanos()
-        ));
-        fs::create_dir(&path)?;
-        Ok(Self(path))
+            timestamp.as_nanos()
+        );
+        Self::create_in(&std::env::temp_dir(), &prefix, &NEXT_SEQUENCE)
+    }
+
+    fn create_in(parent: &Path, prefix: &str, sequence: &AtomicUsize) -> io::Result<Self> {
+        const MAX_ATTEMPTS: usize = 64;
+        let builder = &mut fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        for _ in 0..MAX_ATTEMPTS {
+            let suffix = sequence.fetch_add(1, Ordering::Relaxed);
+            let path = parent.join(format!("{prefix}-{suffix}"));
+            match builder.create(&path) {
+                Ok(()) => return Ok(Self(path)),
+                Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(err) => return Err(err),
+            }
+        }
+        Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "replay fixture directory attempts exhausted",
+        ))
     }
 
     fn ingest(
