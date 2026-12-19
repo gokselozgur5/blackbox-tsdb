@@ -169,3 +169,34 @@ fn oversized_key_does_not_consume_an_identifier_or_poison_the_session() {
     ));
     assert_eq!(catalog.register(key("valid")).unwrap(), SeriesId(0));
 }
+
+struct SyncFailure {
+    bytes: Vec<u8>,
+    fail: bool,
+}
+
+impl blackbox_wal::RepairIo for SyncFailure {
+    fn read_snapshot(&mut self) -> std::io::Result<Vec<u8>> {
+        Ok(self.bytes.clone())
+    }
+
+    fn truncate(&mut self, len: u64) -> std::io::Result<()> {
+        self.bytes.truncate(usize::try_from(len).unwrap());
+        Ok(())
+    }
+
+    fn sync(&mut self) -> std::io::Result<()> {
+        if self.fail {
+            return Err(std::io::ErrorKind::Other.into());
+        }
+        Ok(())
+    }
+}
+
+impl blackbox_wal::AppendIo for SyncFailure {
+    fn write_at_end(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.bytes.extend_from_slice(bytes);
+        self.fail = true;
+        Ok(bytes.len())
+    }
+}
