@@ -298,3 +298,46 @@ fn managed_seal_rejects_a_live_generic_file_destination() {
         [SAMPLE, SAMPLE]
     );
 }
+
+#[test]
+fn generic_file_survives_expiration_of_a_distinct_managed_file() {
+    use blackbox_engine::{
+        engine::{Engine, EngineError},
+        retention::RetentionPolicy,
+        seal::{FileSeal, SealError},
+    };
+
+    let fixture = Fixture::new("generic-retained");
+    let engine = Engine::new(Default::default());
+    let generic = fixture.0.join("generic.seg");
+    let managed = fixture.0.join("managed.seg");
+    fs::create_dir(fixture.0.join("child")).unwrap();
+    let alias = fixture.0.join("child/../generic.seg");
+    fixture.append(&engine, SAMPLE);
+    engine
+        .seal(&mut FileSeal::new(alias), IMAGE.to_vec())
+        .unwrap();
+    fixture.append(&engine, SAMPLE);
+    assert!(matches!(
+        engine.seal_file(&generic, IMAGE.to_vec()),
+        Err(EngineError::Seal(SealError::Collision))
+    ));
+    assert!(matches!(
+        engine.seal(&mut FileSeal::new(generic.clone()), IMAGE.to_vec()),
+        Err(EngineError::Seal(SealError::Collision))
+    ));
+
+    engine.seal_file(&managed, IMAGE.to_vec()).unwrap();
+    let policy = RetentionPolicy {
+        max_bytes: Some(0),
+        max_age_ns: None,
+    };
+    assert_eq!(engine.expire(policy, 29).unwrap(), 1);
+    engine.retry_retired().unwrap();
+    assert!(!managed.exists());
+    assert_eq!(fs::read(generic).unwrap(), IMAGE);
+    assert_eq!(
+        engine.snapshot().unwrap().scan(SERIES, 29, 29).unwrap(),
+        [SAMPLE]
+    );
+}
