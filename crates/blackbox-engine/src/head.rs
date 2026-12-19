@@ -47,6 +47,12 @@ impl Head {
     }
 
     /// Creates an empty head with a shared byte ceiling for its sample buffers.
+    ///
+    /// A series reserves its full sample capacity on the first append in each
+    /// generation. Head clones share the reservation until a write copies a
+    /// buffer. Both buffers count while both are live, including when an older
+    /// snapshot pins a retired generation. The ceiling excludes map entries,
+    /// allocator overhead, WAL storage, and query results.
     pub fn with_buffer_limit(
         max_series: usize,
         samples_per_series: usize,
