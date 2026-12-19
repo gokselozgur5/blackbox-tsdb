@@ -134,3 +134,16 @@ fn periodic_inertial_density() -> Result<(), Box<dyn std::error::Error>> {
         (768 + distance * 1024 / hz) as f64 / 1024.0
     })
 }
+
+// The density limit applies to these quantized workloads. Arbitrary binary64
+// inputs still round-trip losslessly, with density dependent on the input.
+#[test]
+fn periodic_actuator_density() -> Result<(), Box<dyn std::error::Error>> {
+    // A two-second position command with ramps and dwells, spanning 65% to
+    // 85% of full travel at a resolution of 1/16 percentage point.
+    check_density("actuator position command", |i, hz| {
+        let phase = i % (2 * hz);
+        let ramp = (phase.min(2 * hz - phase) - hz / 4).clamp(0, hz / 2);
+        (65 * 16 + ramp * (40 * 16) / hz) as f64 / 16.0
+    })
+}
