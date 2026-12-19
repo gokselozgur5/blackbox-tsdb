@@ -1,4 +1,4 @@
-use blackbox_wal::{AppendError, AppendIo, Sample, SeriesId, WalAppender};
+use blackbox_wal::{AppendError, AppendIo, Sample, SeriesId, StorageError, WalAppender};
 use std::collections::HashMap;
 
 /// A sample could not be admitted to the head or durably logged.
@@ -12,8 +12,8 @@ pub enum HeadError {
 
 /// Bounded per-series buffers for samples acknowledged during ingestion.
 ///
-/// The head starts empty. The WAL appender checks ordering against both
-/// existing records and writes in its current session.
+/// The head starts empty and retains each series' last acknowledged timestamp
+/// across WAL rotation. The WAL appender also checks ordering within its WAL.
 pub struct Head {
     samples: HashMap<SeriesId, Vec<Sample>>,
     max_series: usize,
@@ -46,8 +46,10 @@ impl Head {
 
     /// Reserves head capacity, appends and syncs through the WAL, then publishes.
     ///
-    /// Use the same logical WAL for all writes to a head. After an I/O error,
-    /// follow the WAL recovery contract before retrying with a new appender.
+    /// A head can continue with a rotated WAL. Callers must preserve the
+    /// durability of acknowledged records and the sequence of WAL generations.
+    /// After an I/O error, follow the WAL recovery contract before retrying
+    /// with a new appender.
     /// A complete failed frame may survive recovery, so callers should resolve
     /// its durable status before retrying.
     pub fn append<B: AppendIo + ?Sized>(
@@ -63,6 +65,18 @@ impl Head {
             samples
                 .try_reserve(1)
                 .map_err(|_| HeadError::AllocationFailed)?;
+            if let Some(previous) = samples
+                .last()
+                .filter(|previous| sample.t_ns < previous.t_ns)
+            {
+                return Err(HeadError::Wal(AppendError::Storage(
+                    StorageError::OutOfOrderTimestamp {
+                        series,
+                        prev_ns: previous.t_ns,
+                        got_ns: sample.t_ns,
+                    },
+                )));
+            }
             wal.append(series, sample).map_err(HeadError::Wal)?;
             samples.push(sample);
         } else {
