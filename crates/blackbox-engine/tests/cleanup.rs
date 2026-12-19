@@ -1,9 +1,14 @@
 #![cfg(unix)]
 use blackbox_engine::seal::{seal, Destination, FileSeal, SealError, SealStorage};
+use blackbox_wal::{decode_sample, LockedWal, Sample, SeriesId, WalAppender, WalHeader};
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
-use std::{fs, os::unix::fs::DirBuilderExt, path::PathBuf};
+use std::{
+    fs,
+    os::unix::fs::DirBuilderExt,
+    path::{Path, PathBuf},
+};
 
 const IMAGE: &[u8] = b"\
     \x42\x53\x45\x47\x01\x00\x00\x00\x1d\x00\x00\x00\x00\x00\x00\x00\
@@ -43,15 +48,18 @@ fn identical_publication_removes_only_its_reserved_staging_file() {
     let fixture = Fixture::new();
     let destination = fixture.0.join("current.seg");
     let orphan = destination.with_extension("seg.tmp");
+    let other = fixture.0.join("previous.seg");
+    let other_staging = other.with_extension("seg.tmp");
+    seal(&mut FileSeal::new(other.clone()), IMAGE, || ()).unwrap();
+    fs::write(&other_staging, &IMAGE[..5]).unwrap();
     seal(&mut FileSeal::new(destination.clone()), IMAGE, || ()).unwrap();
     fs::write(&orphan, &IMAGE[..5]).unwrap();
     seal(&mut FileSeal::new(destination.clone()), IMAGE, || ()).unwrap();
     assert_eq!(fs::read(destination).unwrap(), IMAGE);
     assert!(!orphan.exists());
+    assert_eq!(fs::read(other).unwrap(), IMAGE);
+    assert_eq!(fs::read(other_staging).unwrap(), &IMAGE[..5]);
 }
-
-use blackbox_wal::{decode_sample, LockedWal, Sample, SeriesId, WalAppender, WalHeader};
-use std::path::Path;
 
 const SEALED: (u32, i64, u64) = (3, 29, 1.25f64.to_bits());
 const TAIL: [(u32, i64, u64); 2] = [(3, 29, (-0.0f64).to_bits()); 2];
@@ -167,7 +175,13 @@ impl SealStorage for InterruptedSeal {
 
 #[test]
 fn restarts_after_each_seal_interruption() {
-    for cut in [Cut::Write, Cut::FileSync, Cut::Rename, Cut::DirectorySync] {
+    for cut in [
+        Cut::Write,
+        Cut::FileSync,
+        Cut::Rename,
+        Cut::DirectorySync,
+        Cut::SourceRetirement,
+    ] {
         check_restart(cut);
     }
 }
