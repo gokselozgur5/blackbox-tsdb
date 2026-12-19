@@ -57,3 +57,29 @@ fn handles_empty_inputs_and_a_single_live_cursor() {
     assert_eq!(cursor.next(), None);
     assert_eq!(cursor.next(), None);
 }
+
+#[test]
+fn reports_the_first_priming_error_in_input_order() {
+    let inputs = [
+        (SeriesId(9), [Err::<Sample, _>("first")].into_iter()),
+        (SeriesId(1), [Err("second")].into_iter()),
+    ];
+    assert!(matches!(merge(inputs), Err("first")));
+}
+
+#[test]
+fn reports_refill_error_after_the_selected_sample_and_stops() {
+    let sample = Sample {
+        t_ns: 7,
+        value: 1.0,
+    };
+    let inputs = [
+        (SeriesId(2), [Ok(sample), Err("higher series")].into_iter()),
+        (SeriesId(1), [Ok(sample), Err("lower series")].into_iter()),
+    ];
+    let mut cursor = merge(inputs).unwrap();
+    assert_eq!(cursor.next(), Some(Ok((SeriesId(1), sample))));
+    assert_eq!(cursor.next(), Some(Err("lower series")));
+    assert_eq!(cursor.next(), None);
+    assert_eq!(cursor.next(), None);
+}
