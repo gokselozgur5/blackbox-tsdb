@@ -1,4 +1,4 @@
-use blackbox_codec::XorDecoder;
+use blackbox_codec::{UnwindowError, XorDecoder};
 
 fn assert_decoding(bytes: &[u8], valid_bits: usize, expected: &[u64]) {
     let mut decoder = XorDecoder::new(bytes, valid_bits).unwrap();
@@ -44,4 +44,30 @@ fn decodes_full_width_payload() {
         0, 0, 0, 0, 0, 0, 0, 0, 0xc0, 0x04, 0, 0, 0, 0, 0, 0, 0, 0x08,
     ];
     assert_decoding(&bytes, 141, &[0, (1 << 63) | 1]);
+}
+
+#[test]
+fn rejects_reuse_before_a_window_is_defined() {
+    let bytes = [0, 0, 0, 0, 0, 0, 0, 0, 0x80];
+    let mut decoder = XorDecoder::new(&bytes, 66).unwrap();
+    assert_eq!(decoder.next_bits().unwrap(), Some(0));
+    for _ in 0..2 {
+        assert_eq!(decoder.next_bits(), Err(UnwindowError::MissingWindow));
+    }
+}
+
+#[test]
+fn rejects_windows_that_extend_past_the_value() {
+    for (header, leading, width) in [([0xc2, 0], 1, 64), ([0xc5, 0xf8], 2, 63)] {
+        let mut bytes = [0; 10];
+        bytes[8..].copy_from_slice(&header);
+        let mut decoder = XorDecoder::new(&bytes, 77).unwrap();
+        assert_eq!(decoder.next_bits().unwrap(), Some(0));
+        for _ in 0..2 {
+            assert_eq!(
+                decoder.next_bits(),
+                Err(UnwindowError::InvalidWindow { leading, width })
+            );
+        }
+    }
 }
