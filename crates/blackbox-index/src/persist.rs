@@ -33,6 +33,7 @@ impl TagDictionary {
     ///
     /// A directory sync error means replacement occurred but durability is uncertain.
     pub fn save(&self, path: impl AsRef<Path>) -> Result<(), PersistenceError> {
+        const MAX_STAGE_ATTEMPTS: usize = 128;
         static NEXT_STAGE: AtomicU64 = AtomicU64::new(0);
 
         let path = path.as_ref();
@@ -45,18 +46,28 @@ impl TagDictionary {
             .unwrap_or_else(|| Path::new("."));
         let image = self.encode().map_err(PersistenceError::Format)?;
         let directory = File::open(parent).map_err(PersistenceError::Io)?;
-        let (staging, mut file) = loop {
+        let mut stage = None;
+        for _ in 0..MAX_STAGE_ATTEMPTS {
             let serial = NEXT_STAGE.fetch_add(1, Ordering::Relaxed);
             let Some(candidate) = staging_candidate(parent, name, std::process::id(), serial)
             else {
                 continue;
             };
             match File::create_new(&candidate) {
-                Ok(file) => break (candidate, file),
+                Ok(file) => {
+                    stage = Some((candidate, file));
+                    break;
+                }
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
                 Err(error) => return Err(PersistenceError::Io(error)),
             }
-        };
+        }
+        let (staging, mut file) = stage.ok_or_else(|| {
+            PersistenceError::Io(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "could not reserve a dictionary staging file",
+            ))
+        })?;
         let prepared = file.write_all(&image).and_then(|()| file.sync_all());
         drop(file);
         if let Err(error) = prepared.and_then(|()| fs::rename(&staging, path)) {
@@ -70,8 +81,8 @@ impl TagDictionary {
 }
 
 fn staging_candidate(parent: &Path, name: &OsStr, pid: u32, serial: u64) -> Option<PathBuf> {
-    let candidate = parent.join(format!(".tag-dictionary-{pid}-{serial}.tmp"));
-    (candidate.file_name() != Some(name)).then_some(candidate)
+    let basename = format!(".tag-dictionary-{pid}-{serial}.tmp");
+    (!name.eq_ignore_ascii_case(OsStr::new(&basename))).then(|| parent.join(basename))
 }
 
 impl std::fmt::Display for PersistenceError {
