@@ -3,7 +3,7 @@ use std::{fmt, path::Path};
 /// Metadata for one published, immutable segment supplied by the caller.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SealedSegment<'a> {
-    /// Unique path to the published segment.
+    /// Unique path to the published segment. Use one path per physical file.
     pub path: &'a Path,
     /// Latest sample timestamp in the segment.
     pub max_t_ns: i64,
@@ -50,6 +50,16 @@ impl std::error::Error for RetentionError {}
 /// are evicted first. The remaining files are evicted oldest first until
 /// their total is at or below the byte limit. Equal timestamps are ordered
 /// by ascending path. The total after age eviction must fit in a `u64`.
+///
+/// The active head cannot be passed as a candidate.
+///
+/// ```compile_fail
+/// use blackbox_engine::{head::Head, retention::{plan_retention, RetentionPolicy}};
+///
+/// fn plan_with_active_head(head: Head) {
+///     let _ = plan_retention(&[head], RetentionPolicy::default(), 0);
+/// }
+/// ```
 pub fn plan_retention<'a>(
     segments: &[SealedSegment<'a>],
     policy: RetentionPolicy,
