@@ -7,6 +7,13 @@ name = "blackbox-codec"
 version = "0.2.0"
 
 [[package]]
+name = "blackbox-engine"
+version = "0.1.0"
+dependencies = [
+ "blackbox-wal",
+]
+
+[[package]]
 name = "blackbox-segment"
 version = "0.1.0"
 dependencies = [
