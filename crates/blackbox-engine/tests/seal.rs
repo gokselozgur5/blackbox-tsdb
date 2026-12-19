@@ -1,4 +1,4 @@
-use blackbox_engine::seal::{seal, FileSeal};
+use blackbox_engine::seal::{seal, Destination, FileSeal, SealStorage};
 use std::fs;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::PathBuf;
@@ -45,4 +45,52 @@ fn restarts_after_an_incomplete_temporary_write() {
     seal(&mut FileSeal::new(destination.clone()), IMAGE, || ()).unwrap();
 
     assert_eq!(fs::read(destination).unwrap(), IMAGE);
+}
+
+#[derive(Default)]
+struct MemoryStorage {
+    steps: Vec<&'static str>,
+    fail: Option<&'static str>,
+    staged: Vec<u8>,
+    published: Option<Vec<u8>>,
+}
+
+impl SealStorage for MemoryStorage {
+    fn destination(&mut self, expected: &[u8]) -> std::io::Result<Destination> {
+        Ok(match self.published.as_deref() {
+            None => Destination::Missing,
+            Some(bytes) if bytes == expected => Destination::Identical,
+            Some(_) => Destination::Different,
+        })
+    }
+
+    fn temporary(&mut self) -> std::io::Result<&mut dyn std::io::Write> {
+        self.step("write")?;
+        self.staged.clear();
+        Ok(&mut self.staged)
+    }
+
+    fn sync_file(&mut self) -> std::io::Result<()> {
+        self.step("file sync")
+    }
+
+    fn rename(&mut self) -> std::io::Result<()> {
+        self.step("rename")?;
+        self.published = Some(std::mem::take(&mut self.staged));
+        Ok(())
+    }
+
+    fn sync_directory(&mut self) -> std::io::Result<()> {
+        self.step("directory sync")
+    }
+}
+
+impl MemoryStorage {
+    fn step(&mut self, name: &'static str) -> std::io::Result<()> {
+        self.steps.push(name);
+        if self.fail == Some(name) {
+            return Err(std::io::Error::other(name));
+        }
+        Ok(())
+    }
 }
