@@ -1,6 +1,6 @@
 use crate::{AppendError, AppendIo, Sample, SeriesId, WalAppender};
 use std::{
-    num::NonZeroUsize,
+    num::{NonZeroU64, NonZeroUsize},
     sync::{Arc, OnceLock},
 };
 
@@ -10,6 +10,8 @@ pub enum GroupError {
     Append(Arc<AppendError>),
     Cancelled,
     Full,
+    ClockRegressed { previous: u64, now: u64 },
+    DeadlineOverflow,
 }
 
 /// The outcome of a submitted sample, shared with the other samples in its batch.
@@ -24,35 +26,73 @@ impl GroupTicket {
     }
 }
 
-/// An exclusive WAL session with bounded, explicitly flushed batches.
+/// An exclusive WAL session with bounded batches driven by caller-supplied monotonic nanoseconds.
 pub struct WalGroup<'a, B: ?Sized> {
     appender: WalAppender<'a, B>,
     bytes: Vec<u8>,
     pending: usize,
     outcome: Arc<OnceLock<Result<(), GroupError>>>,
     capacity: NonZeroUsize,
+    max_delay_ns: NonZeroU64,
+    last_now: u64,
+    deadline: Option<u64>,
 }
 
 impl<'a, B: AppendIo + ?Sized> WalGroup<'a, B> {
-    pub fn open(backend: &'a mut B, capacity: NonZeroUsize) -> Result<Self, AppendError> {
+    pub fn open(
+        backend: &'a mut B,
+        capacity: NonZeroUsize,
+        max_delay_ns: NonZeroU64,
+    ) -> Result<Self, AppendError> {
         Ok(Self {
             appender: WalAppender::open(backend)?,
             bytes: Vec::new(),
             pending: 0,
             outcome: Arc::default(),
             capacity,
+            max_delay_ns,
+            last_now: 0,
+            deadline: None,
         })
     }
 
-    pub fn enqueue(&mut self, series: SeriesId, sample: Sample) -> Result<GroupTicket, GroupError> {
+    pub fn enqueue(
+        &mut self,
+        now: u64,
+        series: SeriesId,
+        sample: Sample,
+    ) -> Result<GroupTicket, GroupError> {
+        self.poll(now)?;
         if self.pending == self.capacity.get() {
             return Err(GroupError::Full);
         }
+        let deadline = match self.deadline {
+            Some(deadline) => deadline,
+            None => now
+                .checked_add(self.max_delay_ns.get())
+                .ok_or(GroupError::DeadlineOverflow)?,
+        };
         self.appender
             .stage(&mut self.bytes, series, sample)
             .map_err(|error| GroupError::Append(Arc::new(error)))?;
         self.pending += 1;
+        self.deadline = Some(deadline);
         Ok(GroupTicket(Arc::clone(&self.outcome)))
+    }
+
+    /// Flushes a due batch. Call this by the deadline even when there are no submissions.
+    pub fn poll(&mut self, now: u64) -> Result<bool, GroupError> {
+        if now < self.last_now {
+            return Err(GroupError::ClockRegressed {
+                previous: self.last_now,
+                now,
+            });
+        }
+        self.last_now = now;
+        if self.deadline.is_some_and(|deadline| now >= deadline) {
+            return self.flush();
+        }
+        Ok(false)
     }
 
     pub fn flush(&mut self) -> Result<bool, GroupError> {
@@ -65,6 +105,7 @@ impl<'a, B: AppendIo + ?Sized> WalGroup<'a, B> {
             .map_err(|error| GroupError::Append(Arc::new(error)));
         self.bytes.clear();
         self.pending = 0;
+        self.deadline = None;
         let outcome = std::mem::take(&mut self.outcome);
         let _ = outcome.set(result.clone());
         result.map(|()| true)
