@@ -1,4 +1,5 @@
 use crate::{
+    budget::BudgetError,
     head::{Head, HeadError},
     seal::{seal, SealError, SealStorage},
     snapshot::Snapshot,
@@ -48,6 +49,9 @@ impl Engine {
     ///
     /// Serialize access to the destination and retry a failed publication with
     /// the same image before appending again. WAL rotation remains caller-owned.
+    /// The engine takes ownership of the image and reserves its capacity before
+    /// storage access. After successful publication, snapshots share the same
+    /// allocation as an archive outside the ingestion budget.
     pub fn seal(&self, storage: &mut impl SealStorage, image: Vec<u8>) -> Result<(), EngineError> {
         let _writer = self.writer.lock().map_err(|_| EngineError::Poisoned)?;
         let mut next = self.snapshot()?;
@@ -58,7 +62,11 @@ impl Engine {
         {
             return Err(EngineError::HeadMismatch);
         }
-        let image: Arc<[u8]> = image.into();
+        let _pending = next
+            .head
+            .reserve_image(image.capacity())
+            .map_err(EngineError::Budget)?;
+        let image = Arc::new(image);
         Arc::make_mut(&mut next.sealed).push(Arc::clone(&image));
         next.head = Arc::new(next.head.retired());
         seal(storage, &image, || {
@@ -75,12 +83,14 @@ pub enum EngineError {
     Poisoned,
     Append(HeadError),
     Seal(SealError),
+    Budget(BudgetError),
     HeadMismatch,
 }
 
 impl std::fmt::Display for EngineError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::Budget(error) => write!(f, "seal image reservation failed: {error}"),
             Self::Seal(error) => write!(f, "seal failed: {error}"),
             Self::HeadMismatch => f.write_str("segment does not match the active head"),
             Self::Poisoned => f.write_str("engine lock poisoned"),
@@ -93,6 +103,7 @@ impl std::error::Error for EngineError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Seal(error) => Some(error),
+            Self::Budget(error) => Some(error),
             _ => None,
         }
     }

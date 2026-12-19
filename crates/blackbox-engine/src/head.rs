@@ -1,4 +1,4 @@
-use crate::budget::{Budget, BudgetError, DEFAULT_BUFFER_BYTES};
+use crate::budget::{Budget, BudgetError, Reservation, DEFAULT_BUFFER_BYTES};
 use crate::reservations::SeriesBuffer;
 use blackbox_wal::{AppendError, AppendIo, Sample, SeriesId, StorageError, WalAppender};
 use std::{collections::HashMap, sync::Arc};
@@ -46,12 +46,13 @@ impl Head {
         Self::with_buffer_limit(max_series, samples_per_series, DEFAULT_BUFFER_BYTES)
     }
 
-    /// Creates an empty head with a shared byte ceiling for its sample buffers.
+    /// Creates an empty head with a shared byte ceiling for ingestion buffers.
     ///
     /// A series reserves its full sample capacity on the first append in each
     /// generation. Head clones share the reservation until a write copies a
     /// buffer. Both buffers count while both are live, including when an older
-    /// snapshot pins a retired generation. The ceiling excludes map entries,
+    /// snapshot pins a retired generation. Pending engine publications also
+    /// share this ceiling. It excludes published archives, map entries,
     /// allocator overhead, WAL storage, and query results.
     pub fn with_buffer_limit(
         max_series: usize,
@@ -66,7 +67,7 @@ impl Head {
         }
     }
 
-    /// Returns reserved sample bytes across this head and its live clones.
+    /// Returns reserved ingestion bytes across this head and its live clones.
     pub fn reserved_buffer_bytes(&self) -> usize {
         self.budget.used()
     }
@@ -145,6 +146,10 @@ impl Head {
 }
 
 impl Head {
+    pub(crate) fn reserve_image(&self, capacity: usize) -> Result<Reservation, BudgetError> {
+        self.budget.reserve(capacity)
+    }
+
     pub(crate) fn retired(&self) -> Self {
         let mut head = Self {
             budget: self.budget.clone(),
