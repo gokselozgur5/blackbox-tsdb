@@ -5,8 +5,10 @@ use crate::{StorageError, WalFrame, WalHeader, WAL_HEADER_LEN};
 pub enum RecoveryAction {
     /// The file ends at a verified boundary.
     Keep,
-    /// Remove bytes after the verified prefix.
-    Truncate,
+    /// Remove an incomplete final frame after the verified prefix.
+    TruncateIncompleteFrame,
+    /// Remove a complete final frame with a checksum mismatch after the verified prefix.
+    TruncateChecksumMismatch,
 }
 
 /// The verified byte prefix and proposed recovery action.
@@ -27,15 +29,17 @@ pub fn scan_recovery(bytes: &[u8]) -> Result<RecoveryScan, StorageError> {
         match WalFrame::decode(tail, offset as u64) {
             Ok((_, consumed)) => offset += consumed,
             Err(error) => {
-                let terminal = match error {
-                    StorageError::BoundsViolation { .. } => true,
-                    StorageError::CorruptFrame { .. } => frame_len(tail) == Some(tail.len()),
-                    _ => false,
+                let action = match error {
+                    StorageError::BoundsViolation { .. } => RecoveryAction::TruncateIncompleteFrame,
+                    StorageError::CorruptFrame { .. } if frame_len(tail) == Some(tail.len()) => {
+                        RecoveryAction::TruncateChecksumMismatch
+                    }
+                    _ => return Err(error),
                 };
-                if terminal && downstream_is_clear(tail, offset) {
+                if downstream_is_clear(tail, offset) {
                     return Ok(RecoveryScan {
                         valid_prefix: offset as u64,
-                        action: RecoveryAction::Truncate,
+                        action,
                     });
                 }
                 return Err(error);

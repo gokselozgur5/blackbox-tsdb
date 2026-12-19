@@ -24,7 +24,7 @@ fn scans_every_tail_cut_without_changing_input() {
             },
             _ => RecoveryScan {
                 valid_prefix: 42,
-                action: RecoveryAction::Truncate,
+                action: RecoveryAction::TruncateIncompleteFrame,
             },
         };
         assert_eq!(scan_recovery(&bytes), Ok(expected), "retained {retained}");
@@ -41,7 +41,7 @@ fn proposes_truncation_for_a_terminal_checksum_mismatch() {
         scan_recovery(&bytes),
         Ok(RecoveryScan {
             valid_prefix: 42,
-            action: RecoveryAction::Truncate,
+            action: RecoveryAction::TruncateChecksumMismatch,
         })
     );
     assert_eq!(bytes, original);
