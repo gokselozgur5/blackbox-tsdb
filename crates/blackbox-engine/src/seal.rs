@@ -1,6 +1,9 @@
 use blackbox_segment::footer::{SegmentError, SegmentView};
 use std::io::{self, Write};
-use std::{fs, path::PathBuf};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 /// The result of comparing the destination with the complete expected image.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,7 +44,9 @@ pub enum SealError {
 
 /// Publish a complete segment before retiring the source represented by it.
 ///
-/// Retry with the same destination and image after an interrupted attempt.
+/// The image must represent exactly the source retired by the callback.
+/// Assign each source generation its own destination and keep its image stable
+/// across retries.
 /// Source retirement must be retryable if it can itself be interrupted.
 pub fn seal<T>(
     storage: &mut impl SealStorage,
@@ -115,6 +120,12 @@ impl FileSeal {
 
 impl SealStorage for FileSeal {
     fn destination(&mut self, expected: &[u8]) -> io::Result<Destination> {
+        if self.destination.extension().and_then(|ext| ext.to_str()) != Some("seg") {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "segment destination must have a .seg extension",
+            ));
+        }
         match fs::symlink_metadata(&self.destination) {
             Ok(metadata) if metadata.is_file() && metadata.len() == expected.len() as u64 => {
                 if fs::read(&self.destination)? == expected {
@@ -155,6 +166,12 @@ impl SealStorage for FileSeal {
             .destination
             .parent()
             .ok_or(io::ErrorKind::InvalidInput)?;
-        fs::File::open(parent)?.sync_all()
+        // A single-component relative path has an empty parent.
+        let directory = if parent.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            parent
+        };
+        fs::File::open(directory)?.sync_all()
     }
 }
