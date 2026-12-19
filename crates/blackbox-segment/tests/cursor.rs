@@ -127,3 +127,32 @@ fn scans_report_selected_corruption_and_skip_unrelated_payloads() {
         ));
     }
 }
+
+#[test]
+fn a_selected_metadata_mismatch_yields_one_error_then_scanning_continues() {
+    let (mut bytes, entries) = image();
+    let footer = bytes.len() - 16;
+    let index = u64::from_le_bytes(bytes[footer..footer + 8].try_into().unwrap()) as usize;
+    let entry = index + 2 * blackbox_segment::directory::ENTRY_LEN;
+    bytes[entry + 4..entry + 8].copy_from_slice(&4u32.to_le_bytes());
+
+    assert_eq!(
+        IndexedSegmentView::open(&bytes).unwrap_err(),
+        SegmentError::DirectoryChecksumMismatch
+    );
+    let crc = checksum(&bytes[index..footer]);
+    bytes[footer + 8..footer + 12].copy_from_slice(&crc.to_le_bytes());
+
+    let view = IndexedSegmentView::open(&bytes).unwrap();
+    let mut scan = view.scan_series(SeriesId(1), 3, 3).unwrap();
+    assert_eq!(
+        scan.next().unwrap(),
+        Err(SegmentError::BlockMetadataMismatch {
+            offset: entries[2].offset,
+        })
+    );
+    for _ in 0..2 {
+        assert_eq!(scan.next().unwrap().unwrap().t_ns, 3);
+    }
+    assert!(scan.next().is_none());
+}
