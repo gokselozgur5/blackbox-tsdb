@@ -1,3 +1,4 @@
+use blackbox_wal::RepairIo;
 use blackbox_wal::{plan_repair, scan_recovery, LockedWal, RecoveryAction, RecoveryScan};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -83,5 +84,54 @@ impl TempWal {
 impl Drop for TempWal {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.0);
+    }
+}
+
+struct NoWrites(LockedWal);
+
+impl RepairIo for NoWrites {
+    fn read_snapshot(&mut self) -> io::Result<Vec<u8>> {
+        self.0.read_snapshot()
+    }
+
+    fn truncate(&mut self, _len: u64) -> io::Result<()> {
+        Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "unexpected truncation",
+        ))
+    }
+
+    fn sync(&mut self) -> io::Result<()> {
+        Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "unexpected sync",
+        ))
+    }
+
+    fn repair_sync_required(&self) -> bool {
+        self.0.repair_sync_required()
+    }
+}
+
+#[test]
+fn repaired_multi_record_wal_is_stable_across_two_reopens() {
+    let (bytes, boundaries) = fixture();
+    let end = boundaries[5];
+    let expected = &bytes[..end];
+    let file = TempWal::create(&bytes[..end + 19]).unwrap();
+    let mut wal = file.open().unwrap();
+    assert_eq!(plan_repair(&mut wal).unwrap().apply().unwrap(), expected);
+    drop(wal);
+
+    for pass in 1..=2 {
+        let mut wal = NoWrites(file.open().unwrap());
+        let plan = plan_repair(&mut wal).unwrap();
+        assert_eq!(plan.scan().action, RecoveryAction::Keep, "reopen {pass}");
+        let reopened = plan
+            .apply()
+            .unwrap_or_else(|err| panic!("reopen {pass}: {err:?}"));
+        assert_eq!(reopened, expected, "reopen {pass}");
+        drop(wal);
+        assert_eq!(fs::read(&file.0).unwrap(), expected, "reopen {pass}");
     }
 }
