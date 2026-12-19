@@ -43,3 +43,39 @@ impl DirectoryEntry {
         }
     }
 }
+
+/// A malformed entry or directory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DirectoryError {
+    InvalidByteLength,
+    InvalidBlockRegion,
+    EmptyBlock { offset: u32 },
+    InvertedTimeBounds { offset: u32 },
+    ExtentOverflow { offset: u32 },
+    ExtentOutsideBlockRegion { offset: u32 },
+    OverlappingExtents { offset: u32 },
+    AllocationFailed,
+}
+
+impl std::fmt::Display for DirectoryError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match *self {
+            Self::InvalidByteLength => f.write_str("directory contains a partial entry"),
+            Self::InvalidBlockRegion => f.write_str("block region has inverted bounds"),
+            Self::EmptyBlock { offset } => write!(f, "empty block at offset {offset}"),
+            Self::InvertedTimeBounds { offset } => {
+                write!(f, "inverted time bounds at offset {offset}")
+            }
+            Self::ExtentOverflow { offset } => write!(f, "extent overflows at offset {offset}"),
+            Self::ExtentOutsideBlockRegion { offset } => {
+                write!(f, "extent at offset {offset} lies outside the block region")
+            }
+            Self::OverlappingExtents { offset } => {
+                write!(f, "overlapping extent at offset {offset}")
+            }
+            Self::AllocationFailed => f.write_str("could not allocate the block directory"),
+        }
+    }
+}
+
+impl std::error::Error for DirectoryError {}
