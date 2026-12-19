@@ -20,6 +20,16 @@ const IMAGE: &[u8] = b"\
     \x24\x00\x00\x00\x44\x00\x00\x00\x00\x00\x00\x00\xc5\xb2\x83\x79\
     \x47\x45\x53\x42";
 
+const PREVIOUS_IMAGE: &[u8] = b"\
+    \x42\x53\x45\x47\x01\x00\x00\x00\x1d\x00\x00\x00\x00\x00\x00\x00\
+    \x1d\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x1d\x57\xda\xe6\
+    \xf5\xc4\x96\xef\x03\x00\x00\x00\x01\x00\x00\x00\xa0\x00\x00\x00\
+    \x40\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x1d\x40\x04\x00\x00\
+    \x00\x00\x00\x00\x03\x00\x00\x00\x01\x00\x00\x00\x1d\x00\x00\x00\
+    \x00\x00\x00\x00\x1d\x00\x00\x00\x00\x00\x00\x00\x20\x00\x00\x00\
+    \x24\x00\x00\x00\x44\x00\x00\x00\x00\x00\x00\x00\xc5\xb2\x83\x79\
+    \x47\x45\x53\x42";
+
 struct Fixture(PathBuf);
 
 impl Fixture {
@@ -61,6 +71,7 @@ fn identical_publication_removes_only_its_reserved_staging_file() {
     assert_eq!(fs::read(other_staging).unwrap(), &IMAGE[..5]);
 }
 
+const PREVIOUS: (u32, i64, u64) = (3, 29, 2.5f64.to_bits());
 const SEALED: (u32, i64, u64) = (3, 29, 1.25f64.to_bits());
 const TAIL: [(u32, i64, u64); 2] = [(3, 29, (-0.0f64).to_bits()); 2];
 
@@ -194,7 +205,7 @@ fn check_restart(cut: Cut) {
     let source = fixture.0.join("current.wal");
     let tail = fixture.0.join("tail.wal");
 
-    seal(&mut FileSeal::new(previous.clone()), IMAGE, || ()).unwrap();
+    seal(&mut FileSeal::new(previous.clone()), PREVIOUS_IMAGE, || ()).unwrap();
     acknowledge(&source, &[SEALED]);
     acknowledge(&tail, &TAIL);
     let staging = current.with_extension("seg.tmp");
@@ -236,13 +247,19 @@ fn check_restart(cut: Cut) {
     })
     .unwrap()
     .unwrap();
-    let expected = [SEALED, SEALED, TAIL[0], TAIL[1]];
     for reopen in 1..=2 {
         assert!(!source.exists(), "reopen {reopen}");
         assert!(!staging.exists(), "reopen {reopen}");
-        let mut actual = read_segment(&previous);
-        actual.extend(read_segment(&current));
-        actual.extend(read_wal(&tail));
-        assert_eq!(actual, expected, "reopen {reopen}");
+        assert_eq!(
+            read_segment(&previous),
+            [PREVIOUS],
+            "previous segment on reopen {reopen}"
+        );
+        assert_eq!(
+            read_segment(&current),
+            [SEALED],
+            "current segment on reopen {reopen}"
+        );
+        assert_eq!(read_wal(&tail), TAIL, "tail WAL on reopen {reopen}");
     }
 }
