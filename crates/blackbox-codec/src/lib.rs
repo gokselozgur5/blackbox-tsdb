@@ -32,3 +32,6 @@ pub use delta::{DeltaEncoder, DeltaError};
 
 mod window;
 pub use window::XorEncoder;
+
+mod undelta;
+pub use undelta::UndeltaError;
