@@ -200,3 +200,31 @@ impl blackbox_wal::AppendIo for SyncFailure {
         Ok(bytes.len())
     }
 }
+
+#[test]
+fn failed_sync_hides_the_new_mapping_and_requires_reopen() {
+    use blackbox_wal::CatalogError;
+
+    let mut backend = SyncFailure {
+        bytes: HEADER.to_vec(),
+        fail: false,
+    };
+    {
+        let mut catalog = SeriesCatalog::open(&mut backend).unwrap();
+        assert_eq!(
+            catalog.register(key("uncertain")),
+            Err(CatalogError::Io(std::io::ErrorKind::Other)),
+        );
+        assert_eq!(catalog.get(&key("uncertain")), None);
+        assert_eq!(catalog.register(key("retry")), Err(CatalogError::Poisoned));
+    }
+
+    assert_eq!(
+        SeriesCatalog::open(&mut backend).err(),
+        Some(CatalogError::Io(std::io::ErrorKind::Other))
+    );
+    backend.fail = false;
+    let recovered = SeriesCatalog::open(&mut backend).unwrap();
+    assert_eq!(recovered.get(&key("uncertain")), Some(SeriesId(0)));
+    assert_eq!(recovered.get(&key("retry")), None);
+}
