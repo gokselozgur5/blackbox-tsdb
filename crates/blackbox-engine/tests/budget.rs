@@ -162,3 +162,39 @@ impl<F: FnMut() -> io::Result<()>> blackbox_engine::seal::SealStorage for SealSt
         (self.1)()
     }
 }
+
+#[test]
+fn stalled_publication_keeps_the_source_reserved_until_readers_release_it() {
+    let capacity = size_of::<Sample>();
+    let mut contender = Head::with_buffer_limit(1, 1, capacity);
+    let engine = Engine::new(contender.clone());
+    let series = SeriesId(3);
+    let mut source = MemoryWal::default();
+    let mut retry = MemoryWal::default();
+    let mut wal = WalAppender::open(&mut retry).unwrap();
+    engine
+        .append(&mut WalAppender::open(&mut source).unwrap(), series, SAMPLE)
+        .unwrap();
+
+    let mut pinned = None;
+    let mut storage = SealStorage(io::sink(), || {
+        pinned = Some(engine.snapshot().unwrap());
+        for _ in 0..2 {
+            assert_eq!(
+                contender.append(&mut wal, series, SAMPLE),
+                Err(HeadError::Budget(BudgetError::LimitExceeded))
+            );
+            assert_eq!(contender.reserved_buffer_bytes(), capacity);
+        }
+        Ok(())
+    });
+    engine.seal(&mut storage, IMAGE.to_vec()).unwrap();
+
+    let pinned = pinned.unwrap();
+    assert_eq!(pinned.scan(series, 29, 29).unwrap(), [SAMPLE]);
+    assert_eq!(contender.reserved_buffer_bytes(), capacity);
+    drop(pinned);
+    assert_eq!(contender.reserved_buffer_bytes(), 0);
+    contender.append(&mut wal, series, SAMPLE).unwrap();
+    assert_eq!(contender.reserved_buffer_bytes(), capacity);
+}
