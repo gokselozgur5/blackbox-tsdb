@@ -71,6 +71,18 @@ impl<'a, B: crate::AppendIo + ?Sized> WalAppender<'a, B> {
     /// append may still be present on reopen if its complete frame survived.
     pub fn append(&mut self, series: SeriesId, sample: Sample) -> Result<(), AppendError> {
         let end = self.end.ok_or(AppendError::Poisoned)?;
+        let (bytes, next_end) = self.prepare(series, sample, end)?;
+        self.persist(&bytes, next_end)?;
+        self.timestamps.insert(series, sample.t_ns);
+        Ok(())
+    }
+
+    pub(crate) fn prepare(
+        &self,
+        series: SeriesId,
+        sample: Sample,
+        end: usize,
+    ) -> Result<(Vec<u8>, usize), AppendError> {
         check_timestamp(&self.timestamps, series, sample.t_ns)?;
         let bytes = encode_sample(series, sample, end as u64).map_err(AppendError::Storage)?;
         let next_end = end.checked_add(bytes.len()).ok_or(AppendError::Storage(
@@ -80,8 +92,12 @@ impl<'a, B: crate::AppendIo + ?Sized> WalAppender<'a, B> {
             },
         ))?;
 
+        Ok((bytes, next_end))
+    }
+
+    pub(crate) fn persist(&mut self, bytes: &[u8], next_end: usize) -> Result<(), AppendError> {
         self.end = None;
-        let mut remaining = bytes.as_slice();
+        let mut remaining = bytes;
         while !remaining.is_empty() {
             match self.backend.write_at_end(remaining) {
                 Ok(0) => return Err(AppendError::Io(io::ErrorKind::WriteZero)),
@@ -97,7 +113,6 @@ impl<'a, B: crate::AppendIo + ?Sized> WalAppender<'a, B> {
         self.backend
             .sync()
             .map_err(|error| AppendError::Io(error.kind()))?;
-        self.timestamps.insert(series, sample.t_ns);
         self.end = Some(next_end);
         Ok(())
     }
