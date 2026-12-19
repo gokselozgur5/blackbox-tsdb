@@ -97,3 +97,48 @@ fn reopening_the_wal_preserves_duplicate_acknowledgements() {
     acknowledge(&wal, &expected);
     assert_eq!(read_wal(&wal), expected);
 }
+
+fn read_segment(path: &Path) -> Vec<(u32, i64, u64)> {
+    use blackbox_segment::{blocks::decode_block, footer::SegmentView};
+
+    let image = fs::read(path).unwrap();
+    let view = SegmentView::open(&image).unwrap();
+    let mut history = Vec::new();
+    for (entry, bytes) in view.blocks() {
+        let block = decode_block(bytes).unwrap();
+        assert_eq!(block.header.series_id, entry.series_id);
+        history.extend(
+            block
+                .samples
+                .into_iter()
+                .map(|sample| (entry.series_id.0, sample.t_ns, sample.value.to_bits())),
+        );
+    }
+    history
+}
+
+#[test]
+fn reopens_published_generations_and_retained_wal_twice() {
+    let fixture = Fixture::new();
+    let previous = fixture.0.join("previous.seg");
+    let current = fixture.0.join("current.seg");
+    let source = fixture.0.join("current.wal");
+    let tail = fixture.0.join("tail.wal");
+
+    seal(&mut FileSeal::new(previous.clone()), IMAGE, || ()).unwrap();
+    acknowledge(&source, &[SEALED]);
+    acknowledge(&tail, &TAIL);
+    seal(&mut FileSeal::new(current.clone()), IMAGE, || {
+        fs::remove_file(&source)
+    })
+    .unwrap()
+    .unwrap();
+    let expected = [SEALED, SEALED, TAIL[0], TAIL[1]];
+    for reopen in 1..=2 {
+        assert!(!source.exists(), "reopen {reopen}");
+        let mut actual = read_segment(&previous);
+        actual.extend(read_segment(&current));
+        actual.extend(read_wal(&tail));
+        assert_eq!(actual, expected, "reopen {reopen}");
+    }
+}
