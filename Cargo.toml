@@ -1,0 +1,3 @@
+[workspace]
+members = ["crates/blackbox-wal"]
+resolver = "2"
