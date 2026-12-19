@@ -47,3 +47,37 @@ impl AppendIo for MemoryWal {
         Ok(bytes.len())
     }
 }
+
+#[test]
+fn default_ceiling_covers_exactly_256_channel_buffers() {
+    let samples_per_series = DEFAULT_BUFFER_BYTES / (256 * size_of::<Sample>());
+    let observer = Head::new(257, samples_per_series);
+    let engine = Engine::new(observer.clone());
+    let mut backend = MemoryWal::default();
+    let mut wal = WalAppender::open(&mut backend).unwrap();
+
+    for id in 0..256 {
+        engine.append(&mut wal, SeriesId(id), SAMPLE).unwrap();
+        assert_eq!(
+            observer.reserved_buffer_bytes(),
+            (id as usize + 1) * samples_per_series * size_of::<Sample>()
+        );
+    }
+    for _ in 0..2 {
+        assert!(matches!(
+            engine.append(&mut wal, SeriesId(256), SAMPLE),
+            Err(EngineError::Append(HeadError::Budget(
+                BudgetError::LimitExceeded
+            )))
+        ));
+        assert_eq!(observer.reserved_buffer_bytes(), DEFAULT_BUFFER_BYTES);
+    }
+    assert!(engine
+        .snapshot()
+        .unwrap()
+        .scan(SeriesId(256), i64::MIN, i64::MAX)
+        .unwrap()
+        .is_empty());
+    drop(engine);
+    assert_eq!(observer.reserved_buffer_bytes(), 0);
+}
