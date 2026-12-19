@@ -179,3 +179,28 @@ fn propagates_truncate_sync_and_readback_failures() {
         );
     }
 }
+
+#[test]
+fn repairs_every_retained_length_through_256_bytes() {
+    let prefix = [HEADER.as_slice(), &A].concat();
+    let frame = blackbox_wal::WalFrame {
+        series: blackbox_wal::SeriesId(7),
+        t_ns: 43,
+        payload: &[0xff; 256],
+    }
+    .encode(prefix.len() as u64)
+    .unwrap();
+    for retained in 0..=256 {
+        let mut wal = MemoryWal {
+            bytes: [prefix.as_slice(), &frame[..retained]].concat(),
+            ..MemoryWal::default()
+        };
+        assert_eq!(
+            plan_repair(&mut wal).unwrap().apply().unwrap(),
+            prefix,
+            "retained {retained}"
+        );
+        let writes = usize::from(retained != 0);
+        assert_eq!((wal.truncates, wal.syncs), (writes, writes));
+    }
+}
