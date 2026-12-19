@@ -34,3 +34,26 @@ fn matches_stable_reference_sort_for_mixed_channels() {
     let actual = merge(sources).unwrap().collect::<Result<Vec<_>, _>>();
     assert_eq!(actual, Ok(expected));
 }
+
+#[test]
+fn handles_empty_inputs_and_a_single_live_cursor() {
+    let empty = std::iter::empty::<(SeriesId, std::vec::IntoIter<Result<Sample, ()>>)>();
+    assert_eq!(merge(empty).unwrap().next(), None);
+
+    let series = SeriesId(1);
+    let sample = Sample {
+        t_ns: i64::MIN,
+        value: -0.0,
+    };
+    let inputs = [
+        (series, Vec::new().into_iter()),
+        (series, vec![Ok::<_, ()>(sample)].into_iter()),
+    ];
+    let mut cursor = merge(inputs).unwrap();
+    let (actual_series, actual) = cursor.next().unwrap().unwrap();
+    assert_eq!(actual_series, series);
+    assert_eq!(actual.t_ns, sample.t_ns);
+    assert_eq!(actual.value.to_bits(), sample.value.to_bits());
+    assert_eq!(cursor.next(), None);
+    assert_eq!(cursor.next(), None);
+}
