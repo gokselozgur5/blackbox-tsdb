@@ -1,8 +1,9 @@
 use crate::format::MAX_IMAGE_BYTES;
 use crate::{FormatError, TagDictionary};
+use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 #[derive(Debug)]
@@ -46,13 +47,10 @@ impl TagDictionary {
         let directory = File::open(parent).map_err(PersistenceError::Io)?;
         let (staging, mut file) = loop {
             let serial = NEXT_STAGE.fetch_add(1, Ordering::Relaxed);
-            let candidate = parent.join(format!(
-                ".tag-dictionary-{}-{serial}.tmp",
-                std::process::id()
-            ));
-            if candidate.file_name() == Some(name) {
+            let Some(candidate) = staging_candidate(parent, name, std::process::id(), serial)
+            else {
                 continue;
-            }
+            };
             match File::create_new(&candidate) {
                 Ok(file) => break (candidate, file),
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
@@ -69,6 +67,11 @@ impl TagDictionary {
             .sync_all()
             .map_err(PersistenceError::SyncDirectoryAfterRename)
     }
+}
+
+fn staging_candidate(parent: &Path, name: &OsStr, pid: u32, serial: u64) -> Option<PathBuf> {
+    let candidate = parent.join(format!(".tag-dictionary-{pid}-{serial}.tmp"));
+    (candidate.file_name() != Some(name)).then_some(candidate)
 }
 
 impl std::fmt::Display for PersistenceError {
