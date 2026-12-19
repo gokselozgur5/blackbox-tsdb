@@ -1,5 +1,5 @@
 use blackbox_segment::footer::{SegmentError, SegmentView};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -126,6 +126,25 @@ impl FileSeal {
     }
 }
 
+// Compare in bounded chunks so an idempotent retry needs no second image buffer.
+fn matches_image(mut file: fs::File, expected: &[u8]) -> io::Result<bool> {
+    let mut buffer = [0; 8192];
+    for chunk in expected.chunks(buffer.len()) {
+        let bytes = &mut buffer[..chunk.len()];
+        match file.read_exact(bytes) {
+            Ok(()) if bytes == chunk => {}
+            Ok(()) => return Ok(false),
+            Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return Ok(false),
+            Err(error) => return Err(error),
+        }
+    }
+    match file.read_exact(&mut buffer[..1]) {
+        Ok(()) => Ok(false),
+        Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => Ok(true),
+        Err(error) => Err(error),
+    }
+}
+
 impl SealStorage for FileSeal {
     fn destination(&mut self, expected: &[u8]) -> io::Result<Destination> {
         if self.destination.extension().and_then(|ext| ext.to_str()) != Some("seg") {
@@ -136,7 +155,7 @@ impl SealStorage for FileSeal {
         }
         match fs::symlink_metadata(&self.destination) {
             Ok(metadata) if metadata.is_file() && metadata.len() == expected.len() as u64 => {
-                if fs::read(&self.destination)? == expected {
+                if matches_image(fs::File::open(&self.destination)?, expected)? {
                     // A complete published image makes its reserved staging file redundant.
                     self.discard_staging()?;
                     Ok(Destination::Identical)
