@@ -251,3 +251,27 @@ pub fn decode_block(block: &[u8]) -> Result<DecodedBlock, BlockError> {
     }
     Ok(DecodedBlock { header, samples })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_unrepresentable_field_lengths_without_allocating() {
+        #[cfg(target_pointer_width = "64")]
+        assert_eq!(
+            sample_count(u32::MAX as usize + 1),
+            Err(BlockError::SampleCountOverflow)
+        );
+        assert_eq!(payload_bits(64, u32::MAX as usize - 96), Ok(u32::MAX));
+        assert_eq!(
+            payload_bits(64, u32::MAX as usize - 95),
+            Err(BlockError::PayloadLengthOverflow)
+        );
+    }
+
+    #[test]
+    fn uses_the_castagnoli_checksum() {
+        assert_eq!(crc32c(b"123456789"), 0xe306_9283);
+    }
+}
