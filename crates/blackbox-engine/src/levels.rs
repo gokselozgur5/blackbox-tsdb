@@ -19,3 +19,32 @@ impl LevelSegment<'_> {
         min_t_ns <= max_t_ns && self.min_t_ns <= max_t_ns && min_t_ns <= self.sealed.max_t_ns
     }
 }
+
+impl crate::snapshot::Snapshot {
+    /// Return metadata for managed files in acknowledgment order.
+    ///
+    /// Generic seals and the active head are excluded. Execution must still
+    /// check that this snapshot names the current sealed generation.
+    pub fn levels(&self) -> Result<Vec<LevelSegment<'_>>, blackbox_segment::footer::SegmentError> {
+        use blackbox_segment::footer::SegmentHeader;
+
+        self.sealed
+            .iter()
+            .filter_map(|segment| {
+                let path = segment.path.as_deref()?;
+                Some(
+                    SegmentHeader::parse(&segment.image).map(|header| LevelSegment {
+                        sealed: SealedSegment {
+                            path,
+                            max_t_ns: header.max_t_ns,
+                            size_bytes: segment.image.len() as u64,
+                        },
+                        level: segment.level,
+                        min_t_ns: header.min_t_ns,
+                        reserved: false,
+                    }),
+                )
+            })
+            .collect()
+    }
+}
