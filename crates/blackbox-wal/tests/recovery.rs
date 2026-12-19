@@ -75,3 +75,47 @@ fn refuses_a_forged_length_that_hides_a_verified_frame() {
         })
     );
 }
+
+#[test]
+fn rejects_short_file_headers() {
+    for retained in 0..HEADER.len() {
+        assert_eq!(
+            scan_recovery(&HEADER[..retained]),
+            Err(StorageError::BoundsViolation {
+                offset: 0,
+                len: HEADER.len(),
+            })
+        );
+    }
+    assert_eq!(
+        scan_recovery(&HEADER),
+        Ok(RecoveryScan {
+            valid_prefix: 16,
+            action: RecoveryAction::Keep,
+        })
+    );
+}
+
+#[test]
+fn refuses_checksum_damage_with_unexplained_trailing_bytes() {
+    let mut bytes = [HEADER.as_slice(), &A, &B, &[0]].concat();
+    bytes[67] ^= 1;
+    assert!(matches!(
+        scan_recovery(&bytes),
+        Err(StorageError::CorruptFrame { offset: 42, .. })
+    ));
+}
+
+#[test]
+fn refuses_repair_when_overlapping_candidates_exhaust_the_search_budget() {
+    let mut bytes = HEADER.to_vec();
+    bytes.extend_from_slice(&[1; 1024]);
+    bytes[20..22].copy_from_slice(&u16::MAX.to_le_bytes());
+    assert_eq!(
+        scan_recovery(&bytes),
+        Err(StorageError::BoundsViolation {
+            offset: 16,
+            len: 18 + usize::from(u16::MAX),
+        })
+    );
+}
