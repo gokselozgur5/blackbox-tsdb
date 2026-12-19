@@ -1,4 +1,4 @@
-use blackbox_segment::blocks::{decode_block, encode_block, Sample, SeriesId};
+use blackbox_segment::blocks::{decode_block, encode_block, BlockError, Sample, SeriesId};
 
 fn sample(t_ns: i64, bits: u64) -> Sample {
     Sample {
@@ -35,4 +35,39 @@ fn decodes_differently_sized_blocks_in_isolation() {
             assert_eq!(actual.value.to_bits(), expected.value.to_bits());
         }
     }
+}
+
+#[test]
+fn rejects_impossible_counts_and_bit_lengths_before_reading_payload() {
+    let encoded = encode_block(SeriesId(1), &[sample(1, 0)]).unwrap();
+    for (offset, forged) in [(8, u32::MAX), (12, u32::MAX), (12, 159)] {
+        let mut block = encoded.clone();
+        block[offset..offset + 4].copy_from_slice(&forged.to_le_bytes());
+        assert_eq!(decode_block(&block), Err(BlockError::InvalidLength));
+    }
+}
+
+#[test]
+fn rejects_truncation_trailing_bytes_and_checksum_damage() {
+    let mut block = encode_block(SeriesId(1), &[sample(1, 0)]).unwrap();
+    for len in 0..block.len() {
+        assert!(decode_block(&block[..len]).is_err());
+    }
+    block.push(0);
+    assert_eq!(decode_block(&block), Err(BlockError::InvalidLength));
+    block.pop();
+    block[4] ^= 1;
+    assert!(matches!(
+        decode_block(&block),
+        Err(BlockError::ChecksumMismatch { .. })
+    ));
+}
+
+#[test]
+fn rejects_empty_and_decreasing_series() {
+    assert_eq!(encode_block(SeriesId(1), &[]), Err(BlockError::EmptyBlock));
+    assert!(matches!(
+        encode_block(SeriesId(1), &[sample(1, 0), sample(0, 0)]),
+        Err(BlockError::TimestampEncode(_))
+    ));
 }
