@@ -242,12 +242,21 @@ fn check_restart(cut: Cut) {
     }
     assert_eq!(read_wal(&source), [SEALED]);
 
-    seal(&mut FileSeal::new(current.clone()), IMAGE, || {
-        fs::remove_file(&source)
-    })
-    .unwrap()
-    .unwrap();
     for reopen in 1..=2 {
+        seal(&mut FileSeal::new(current.clone()), IMAGE, || {
+            let retirement = fs::remove_file(&source);
+            if reopen == 1 {
+                return retirement;
+            }
+            match retirement {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+                result => {
+                    panic!("expected an already retired source on reopen {reopen}: {result:?}")
+                }
+            }
+        })
+        .unwrap()
+        .unwrap();
         assert!(!source.exists(), "reopen {reopen}");
         assert!(!staging.exists(), "reopen {reopen}");
         assert_eq!(
