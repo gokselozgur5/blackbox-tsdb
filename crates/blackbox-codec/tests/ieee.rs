@@ -77,3 +77,22 @@ fn preserves_xor_window_boundaries() {
         }
     }
 }
+
+#[test]
+fn preserves_seeded_payloads_between_long_repeated_runs() {
+    let repeated_values = [0, 0x8000_0000_0000_0000, 1, 0xfff8_0000_0000_0123];
+    let mut state = 0x4d59_5df4_d0f3_3173u64;
+    let mut samples = Vec::new();
+    for repeated in repeated_values.into_iter().cycle().take(16) {
+        for _ in 0..256 {
+            // Full-period linear congruential sequence modulo 2^64.
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            samples.push(state);
+        }
+        samples.resize(samples.len() + 1024, repeated);
+    }
+
+    assert_round_trip(&samples);
+}
