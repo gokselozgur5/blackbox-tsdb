@@ -129,3 +129,53 @@ fn failed_sync_reaches_every_ticket_and_preserves_the_acknowledged_prefix() {
     assert_eq!(wal.bytes, prefix);
     WalAppender::open(&mut wal).unwrap();
 }
+
+#[test]
+fn full_batch_rejects_early_and_continuous_traffic_starts_a_new_batch_at_deadline() {
+    let mut wal = MemoryWal::new();
+    {
+        let mut group = open(&mut wal);
+        let first = group.enqueue(0, SERIES, SAMPLE).unwrap();
+        let second = group.enqueue(1, SERIES, SAMPLE).unwrap();
+        let later = Sample {
+            t_ns: 100,
+            ..SAMPLE
+        };
+        assert_eq!(
+            group.enqueue(9, SERIES, later).unwrap_err(),
+            GroupError::Full
+        );
+        let next = group.enqueue(10, SERIES, SAMPLE).unwrap();
+        assert_eq!(first.outcome(), Some(&Ok(())));
+        assert_eq!(second.outcome(), Some(&Ok(())));
+        assert_eq!(group.deadline(), Some(20));
+        assert!(group.poll(20).unwrap());
+        assert_eq!(next.outcome(), Some(&Ok(())));
+    }
+    assert_eq!(wal.syncs, 2);
+}
+
+#[test]
+fn ordering_checks_include_pending_samples_and_drop_cancels_without_io() {
+    let mut wal = MemoryWal::new();
+    let original = wal.bytes.clone();
+    let pending;
+    {
+        let mut group = open(&mut wal);
+        pending = group.enqueue(2, SERIES, SAMPLE).unwrap();
+        let earlier = Sample { t_ns: 41, ..SAMPLE };
+        assert_eq!(
+            group.enqueue(3, SERIES, earlier).unwrap_err(),
+            GroupError::Append(
+                AppendError::Storage(blackbox_wal::StorageError::OutOfOrderTimestamp {
+                    series: SERIES,
+                    prev_ns: 42,
+                    got_ns: 41,
+                })
+                .into()
+            )
+        );
+    }
+    assert_eq!(pending.outcome(), Some(&Err(GroupError::Cancelled)));
+    assert_eq!(wal.bytes, original);
+}
