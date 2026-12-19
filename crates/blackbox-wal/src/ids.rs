@@ -46,3 +46,32 @@ impl SeriesRegistry {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn allocates_the_final_identifier_and_preserves_registrations_after_exhaustion() {
+        let mut registry = SeriesRegistry {
+            next: Some(u32::MAX - 1),
+            ..SeriesRegistry::default()
+        };
+        let penultimate = ChannelKey::new("penultimate", &[]).unwrap();
+        let final_key = ChannelKey::new("final", &[]).unwrap();
+        let unregistered = ChannelKey::new("unregistered", &[]).unwrap();
+
+        assert_eq!(
+            registry.register(penultimate.clone()),
+            Ok(SeriesId(u32::MAX - 1))
+        );
+        assert_eq!(registry.register(final_key.clone()), Ok(SeriesId(u32::MAX)));
+        assert_eq!(
+            registry.register(unregistered.clone()),
+            Err(SeriesIdExhausted)
+        );
+        assert_eq!(registry.register(penultimate), Ok(SeriesId(u32::MAX - 1)));
+        assert_eq!(registry.register(final_key), Ok(SeriesId(u32::MAX)));
+        assert_eq!(registry.register(unregistered), Err(SeriesIdExhausted));
+    }
+}
