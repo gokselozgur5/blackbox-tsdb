@@ -3,3 +3,7 @@
 
 mod dictionary;
 pub use dictionary::{DictionaryError, StringId, TagDictionary, TagRef};
+
+mod format;
+
+pub use format::FormatError;
