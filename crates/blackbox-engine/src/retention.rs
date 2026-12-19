@@ -42,3 +42,52 @@ impl fmt::Display for RetentionError {
 }
 
 impl std::error::Error for RetentionError {}
+
+/// Compute an eviction plan from a snapshot of published segment metadata.
+///
+/// Supply a nondecreasing watermark in the same time domain as the samples
+/// across successive plans. Segments ending strictly before the age cutoff
+/// are evicted first. The remaining files are evicted oldest first until
+/// their total is at or below the byte limit. Equal timestamps are ordered
+/// by ascending path. The total after age eviction must fit in a `u64`.
+pub fn plan_retention<'a>(
+    segments: &[SealedSegment<'a>],
+    policy: RetentionPolicy,
+    watermark_ns: i64,
+) -> Result<RetentionPlan<'a>, RetentionError> {
+    let mut paths = std::collections::HashSet::with_capacity(segments.len());
+    if segments.iter().any(|segment| !paths.insert(segment.path)) {
+        return Err(RetentionError::DuplicatePath);
+    }
+
+    let mut ordered = segments.to_vec();
+    ordered.sort_unstable_by_key(|segment| (segment.max_t_ns, segment.path));
+
+    let cutoff = policy
+        .max_age_ns
+        .map(|age| i128::from(watermark_ns) - i128::from(age));
+    let expired = ordered.partition_point(|segment| {
+        cutoff.is_some_and(|cutoff| i128::from(segment.max_t_ns) < cutoff)
+    });
+
+    let mut retained_bytes = ordered[expired..]
+        .iter()
+        .try_fold(0u64, |total, segment| total.checked_add(segment.size_bytes))
+        .ok_or(RetentionError::SizeOverflow)?;
+
+    let mut evicted = expired;
+    if let Some(limit) = policy.max_bytes {
+        for segment in &ordered[expired..] {
+            if retained_bytes <= limit {
+                break;
+            }
+            retained_bytes -= segment.size_bytes;
+            evicted += 1;
+        }
+    }
+    ordered.truncate(evicted);
+    Ok(RetentionPlan {
+        evict: ordered,
+        retained_bytes,
+    })
+}
