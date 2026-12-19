@@ -11,7 +11,7 @@ const SAMPLE: Sample = Sample {
     value: 1.25,
 };
 
-struct MemoryWal(Vec<u8>);
+struct MemoryWal(Vec<u8>, bool);
 
 impl Default for MemoryWal {
     fn default() -> Self {
@@ -22,6 +22,7 @@ impl Default for MemoryWal {
             }
             .encode()
             .to_vec(),
+            false,
         )
     }
 }
@@ -37,6 +38,9 @@ impl RepairIo for MemoryWal {
     }
 
     fn sync(&mut self) -> io::Result<()> {
+        if self.1 {
+            return Err(io::ErrorKind::Other.into());
+        }
         Ok(())
     }
 }
@@ -197,4 +201,38 @@ fn stalled_publication_keeps_the_source_reserved_until_readers_release_it() {
     assert_eq!(contender.reserved_buffer_bytes(), 0);
     contender.append(&mut wal, series, SAMPLE).unwrap();
     assert_eq!(contender.reserved_buffer_bytes(), capacity);
+}
+
+#[test]
+fn failed_wal_sync_releases_the_unpublished_buffer() {
+    let capacity = size_of::<Sample>();
+    let mut head = Head::with_buffer_limit(1, 1, capacity);
+    let mut backend = MemoryWal::default();
+    let header_len = backend.0.len();
+    let series = SeriesId(0);
+    backend.1 = true;
+
+    assert!(matches!(
+        head.append(
+            &mut WalAppender::open(&mut backend).unwrap(),
+            series,
+            SAMPLE
+        ),
+        Err(HeadError::Wal(blackbox_wal::AppendError::Io(
+            io::ErrorKind::Other
+        )))
+    ));
+    assert_eq!(head.reserved_buffer_bytes(), 0);
+    assert!(head.samples(series).is_empty());
+
+    backend.0.truncate(header_len);
+    backend.1 = false;
+    head.append(
+        &mut WalAppender::open(&mut backend).unwrap(),
+        series,
+        SAMPLE,
+    )
+    .unwrap();
+    assert_eq!(head.reserved_buffer_bytes(), capacity);
+    assert_eq!(head.samples(series), [SAMPLE]);
 }
