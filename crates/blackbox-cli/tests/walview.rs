@@ -48,3 +48,38 @@ fn reports_clean_records_and_preserves_bytes() {
     assert!(stdout.contains("record offset=36 series=9 t_ns=-4 frame_bytes=20\n"));
     assert!(stdout.ends_with("tail=clean offset=56\n"));
 }
+
+#[test]
+fn distinguishes_terminal_checksum_failure_from_mid_log_corruption() {
+    for (offset, tail) in [(16, "corrupt"), (36, "checksum-mismatch")] {
+        let mut bytes = fixture();
+        bytes[offset] ^= 1;
+        let output = inspect(&bytes);
+        assert_eq!(output.status.code(), Some(1));
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(stdout.ends_with(&format!("tail={tail} offset={offset}\n")));
+        assert_eq!(stdout.contains("record offset=16 series=7"), offset == 36);
+        assert!(!stdout.contains("record offset=36"));
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(stderr.contains(&format!("CorruptFrame {{ offset: {offset},")));
+    }
+}
+
+#[test]
+fn reports_truncated_headers_and_frames() {
+    let bytes = fixture();
+    for (len, tail) in [
+        (15, "tail=invalid-header offset=0\n"),
+        (37, "tail=incomplete-frame offset=36\n"),
+        (55, "tail=incomplete-frame offset=36\n"),
+    ] {
+        let output = inspect(&bytes[..len]);
+        assert_eq!(output.status.code(), Some(1));
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(stdout.ends_with(tail));
+        assert_eq!(stdout.contains("record offset=16 series=7"), len >= 36);
+        assert!(!stdout.contains("record offset=36"));
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(stderr.contains("BoundsViolation"));
+    }
+}
