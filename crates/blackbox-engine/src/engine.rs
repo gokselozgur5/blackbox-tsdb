@@ -1,11 +1,14 @@
 use crate::{
     budget::BudgetError,
     head::{Head, HeadError},
-    seal::{seal, SealError, SealStorage},
+    seal::{seal, FileSeal, SealError, SealStorage},
     snapshot::{PublishedSegment, Snapshot},
 };
 use blackbox_wal::{AppendIo, Sample, SeriesId, WalAppender};
-use std::sync::{Arc, Mutex};
+use std::{
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+};
 
 /// In-process coordination for WAL-backed ingestion and point-in-time reads.
 pub struct Engine {
@@ -58,8 +61,40 @@ impl Engine {
     /// headroom for the image capacity and the remaining live buffers to fit
     /// together, including any buffers pinned by readers.
     pub fn seal(&self, storage: &mut impl SealStorage, image: Vec<u8>) -> Result<(), EngineError> {
+        self.publish_segment(storage, image, None)
+    }
+
+    /// Seal into a private directory and register the file for retention.
+    ///
+    /// Give this engine exclusive control of the destination and its staging
+    /// path. Keep the directory and its ancestors stable while registered.
+    /// Retry failed publication with the same destination and image.
+    pub fn seal_file(&self, path: &Path, image: Vec<u8>) -> Result<(), EngineError> {
+        let name = path.file_name().ok_or_else(|| {
+            EngineError::Seal(SealError::Inspect(std::io::ErrorKind::InvalidInput.into()))
+        })?;
+        let parent = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty());
+        let path = parent
+            .unwrap_or_else(|| Path::new("."))
+            .canonicalize()
+            .map_err(|error| EngineError::Seal(SealError::Inspect(error)))?
+            .join(name);
+        self.publish_segment(&mut FileSeal::new(path.clone()), image, Some(path))
+    }
+
+    fn publish_segment(
+        &self,
+        storage: &mut impl SealStorage,
+        image: Vec<u8>,
+        path: Option<PathBuf>,
+    ) -> Result<(), EngineError> {
         let _writer = self.writer.lock().map_err(|_| EngineError::Poisoned)?;
         let mut state = self.state.lock().map_err(|_| EngineError::Poisoned)?;
+        if path.is_some() && state.sealed.iter().any(|segment| segment.path == path) {
+            return Err(EngineError::Seal(SealError::Collision));
+        }
         if !state
             .head
             .matches_segment(&image)
@@ -78,7 +113,7 @@ impl Engine {
             .map_err(EngineError::Budget)?;
         let mut next = state.clone();
         drop(state);
-        let segment = Arc::new(PublishedSegment { image, path: None });
+        let segment = Arc::new(PublishedSegment { image, path });
         Arc::make_mut(&mut next.sealed).push(Arc::clone(&segment));
         next.head = Arc::new(next.head.retired());
         seal(storage, &segment.image, || {
