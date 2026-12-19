@@ -1,4 +1,8 @@
-use blackbox_wal::{scan_recovery, RecoveryAction, RecoveryScan};
+use blackbox_wal::{plan_repair, scan_recovery, LockedWal, RecoveryAction, RecoveryScan};
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 const HEADER: &[u8] = b"BWAL\x01\0\0\0\0\0\0\0\0\0\0\0";
 const A: &[u8] = &[
@@ -20,7 +24,7 @@ fn fixture() -> (Vec<u8>, Vec<usize>) {
 }
 
 #[test]
-fn scans_every_terminal_cut_through_256_bytes() {
+fn repairs_every_terminal_cut_through_256_bytes() {
     let (bytes, boundaries) = fixture();
     assert_eq!(bytes.len() - HEADER.len(), 256);
 
@@ -40,5 +44,44 @@ fn scans_every_terminal_cut_through_256_bytes() {
             }),
             "cut {cut} bytes, retained {retained}"
         );
+        let file = TempWal::create(&bytes[..retained])
+            .unwrap_or_else(|err| panic!("cut {cut} bytes: create WAL: {err}"));
+        let mut wal = file
+            .open()
+            .unwrap_or_else(|err| panic!("cut {cut} bytes: open WAL: {err}"));
+        let repaired = plan_repair(&mut wal)
+            .and_then(|plan| plan.apply())
+            .unwrap_or_else(|err| panic!("cut {cut} bytes: repair failed: {err:?}"));
+        assert_eq!(repaired, bytes[..boundary], "cut {cut} bytes");
+    }
+}
+
+struct TempWal(PathBuf);
+
+impl TempWal {
+    fn create(bytes: &[u8]) -> io::Result<Self> {
+        static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "blackbox-wal-cuts-{}-{}",
+            std::process::id(),
+            NEXT_ID.fetch_add(1, Ordering::Relaxed)
+        ));
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)?;
+        let fixture = Self(path);
+        file.write_all(bytes)?;
+        Ok(fixture)
+    }
+
+    fn open(&self) -> io::Result<LockedWal> {
+        LockedWal::lock(OpenOptions::new().read(true).write(true).open(&self.0)?)
+    }
+}
+
+impl Drop for TempWal {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
     }
 }
