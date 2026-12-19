@@ -1,13 +1,15 @@
 use crate::format::MAX_IMAGE_BYTES;
 use crate::{FormatError, TagDictionary};
-use std::fs::File;
-use std::io::{self, Read};
+use std::fs::{self, File};
+use std::io::{self, Read, Write};
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 #[derive(Debug)]
 pub enum PersistenceError {
     Io(io::Error),
     Format(FormatError),
+    SyncDirectoryAfterRename(io::Error),
 }
 
 impl TagDictionary {
@@ -20,5 +22,46 @@ impl TagDictionary {
             .read_to_end(&mut image)
             .map_err(PersistenceError::Io)?;
         Self::decode(&image).map_err(PersistenceError::Format)
+    }
+
+    /// Publishes a complete image using an atomic replacement in the same directory.
+    /// A directory sync error means replacement occurred but durability is uncertain.
+    pub fn save(&self, path: impl AsRef<Path>) -> Result<(), PersistenceError> {
+        static NEXT_STAGE: AtomicU64 = AtomicU64::new(0);
+
+        let path = path.as_ref();
+        let name = path
+            .file_name()
+            .ok_or_else(|| PersistenceError::Io(io::ErrorKind::InvalidInput.into()))?;
+        let parent = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let image = self.encode().map_err(PersistenceError::Format)?;
+        let directory = File::open(parent).map_err(PersistenceError::Io)?;
+        let (staging, mut file) = loop {
+            let serial = NEXT_STAGE.fetch_add(1, Ordering::Relaxed);
+            let candidate = parent.join(format!(
+                ".tag-dictionary-{}-{serial}.tmp",
+                std::process::id()
+            ));
+            if candidate.file_name() == Some(name) {
+                continue;
+            }
+            match File::create_new(&candidate) {
+                Ok(file) => break (candidate, file),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(PersistenceError::Io(error)),
+            }
+        };
+        let prepared = file.write_all(&image).and_then(|()| file.sync_all());
+        drop(file);
+        if let Err(error) = prepared.and_then(|()| fs::rename(&staging, path)) {
+            let _ = fs::remove_file(staging);
+            return Err(PersistenceError::Io(error));
+        }
+        directory
+            .sync_all()
+            .map_err(PersistenceError::SyncDirectoryAfterRename)
     }
 }
