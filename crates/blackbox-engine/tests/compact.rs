@@ -82,3 +82,53 @@ impl Drop for Fixture {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
+
+const FIRST: &[(i64, f64)] = &[(2, 1.0), (2, -0.0), (2, 3.0)];
+const SECOND: &[(i64, f64)] = &[(2, 4.0)];
+
+impl Fixture {
+    fn append(&self, engine: &Engine, values: &[(i64, f64)]) {
+        let path = self.0.join("head.wal");
+        if !path.exists() {
+            fs::write(
+                &path,
+                WalHeader {
+                    flags: 0,
+                    created_ns: 0,
+                }
+                .encode(),
+            )
+            .unwrap();
+        }
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)
+            .unwrap();
+        let mut backend = LockedWal::lock(file).unwrap();
+        let mut wal = WalAppender::open(&mut backend).unwrap();
+        for &(t_ns, value) in values {
+            engine
+                .append(&mut wal, SERIES, Sample { t_ns, value })
+                .unwrap();
+        }
+    }
+
+    fn seal(&self, engine: &Engine, name: &str, level: u32, samples: &[(i64, f64)]) {
+        self.append(engine, samples);
+        engine
+            .seal_file_at_level(&self.0.join(name), image(&[samples]), level)
+            .unwrap();
+    }
+
+    fn overlapping(&self) -> Engine {
+        let engine = Engine::new(Default::default());
+        self.seal(&engine, "z.seg", 0, FIRST);
+        self.seal(&engine, "a.seg", 1, SECOND);
+        engine
+    }
+}
+
+fn replacement() -> Vec<u8> {
+    image(&[&[FIRST, SECOND].concat()])
+}
