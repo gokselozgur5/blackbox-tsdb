@@ -90,6 +90,27 @@ fn scan_across_short_blocks_allocates_nothing() {
         summary = summarize(cursor);
     });
 
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    let compiler = std::process::Command::new(rustc)
+        .arg("--version")
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .map_or_else(
+            || "unavailable".to_owned(),
+            |output| String::from_utf8_lossy(&output.stdout).trim().to_owned(),
+        );
+    eprintln!(
+        "Target {}-{}, rustc on test host {}, release scan over {BLOCK_COUNT} blocks \
+         of 3 samples, range {start}..={end}, 1 warm-up scan, 1 measured scan, \
+         yielded {} samples, {} allocations",
+        std::env::consts::ARCH,
+        std::env::consts::OS,
+        compiler,
+        summary.as_ref().map_or(0, |(count, _)| *count),
+        allocations.count_total,
+    );
+
     assert_eq!(summary.unwrap(), expected);
     assert_eq!(allocations.count_total, 0, "{allocations:?}");
 }
