@@ -75,3 +75,37 @@ fn reversal_is_invisible_to_head_and_wal() {
     assert_eq!(head.samples(A), [sample(10)]);
     assert_eq!(backend.0, expected);
 }
+
+#[test]
+fn capacity_rejections_do_not_reach_the_wal() {
+    use blackbox_engine::head::HeadError;
+    use blackbox_wal::encode_sample;
+
+    let mut backend = MemoryWal(HEADER.encode().to_vec());
+    let mut head = Head::new(1, 1);
+    {
+        let mut wal = WalAppender::open(&mut backend).unwrap();
+        assert_eq!(
+            Head::new(1, 0).append(&mut wal, A, sample(100)),
+            Err(HeadError::SeriesFull)
+        );
+        assert_eq!(
+            Head::new(0, 1).append(&mut wal, A, sample(100)),
+            Err(HeadError::TooManySeries)
+        );
+        head.append(&mut wal, A, sample(1)).unwrap();
+        assert_eq!(
+            head.append(&mut wal, A, sample(2)),
+            Err(HeadError::SeriesFull)
+        );
+        assert_eq!(
+            head.append(&mut wal, B, sample(2)),
+            Err(HeadError::TooManySeries)
+        );
+    }
+    let mut expected = HEADER.encode().to_vec();
+    expected.extend(encode_sample(A, sample(1), expected.len() as u64).unwrap());
+    assert_eq!(backend.0, expected);
+    assert_eq!(head.samples(A), [sample(1)]);
+    assert!(head.samples(B).is_empty());
+}
