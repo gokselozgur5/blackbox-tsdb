@@ -2,13 +2,17 @@ use crate::TagDictionary;
 
 const MAGIC: &[u8; 4] = b"BTD1";
 pub(crate) const MAX_IMAGE_BYTES: usize = 64 * 1024 * 1024;
-const HEADER_BYTES: usize = 8;
 const LENGTH_BYTES: usize = 4;
-const MAX_STRINGS: usize = (MAX_IMAGE_BYTES - HEADER_BYTES) / LENGTH_BYTES;
+const MAX_STRINGS: usize = 1_000_000;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FormatError {
     ImageTooLarge,
+    InvalidHeader,
+    Truncated,
+    InvalidUtf8,
+    DuplicateString,
+    TrailingBytes,
 }
 
 impl TagDictionary {
@@ -29,4 +33,46 @@ impl TagDictionary {
         }
         Ok(image)
     }
+
+    pub fn decode(image: &[u8]) -> Result<Self, FormatError> {
+        if image.len() > MAX_IMAGE_BYTES {
+            return Err(FormatError::ImageTooLarge);
+        }
+        let header = image.get(..MAGIC.len()).ok_or(FormatError::Truncated)?;
+        if header != MAGIC {
+            return Err(FormatError::InvalidHeader);
+        }
+        let mut rest = &image[MAGIC.len()..];
+        let count = read_length(&mut rest)?;
+        if count > MAX_STRINGS {
+            return Err(FormatError::ImageTooLarge);
+        }
+        let mut dictionary = Self::default();
+        for index in 0..count {
+            let length = read_length(&mut rest)?;
+            let (bytes, tail) = rest
+                .split_at_checked(length)
+                .ok_or(FormatError::Truncated)?;
+            rest = tail;
+            let text = std::str::from_utf8(bytes).map_err(|_| FormatError::InvalidUtf8)?;
+            let id = dictionary
+                .intern(text)
+                .map_err(|_| FormatError::ImageTooLarge)?;
+            if id.0 as usize != index {
+                return Err(FormatError::DuplicateString);
+            }
+        }
+        if !rest.is_empty() {
+            return Err(FormatError::TrailingBytes);
+        }
+        Ok(dictionary)
+    }
+}
+
+fn read_length(rest: &mut &[u8]) -> Result<usize, FormatError> {
+    let (bytes, tail) = rest
+        .split_first_chunk::<LENGTH_BYTES>()
+        .ok_or(FormatError::Truncated)?;
+    *rest = tail;
+    Ok(u32::from_le_bytes(*bytes) as usize)
 }
