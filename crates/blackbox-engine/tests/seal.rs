@@ -3,7 +3,7 @@ use std::fs;
 #[cfg(unix)]
 use std::os::unix::fs::DirBuilderExt;
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 // One sample for series 3 at timestamp 29, with value 1.25.
 const IMAGE: &[u8] = b"\
@@ -20,7 +20,10 @@ struct Fixture(PathBuf);
 
 impl Fixture {
     fn new() -> Self {
-        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+        Self::with_nonce(SystemTime::now().duration_since(UNIX_EPOCH).unwrap())
+    }
+
+    fn with_nonce(nonce: Duration) -> Self {
         let path = std::env::temp_dir().join(format!(
             "blackbox-seal-{}-{}",
             std::process::id(),
@@ -42,6 +45,22 @@ impl Drop for Fixture {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
+}
+
+#[test]
+fn fixtures_with_the_same_nonce_have_independent_directories() {
+    let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    let first = Fixture::with_nonce(nonce);
+    let second = Fixture::with_nonce(nonce);
+    assert_ne!(first.0, second.0);
+
+    let first_path = first.0.clone();
+    let second_file = second.0.join("sample");
+    fs::write(&second_file, IMAGE).unwrap();
+    drop(first);
+
+    assert!(!first_path.exists());
+    assert_eq!(fs::read(second_file).unwrap(), IMAGE);
 }
 
 #[cfg(unix)]
