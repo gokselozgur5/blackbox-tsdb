@@ -10,6 +10,7 @@ version = "0.2.0"
 name = "blackbox-engine"
 version = "0.1.0"
 dependencies = [
+ "blackbox-segment",
  "blackbox-wal",
 ]
 
