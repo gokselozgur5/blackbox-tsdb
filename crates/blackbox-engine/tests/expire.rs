@@ -154,3 +154,34 @@ fn failed_unlink_cannot_target_a_newer_publication() {
         [SAMPLE, SAMPLE]
     );
 }
+
+#[test]
+fn retries_when_unlink_completed_before_the_error() {
+    use blackbox_engine::{engine::Engine, retention::RetentionPolicy};
+
+    let fixture = Fixture::new("absent");
+    let engine = Engine::new(Default::default());
+    let path = fixture.0.join("old.seg");
+    fixture.append(&engine, SAMPLE);
+    engine.seal_file(&path, IMAGE.to_vec()).unwrap();
+    let policy = RetentionPolicy {
+        max_bytes: Some(0),
+        max_age_ns: None,
+    };
+    assert_eq!(engine.expire(policy, 29).unwrap(), 1);
+    assert!(engine
+        .retry_retired_with(|path| {
+            fs::remove_file(path)?;
+            Err(std::io::Error::other("directory sync failed"))
+        })
+        .is_err());
+    assert!(!path.exists());
+
+    engine.retry_retired().unwrap();
+    engine
+        .retry_retired_with(|_| panic!("completed retirement retried"))
+        .unwrap();
+    fixture.append(&engine, SAMPLE);
+    engine.seal_file(&path, IMAGE.to_vec()).unwrap();
+    assert_eq!(fs::read(path).unwrap(), IMAGE);
+}
