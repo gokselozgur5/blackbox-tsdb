@@ -40,6 +40,22 @@ impl SeriesRegistry {
         }
     }
 
+    pub(crate) fn from_entries(entries: BTreeMap<ChannelKey, SeriesId>) -> Self {
+        let next = entries
+            .values()
+            .max()
+            .map_or(Some(0), |id| id.0.checked_add(1));
+        Self { entries, next }
+    }
+
+    pub(crate) fn get(&self, key: &ChannelKey) -> Option<SeriesId> {
+        self.entries.get(key).copied()
+    }
+
+    pub(crate) fn next_id(&self) -> Result<SeriesId, SeriesIdExhausted> {
+        self.next.map(SeriesId).ok_or(SeriesIdExhausted)
+    }
+
     /// Returns the channel's identifier, allocating one if needed.
     /// Existing registrations remain available after exhaustion.
     pub fn register(&mut self, key: ChannelKey) -> Result<SeriesId, SeriesIdExhausted> {
