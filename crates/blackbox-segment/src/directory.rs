@@ -123,6 +123,22 @@ impl BlockDirectory {
         Ok(Self { entries })
     }
 
+    /// Parse the index entries and validate them before exposing any offsets.
+    ///
+    /// The caller supplies the block region established by the segment framing.
+    pub fn from_bytes(bytes: &[u8], block_region: Range<u32>) -> Result<Self, DirectoryError> {
+        let (chunks, remainder) = bytes.as_chunks::<ENTRY_LEN>();
+        if !remainder.is_empty() {
+            return Err(DirectoryError::InvalidByteLength);
+        }
+        let mut entries = Vec::new();
+        entries
+            .try_reserve_exact(chunks.len())
+            .map_err(|_| DirectoryError::AllocationFailed)?;
+        entries.extend(chunks.iter().copied().map(DirectoryEntry::from_bytes));
+        Self::new(entries, block_region)
+    }
+
     /// Entries in series, minimum timestamp, and offset order.
     pub fn entries(&self) -> &[DirectoryEntry] {
         &self.entries
