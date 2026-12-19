@@ -21,19 +21,28 @@ fn fixture() -> Vec<u8> {
 }
 
 fn inspect(bytes: &[u8]) -> Output {
+    inspect_path(Some(bytes))
+}
+
+fn inspect_path(bytes: Option<&[u8]>) -> Output {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!("blackbox-walview-{}-{id}", std::process::id()));
     fs::create_dir(&dir).unwrap();
     let path = dir.join("fixture.wal");
-    fs::write(&path, bytes).unwrap();
+    if let Some(bytes) = bytes {
+        fs::write(&path, bytes).unwrap();
+    }
     let output = Command::new(env!("CARGO_BIN_EXE_blackbox-cli"))
         .args(["inspect", "wal"])
         .arg(&path)
         .output();
     let after = fs::read(&path);
     fs::remove_dir_all(dir).unwrap();
-    assert_eq!(after.unwrap(), bytes);
+    match bytes {
+        Some(bytes) => assert_eq!(after.unwrap(), bytes),
+        None => assert_eq!(after.unwrap_err().kind(), std::io::ErrorKind::NotFound),
+    }
     output.unwrap()
 }
 
@@ -82,4 +91,26 @@ fn reports_truncated_headers_and_frames() {
         let stderr = String::from_utf8(output.stderr).unwrap();
         assert!(stderr.contains("BoundsViolation"));
     }
+}
+
+#[test]
+fn a_missing_wal_stays_missing() {
+    let output = inspect_path(None);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.starts_with("cannot read "));
+    assert!(stderr.contains("fixture.wal"));
+}
+
+#[test]
+fn invalid_usage_is_reported_on_stderr() {
+    let output = Command::new(env!("CARGO_BIN_EXE_blackbox-cli"))
+        .args(["inspect", "wal"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.starts_with("Usage: blackbox-cli inspect wal <path>"));
 }
