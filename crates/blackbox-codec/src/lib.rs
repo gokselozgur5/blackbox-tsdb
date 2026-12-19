@@ -34,4 +34,5 @@ mod window;
 pub use window::XorEncoder;
 
 mod undelta;
+pub use undelta::DeltaDecoder;
 pub use undelta::UndeltaError;
