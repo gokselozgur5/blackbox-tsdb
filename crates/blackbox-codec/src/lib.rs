@@ -26,3 +26,6 @@ pub use bitwrite::{VecBitWriter, WriteError};
 
 mod bitread;
 pub use bitread::{BitReader, SliceBitReader, StorageError};
+
+mod delta;
+pub use delta::DeltaError;
