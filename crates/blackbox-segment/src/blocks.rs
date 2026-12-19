@@ -1,6 +1,6 @@
 //! Independent compressed series blocks.
 
-use blackbox_codec::{DeltaEncoder, XorEncoder};
+use blackbox_codec::{DeltaDecoder, DeltaEncoder, XorDecoder, XorEncoder};
 /// The identifier stored in a segment block header.
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -210,4 +210,44 @@ impl BlockHeader {
         }
         Ok(streams)
     }
+}
+
+/// Decode exactly one complete block, validating both streams before returning samples.
+pub fn decode_block(block: &[u8]) -> Result<DecodedBlock, BlockError> {
+    let header = BlockHeader::parse_envelope(block)?;
+    let [(timestamp_bytes, timestamp_bits), (value_bytes, value_bits)] = header.streams(block)?;
+    let mut timestamps = DeltaDecoder::new(timestamp_bytes, timestamp_bits)
+        .map_err(|error| BlockError::TimestampDecode(error.into()))?;
+    let mut values = XorDecoder::new(value_bytes, value_bits)
+        .map_err(|error| BlockError::ValueDecode(error.into()))?;
+    let mut samples = Vec::new();
+    for _ in 0..header.sample_count {
+        let t_ns = timestamps
+            .next_timestamp()
+            .map_err(BlockError::TimestampDecode)?
+            .ok_or(BlockError::InvalidSampleCount)?;
+        let bits = values
+            .next_bits()
+            .map_err(BlockError::ValueDecode)?
+            .ok_or(BlockError::InvalidSampleCount)?;
+        samples
+            .try_reserve(1)
+            .map_err(|_| BlockError::AllocationFailed)?;
+        samples.push(Sample {
+            t_ns,
+            value: f64::from_bits(bits),
+        });
+    }
+    if timestamps
+        .next_timestamp()
+        .map_err(BlockError::TimestampDecode)?
+        .is_some()
+        || values
+            .next_bits()
+            .map_err(BlockError::ValueDecode)?
+            .is_some()
+    {
+        return Err(BlockError::InvalidSampleCount);
+    }
+    Ok(DecodedBlock { header, samples })
 }
