@@ -81,3 +81,50 @@ fn default_ceiling_covers_exactly_256_channel_buffers() {
     drop(engine);
     assert_eq!(observer.reserved_buffer_bytes(), 0);
 }
+
+#[test]
+fn overflow_is_rejected_before_wal_append() {
+    let mut head = Head::with_buffer_limit(1, usize::MAX, usize::MAX);
+    let mut backend = MemoryWal::default();
+    let header = backend.0.clone();
+    let mut wal = WalAppender::open(&mut backend).unwrap();
+
+    assert_eq!(
+        head.append(&mut wal, SeriesId(0), SAMPLE),
+        Err(HeadError::Budget(BudgetError::SizeOverflow))
+    );
+    assert_eq!(head.reserved_buffer_bytes(), 0);
+    assert_eq!(backend.0, header);
+}
+
+#[test]
+fn pinned_snapshot_blocks_copy_until_released() {
+    let capacity = 2 * size_of::<Sample>();
+    let observer = Head::with_buffer_limit(1, 2, capacity);
+    let engine = Engine::new(observer.clone());
+    let mut backend = MemoryWal::default();
+    let mut wal = WalAppender::open(&mut backend).unwrap();
+
+    engine.append(&mut wal, SeriesId(0), SAMPLE).unwrap();
+    let pinned = engine.snapshot().unwrap();
+    assert!(matches!(
+        engine.append(&mut wal, SeriesId(0), SAMPLE),
+        Err(EngineError::Append(HeadError::Budget(
+            BudgetError::LimitExceeded
+        )))
+    ));
+    assert_eq!(observer.reserved_buffer_bytes(), capacity);
+    assert_eq!(pinned.scan(SeriesId(0), 29, 29).unwrap(), [SAMPLE]);
+
+    drop(pinned);
+    engine.append(&mut wal, SeriesId(0), SAMPLE).unwrap();
+    assert_eq!(observer.reserved_buffer_bytes(), capacity);
+    assert_eq!(
+        engine
+            .snapshot()
+            .unwrap()
+            .scan(SeriesId(0), 29, 29)
+            .unwrap(),
+        [SAMPLE, SAMPLE]
+    );
+}
