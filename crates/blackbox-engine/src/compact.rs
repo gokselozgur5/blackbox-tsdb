@@ -72,3 +72,31 @@ fn fresh_destination(
     }
     Ok(())
 }
+
+fn replace_segments(
+    mut snapshot: Snapshot,
+    slot: usize,
+    selected: Vec<bool>,
+    output: std::sync::Arc<crate::snapshot::PublishedSegment>,
+) -> (Snapshot, Vec<crate::retire::RetiredSegment>) {
+    use crate::retire::RetiredSegment;
+    use std::sync::Arc;
+
+    let mut retained = Vec::with_capacity(snapshot.sealed.len());
+    let mut retired = Vec::new();
+    for (index, (segment, selected)) in snapshot.sealed.iter().zip(selected).enumerate() {
+        if index == slot {
+            retained.push(Arc::clone(&output));
+        }
+        if let Some(path) = segment.path.as_ref().filter(|_| selected) {
+            retired.push(RetiredSegment::new(path.clone(), segment));
+        } else {
+            retained.push(Arc::clone(segment));
+        }
+    }
+    if slot == snapshot.sealed.len() {
+        retained.push(output);
+    }
+    snapshot.sealed = Arc::new(retained);
+    (snapshot, retired)
+}
