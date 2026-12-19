@@ -34,3 +34,32 @@ fn plans_touching_and_contained_spans_in_stable_order() {
     assert_eq!(plan_compaction(&inventory, 0, 14).unwrap(), Some(plan));
     assert_eq!(plan_compaction(&inventory, 0, 13).unwrap(), None);
 }
+
+#[test]
+fn skips_reserved_and_over_budget_groups_as_units() {
+    let source = file("source", 0, i64::MIN, -5, u64::MAX);
+    let target = file("target", 1, -5, -4, 1);
+    let later = file("later", 0, 0, i64::MAX, 1);
+    let later_target = file("later-target", 1, i64::MAX, i64::MAX, 1);
+    let inventory = [source, target, later, later_target];
+    let plan = plan_compaction(&inventory, 0, u64::MAX).unwrap().unwrap();
+    assert_eq!(plan.inputs, [later, later_target]);
+    assert_eq!(plan_compaction(&inventory, 0, 0).unwrap(), None);
+
+    let reserved = LevelSegment {
+        reserved: true,
+        ..target
+    };
+    let cheap_source = file("cheap", 0, -6, -5, 1);
+    let extends_reserved = file("extends", 1, -4, -3, 1);
+    let inventory = [
+        cheap_source,
+        reserved,
+        extends_reserved,
+        later,
+        later_target,
+    ];
+    let plan = plan_compaction(&inventory, 0, 3).unwrap().unwrap();
+    assert_eq!(plan.inputs, [later, later_target]);
+    assert_eq!(plan_compaction(&inventory[..3], 0, 3).unwrap(), None);
+}
