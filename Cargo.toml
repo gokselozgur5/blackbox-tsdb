@@ -1,3 +1,3 @@
 [workspace]
-members = ["crates/blackbox-cli", "crates/blackbox-codec", "crates/blackbox-engine", "crates/blackbox-query", "crates/blackbox-segment", "crates/blackbox-wal"]
+members = ["crates/blackbox-cli", "crates/blackbox-codec", "crates/blackbox-engine", "crates/blackbox-index", "crates/blackbox-query", "crates/blackbox-segment", "crates/blackbox-wal"]
 resolver = "2"
