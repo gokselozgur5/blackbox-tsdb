@@ -28,6 +28,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "blackbox-query"
+version = "0.1.0"
+dependencies = [
+ "blackbox-segment",
+]
+
+[[package]]
 name = "blackbox-segment"
 version = "0.1.0"
 dependencies = [
