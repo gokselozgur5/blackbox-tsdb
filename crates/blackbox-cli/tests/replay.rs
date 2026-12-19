@@ -260,3 +260,50 @@ impl<F: FnMut()> blackbox_engine::seal::SealStorage for ObservedSeal<F> {
         self.0.sync_directory()
     }
 }
+
+#[test]
+fn replay_of_256_channels_stays_within_the_ingestion_budget() -> Result<(), Box<dyn Error>> {
+    use blackbox_engine::{head::Head, seal::FileSeal};
+    use std::mem::size_of;
+
+    const LIMIT: usize = 16 * 1024 * 1024;
+    const CHANNELS: u32 = 256;
+    const CAPACITY: usize = 1920;
+    let fixture = Fixture::create()?;
+    let observer = Head::with_buffer_limit(CHANNELS as usize, CAPACITY, LIMIT);
+    let engine = Engine::new(observer.clone());
+    let first = generation_input(0, CHANNELS);
+    let second = generation_input(1, CHANNELS);
+    let one_head = CHANNELS as usize * CAPACITY * size_of::<Sample>();
+
+    fixture.ingest(&engine, 0, &first)?;
+    let pinned = engine.snapshot()?;
+    engine.seal_file(&fixture.0.join("first.seg"), segment_image(&first)?)?;
+    assert_eq!(observer.reserved_buffer_bytes(), one_head);
+    fixture.ingest(&engine, 1, &second)?;
+    assert_eq!(observer.reserved_buffer_bytes(), 2 * one_head);
+
+    let image = segment_image(&second)?;
+    let pending_bytes = image.capacity();
+    let mut peak = 0;
+    let mut storage = ObservedSeal(FileSeal::new(fixture.0.join("second.seg")), || {
+        peak = observer.reserved_buffer_bytes();
+    });
+    engine.seal(&mut storage, image)?;
+    eprintln!("Peak ingestion reservation: {peak} bytes (limit {LIMIT} bytes)");
+    assert_eq!(peak, 2 * one_head + pending_bytes);
+    assert!(peak <= LIMIT);
+    assert_replay(&pinned, CHANNELS, &first, "pinned head under budget")?;
+    assert_eq!(observer.reserved_buffer_bytes(), one_head);
+    drop(pinned);
+    assert_eq!(observer.reserved_buffer_bytes(), 0);
+
+    let all = [first, second].concat();
+    assert_replay(
+        &engine.snapshot()?,
+        CHANNELS,
+        &all,
+        "both generations sealed",
+    )?;
+    Ok(())
+}
