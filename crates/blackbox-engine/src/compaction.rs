@@ -39,6 +39,14 @@ impl std::error::Error for CompactionError<'_> {}
 ///
 /// Planning performs no I/O or reservations. Revalidate the inventory and
 /// reserve the chosen files together before acting on the plan.
+///
+/// ```compile_fail
+/// use blackbox_engine::{compaction::plan_compaction, head::Head};
+///
+/// fn plan_with_active_head(head: Head) {
+///     let _ = plan_compaction(&[head], 0, 100);
+/// }
+/// ```
 pub fn plan_compaction<'a>(
     inventory: &[LevelSegment<'a>],
     source_level: u32,

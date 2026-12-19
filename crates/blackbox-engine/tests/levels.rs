@@ -1,5 +1,7 @@
 use blackbox_engine::{
-    compaction::plan_compaction, levels::LevelSegment, retention::SealedSegment,
+    compaction::{plan_compaction, CompactionError},
+    levels::LevelSegment,
+    retention::SealedSegment,
 };
 use std::path::Path;
 
@@ -62,4 +64,36 @@ fn skips_reserved_and_over_budget_groups_as_units() {
     let plan = plan_compaction(&inventory, 0, 3).unwrap().unwrap();
     assert_eq!(plan.inputs, [later, later_target]);
     assert_eq!(plan_compaction(&inventory[..3], 0, 3).unwrap(), None);
+}
+
+#[test]
+fn rejects_invalid_inventories() {
+    let first = file("shared", 0, 0, 5, 1);
+    let duplicate = file("shared", 1, 0, 5, 1);
+    assert_eq!(
+        plan_compaction(&[first, duplicate], 0, 2),
+        Err(CompactionError::DuplicatePath(Path::new("shared")))
+    );
+
+    let reversed = file("reversed", 1, 6, 5, 1);
+    assert_eq!(
+        plan_compaction(&[first, reversed], 0, 2),
+        Err(CompactionError::ReversedBounds(Path::new("reversed")))
+    );
+    assert_eq!(
+        plan_compaction(&[], u32::MAX, 0),
+        Err(CompactionError::NoAdjacentLevel)
+    );
+}
+
+#[test]
+fn requires_overlap_across_both_levels() {
+    let first = file("first", 0, 0, 4, 1);
+    let same_level = file("same", 0, 4, 6, 1);
+    let disjoint = file("disjoint", 1, 7, 9, 1);
+    assert_eq!(
+        plan_compaction(&[first, same_level, disjoint], 0, 3).unwrap(),
+        None
+    );
+    assert_eq!(plan_compaction(&[], 0, 0).unwrap(), None);
 }
