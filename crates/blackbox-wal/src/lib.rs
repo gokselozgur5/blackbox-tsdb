@@ -13,5 +13,7 @@ pub use frame::{decode_sample, encode_sample, WalFrame};
 pub use header::{WalHeader, WAL_HEADER_LEN};
 pub use identity::{ChannelKey, ChannelKeyError};
 pub use io::RepairIo;
-pub use recovery::{scan_recovery, RecoveryAction, RecoveryScan};
+pub use recovery::{
+    plan_repair, scan_recovery, RecoveryAction, RecoveryScan, RepairError, RepairPlan,
+};
 pub use types::{Sample, SeriesId, StorageError};

@@ -76,3 +76,46 @@ fn downstream_is_clear(tail: &[u8], offset: usize) -> bool {
     }
     true
 }
+
+/// A verified snapshot bound to the backend from which it was read.
+#[derive(Debug)]
+pub struct RepairPlan<'a, B: ?Sized> {
+    backend: &'a mut B,
+    snapshot: Vec<u8>,
+    scan: RecoveryScan,
+}
+
+/// A failure to plan or apply a verified tail repair.
+#[derive(Debug, PartialEq, Eq)]
+pub enum RepairError {
+    Io(std::io::ErrorKind),
+    InvalidWal(StorageError),
+    StalePlan,
+    UnexpectedReopenedWal,
+}
+
+impl From<std::io::Error> for RepairError {
+    fn from(error: std::io::Error) -> Self {
+        Self::Io(error.kind())
+    }
+}
+
+/// Reads and scans the entire WAL without mutating it.
+pub fn plan_repair<B: crate::RepairIo + ?Sized>(
+    backend: &mut B,
+) -> Result<RepairPlan<'_, B>, RepairError> {
+    let snapshot = backend.read_snapshot()?;
+    let scan = scan_recovery(&snapshot).map_err(RepairError::InvalidWal)?;
+    Ok(RepairPlan {
+        backend,
+        snapshot,
+        scan,
+    })
+}
+
+impl<B: ?Sized> RepairPlan<'_, B> {
+    /// Returns the proposed action and verified boundary.
+    pub fn scan(&self) -> RecoveryScan {
+        self.scan
+    }
+}
