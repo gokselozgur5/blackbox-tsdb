@@ -110,3 +110,48 @@ fn rejects_truncation_and_appended_bytes() {
         SegmentError::InvalidFooterMagic
     );
 }
+
+fn refresh_directory_checksum(bytes: &mut [u8]) {
+    let footer = bytes.len() - 16;
+    let crc = checksum(&bytes[INDEX..footer]);
+    bytes[footer + 8..footer + 12].copy_from_slice(&crc.to_le_bytes());
+}
+
+#[test]
+fn rejects_corrupt_header_and_directory_digests() {
+    for (offset, expected) in [
+        (6, SegmentError::HeaderChecksumMismatch),
+        (INDEX, SegmentError::DirectoryChecksumMismatch),
+    ] {
+        let mut bytes = image();
+        bytes[offset] ^= 1;
+        assert_eq!(SegmentView::open(&bytes).unwrap_err(), expected);
+    }
+}
+
+#[test]
+fn rejects_checked_directories_with_invalid_extents_or_metadata() {
+    use blackbox_segment::directory::DirectoryError;
+
+    for (field, value, expected) in [
+        (
+            24,
+            67,
+            SegmentError::Directory(DirectoryError::OverlappingExtents { offset: 68 }),
+        ),
+        (
+            24,
+            u32::MAX,
+            SegmentError::Directory(DirectoryError::ExtentOverflow { offset: u32::MAX }),
+        ),
+        (28, 35, SegmentError::BlockRegionHasGaps),
+        (0, 9, SegmentError::BlockMetadataMismatch { offset: 32 }),
+        (4, 2, SegmentError::BlockMetadataMismatch { offset: 32 }),
+    ] {
+        let mut bytes = image();
+        let start = INDEX + field;
+        bytes[start..start + 4].copy_from_slice(&value.to_le_bytes());
+        refresh_directory_checksum(&mut bytes);
+        assert_eq!(SegmentView::open(&bytes).unwrap_err(), expected);
+    }
+}
