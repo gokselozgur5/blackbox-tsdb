@@ -7,6 +7,7 @@ use blackbox_wal::{Sample, SeriesId};
 use std::{path::PathBuf, sync::Arc};
 
 pub(crate) struct PublishedSegment {
+    pub(crate) level: u32,
     pub(crate) image: Vec<u8>,
     /// Destination registered for retention.
     pub(crate) path: Option<PathBuf>,

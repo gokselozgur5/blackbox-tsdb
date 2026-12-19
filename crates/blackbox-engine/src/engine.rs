@@ -109,7 +109,7 @@ impl Engine {
     /// headroom for the image capacity and the remaining live buffers to fit
     /// together, including any buffers pinned by readers.
     pub fn seal(&self, storage: &mut impl SealStorage, image: Vec<u8>) -> Result<(), EngineError> {
-        self.publish_segment(storage, image, None)
+        self.publish_segment(storage, image, None, 0)
     }
 
     /// Seal into a private directory and register the file for retention.
@@ -120,8 +120,19 @@ impl Engine {
     /// stable until cleanup succeeds.
     /// Retry failed publication with the same destination and image.
     pub fn seal_file(&self, path: &Path, image: Vec<u8>) -> Result<(), EngineError> {
+        self.seal_file_at_level(path, image, 0)
+    }
+
+    /// Seal a managed file at the given level under the ownership rules of
+    /// [Self::seal_file].
+    pub fn seal_file_at_level(
+        &self,
+        path: &Path,
+        image: Vec<u8>,
+        level: u32,
+    ) -> Result<(), EngineError> {
         let path = canonical_destination(path)?;
-        self.publish_segment(&mut FileSeal::new(path.clone()), image, Some(path))
+        self.publish_segment(&mut FileSeal::new(path.clone()), image, Some(path), level)
     }
 
     fn publish_segment(
@@ -129,6 +140,7 @@ impl Engine {
         storage: &mut impl SealStorage,
         image: Vec<u8>,
         path: Option<PathBuf>,
+        level: u32,
     ) -> Result<(), EngineError> {
         let pending = self.writer.lock().map_err(|_| EngineError::Poisoned)?;
         let mut state = self.state.lock().map_err(|_| EngineError::Poisoned)?;
@@ -167,6 +179,7 @@ impl Engine {
         let mut next = state.clone();
         drop(state);
         let segment = Arc::new(PublishedSegment {
+            level,
             image,
             path,
             storage_path,
