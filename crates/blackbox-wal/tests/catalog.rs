@@ -100,3 +100,38 @@ fn rejects_conflicts_in_both_mapping_directions() {
         );
     }
 }
+
+#[test]
+fn rejects_truncated_frames_and_malformed_key_lengths() {
+    use blackbox_wal::{CatalogError, StorageError};
+
+    let record = frame(7, b"\x01\x00a\x00\x00");
+    let offset = HEADER.len() as u64;
+    assert_rejected(
+        &[HEADER, &record[..record.len() - 1]].concat(),
+        CatalogError::Frame(StorageError::BoundsViolation {
+            offset,
+            len: record.len(),
+        }),
+    );
+    for payload in [
+        b"\xff\xff".as_slice(),
+        b"\x00\x00\xff\xff",
+        b"\x00\x00\x00\x00extra",
+        b"\x01\x00\xff\x00\x00",
+        b"\x00\x00\x02\x00\x00\x00\x00\x00\x00\x00\x00\x00",
+    ] {
+        assert_rejected(
+            &[HEADER, &frame(7, payload)].concat(),
+            CatalogError::InvalidKey { offset },
+        );
+    }
+}
+
+#[test]
+fn rejects_partial_headers_and_unknown_versions() {
+    use blackbox_wal::CatalogError;
+
+    assert_rejected(&HEADER[..HEADER.len() - 1], CatalogError::InvalidHeader);
+    assert_rejected(b"BCAT\x02\x00", CatalogError::UnsupportedVersion(2));
+}
