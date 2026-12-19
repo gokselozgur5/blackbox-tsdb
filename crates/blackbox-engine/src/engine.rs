@@ -3,7 +3,7 @@ use crate::{
     expire::{expired_paths, ExpireError},
     head::{Head, HeadError},
     retention::RetentionPolicy,
-    retire::RetiredSegment,
+    retire::{self, RetiredSegment},
     seal::{seal, FileSeal, SealError, SealStorage},
     snapshot::{PublishedSegment, Snapshot},
 };
@@ -65,6 +65,23 @@ impl Engine {
         Ok(count)
     }
 
+    /// Remove expired files whose last pinned snapshot has been released.
+    pub fn retry_retired(&self) -> Result<(), ExpireError> {
+        self.retry_retired_with(retire::unlink_file)
+    }
+
+    /// Retry cleanup using a caller-provided storage operation.
+    ///
+    /// The operation must durably remove the specified file, treating an
+    /// already absent file as success. It must not call engine writer methods.
+    pub fn retry_retired_with(
+        &self,
+        unlink: impl FnMut(&Path) -> std::io::Result<()>,
+    ) -> Result<(), ExpireError> {
+        let mut pending = self.writer.lock().map_err(|_| ExpireError::Poisoned)?;
+        retire::retry(&mut pending, unlink)
+    }
+
     /// Durably append a sample before making it visible to subsequent snapshots.
     pub fn append<B: AppendIo + ?Sized>(
         &self,
@@ -98,7 +115,9 @@ impl Engine {
     /// Seal into a private directory and register the file for retention.
     ///
     /// Give this engine exclusive control of the destination and its staging
-    /// path. Keep the directory and its ancestors stable while registered.
+    /// path. Use one spelling per physical destination, including on
+    /// case-insensitive filesystems. Keep the directory and its ancestors
+    /// stable until cleanup succeeds.
     /// Retry failed publication with the same destination and image.
     pub fn seal_file(&self, path: &Path, image: Vec<u8>) -> Result<(), EngineError> {
         let name = path.file_name().ok_or_else(|| {

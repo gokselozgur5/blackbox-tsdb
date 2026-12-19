@@ -45,3 +45,13 @@ pub(crate) fn retry(
     });
     failure.map_or(Ok(()), Err)
 }
+
+pub(crate) fn unlink_file(path: &Path) -> io::Result<()> {
+    match std::fs::remove_file(path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    std::fs::File::open(parent)?.sync_all()
+}
