@@ -31,6 +31,21 @@ impl std::error::Error for DeltaError {
 }
 
 /// An owning encoder for monotonic nanosecond timestamps.
+///
+/// Fields are written most significant bit first. The first timestamp is an
+/// untagged 64-bit two's-complement value. The previous delta starts at zero,
+/// so the second timestamp encodes its delta from the first against zero.
+/// Equal timestamps are allowed and produce a current delta of zero.
+///
+/// Each later record uses the shortest applicable tag and payload.
+///
+/// | Change in delta | Tag | Payload |
+/// | --- | --- | --- |
+/// | Zero | `0` | None |
+/// | -63 through 64 | `10` | 7 bits, change plus 63 |
+/// | -255 through 256 | `110` | 9 bits, change plus 255 |
+/// | -2047 through 2048 | `1110` | 12 bits, change plus 2047 |
+/// | Other signed 64-bit changes | `1111` | 64-bit two's complement |
 #[derive(Debug, Default)]
 pub struct DeltaEncoder {
     writer: VecBitWriter,
@@ -39,6 +54,11 @@ pub struct DeltaEncoder {
 
 impl DeltaEncoder {
     /// Append a timestamp, preserving the stream and state on error.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if timestamps decrease, the delta arithmetic exceeds
+    /// the signed 64-bit range, or the writer cannot reserve space.
     pub fn push(&mut self, timestamp: i64) -> Result<(), DeltaError> {
         let delta = if let Some((previous, previous_delta)) = self.previous {
             if timestamp < previous {
@@ -69,7 +89,8 @@ impl DeltaEncoder {
         Ok(())
     }
 
-    /// Consume the encoder, padding the last byte with zero bits.
+    /// Consume the encoder, padding any partial last byte with zero bits.
+    /// An empty encoder produces an empty vector.
     pub fn finish(self) -> Vec<u8> {
         self.writer.finish()
     }
