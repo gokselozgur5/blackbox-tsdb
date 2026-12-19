@@ -1,3 +1,4 @@
+use blackbox_codec::{DeltaDecoder, DeltaEncoder, XorDecoder, XorEncoder};
 use std::io;
 
 const HEADER_BYTES: usize = 2 * size_of::<u32>();
@@ -46,4 +47,48 @@ fn frame_includes_padding_and_rejects_length_mismatches() {
         streams(&bytes).unwrap_err().kind(),
         io::ErrorKind::InvalidData
     );
+}
+
+fn encode(samples: &[(i64, f64)]) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let mut timestamps = DeltaEncoder::default();
+    let mut values = XorEncoder::default();
+    for &(timestamp, value) in samples {
+        timestamps.push(timestamp)?;
+        values.push(value.to_bits())?;
+    }
+    Ok(frame(
+        (timestamps.bit_len().try_into()?, timestamps.finish()),
+        (values.bit_len().try_into()?, values.finish()),
+    ))
+}
+
+fn assert_round_trip(
+    bytes: &[u8],
+    samples: &[(i64, f64)],
+) -> Result<(), Box<dyn std::error::Error>> {
+    let [(timestamp_bits, timestamps), (value_bits, values)] = streams(bytes)?;
+    let mut timestamps = DeltaDecoder::new(timestamps, timestamp_bits)?;
+    let mut values = XorDecoder::new(values, value_bits)?;
+    for (index, &(timestamp, value)) in samples.iter().enumerate() {
+        assert_eq!(
+            timestamps.next_timestamp()?,
+            Some(timestamp),
+            "sample {index}"
+        );
+        assert_eq!(values.next_bits()?, Some(value.to_bits()), "sample {index}");
+    }
+    assert_eq!(timestamps.next_timestamp()?, None);
+    assert_eq!(values.next_bits()?, None);
+    Ok(())
+}
+
+#[test]
+fn framed_codecs_handle_empty_and_single_sample_streams() -> Result<(), Box<dyn std::error::Error>>
+{
+    for samples in [&[][..], &[(-1, -0.0)][..]] {
+        let bytes = encode(samples)?;
+        assert_eq!(bytes.len(), HEADER_BYTES + samples.len() * 16);
+        assert_round_trip(&bytes, samples)?;
+    }
+    Ok(())
 }
