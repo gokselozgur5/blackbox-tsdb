@@ -57,3 +57,42 @@ fn persist(backend: &mut (impl crate::AppendIo + ?Sized), mut bytes: &[u8]) -> i
     }
     backend.sync()
 }
+
+/// An exclusive session for a dedicated series catalog.
+pub struct SeriesCatalog<'a, B: ?Sized> {
+    backend: &'a mut B,
+    registry: crate::SeriesRegistry,
+    end: u64,
+}
+
+impl<'a, B: crate::AppendIo + ?Sized> SeriesCatalog<'a, B> {
+    /// Opens and validates a catalog, initializing an empty file.
+    ///
+    /// Use a separate file from the sample WAL. The backend must hold exclusive
+    /// access, and the caller must ensure the file's directory entry is durable.
+    /// Damaged catalogs are rejected without repair.
+    pub fn open(backend: &'a mut B) -> Result<Self, CatalogError> {
+        use crate::catalog_record::{replay, HEADER};
+
+        let bytes = backend.read_snapshot()?;
+        let (registry, end) = if bytes.is_empty() {
+            persist(backend, HEADER)?;
+            (crate::SeriesRegistry::default(), HEADER.len())
+        } else {
+            let registry = replay(&bytes)?;
+            // A complete record may have survived a failed sync.
+            backend.sync()?;
+            (registry, bytes.len())
+        };
+        Ok(Self {
+            backend,
+            registry,
+            end: end as u64,
+        })
+    }
+
+    /// Looks up a registration already made durable.
+    pub fn get(&self, key: &crate::ChannelKey) -> Option<SeriesId> {
+        self.registry.get(key)
+    }
+}
