@@ -23,3 +23,6 @@ pub trait BitWriter {
 
 mod bitwrite;
 pub use bitwrite::{VecBitWriter, WriteError};
+
+mod bitread;
+pub use bitread::{BitReader, StorageError};
