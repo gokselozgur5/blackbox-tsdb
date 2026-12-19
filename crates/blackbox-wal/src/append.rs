@@ -1,6 +1,8 @@
 use std::{collections::HashMap, io};
 
-use crate::{decode_sample, SeriesId, StorageError, WalHeader, WAL_HEADER_LEN};
+use crate::{
+    decode_sample, encode_sample, Sample, SeriesId, StorageError, WalHeader, WAL_HEADER_LEN,
+};
 
 /// A failure to open or append to a sample WAL.
 #[derive(Debug, PartialEq, Eq)]
@@ -60,5 +62,43 @@ impl<'a, B: crate::AppendIo + ?Sized> WalAppender<'a, B> {
             timestamps: scan_timestamps(&bytes)?,
             end: Some(bytes.len()),
         })
+    }
+
+    /// Appends one sample and returns success only after syncing it.
+    ///
+    /// Timestamps may repeat within a series. Repeated samples are stored as
+    /// separate records. A write or sync error poisons this session. A failed
+    /// append may still be present on reopen if its complete frame survived.
+    pub fn append(&mut self, series: SeriesId, sample: Sample) -> Result<(), AppendError> {
+        let end = self.end.ok_or(AppendError::Poisoned)?;
+        check_timestamp(&self.timestamps, series, sample.t_ns)?;
+        let bytes = encode_sample(series, sample, end as u64).map_err(AppendError::Storage)?;
+        let next_end = end.checked_add(bytes.len()).ok_or(AppendError::Storage(
+            StorageError::BoundsViolation {
+                offset: end as u64,
+                len: bytes.len(),
+            },
+        ))?;
+
+        self.end = None;
+        let mut remaining = bytes.as_slice();
+        while !remaining.is_empty() {
+            match self.backend.write_at_end(remaining) {
+                Ok(0) => return Err(AppendError::Io(io::ErrorKind::WriteZero)),
+                Ok(written) => {
+                    remaining = remaining
+                        .get(written..)
+                        .ok_or(AppendError::Io(io::ErrorKind::InvalidData))?;
+                }
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(AppendError::Io(error.kind())),
+            }
+        }
+        self.backend
+            .sync()
+            .map_err(|error| AppendError::Io(error.kind()))?;
+        self.timestamps.insert(series, sample.t_ns);
+        self.end = Some(next_end);
+        Ok(())
     }
 }
