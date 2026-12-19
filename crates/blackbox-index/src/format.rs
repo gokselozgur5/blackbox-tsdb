@@ -16,7 +16,12 @@ pub enum FormatError {
 }
 
 impl TagDictionary {
-    /// Encodes a versioned image in identifier order. Integers are little-endian.
+    /// Encodes a versioned image in identifier order.
+    ///
+    /// The image starts with `BTD1` and a string count. Each string starts with
+    /// its byte length and then its exact UTF-8 bytes. Counts and lengths are
+    /// little-endian 32-bit integers. Images are limited to 64 MiB and one
+    /// million strings.
     pub fn encode(&self) -> Result<Vec<u8>, FormatError> {
         if self.strings.len() > MAX_STRINGS {
             return Err(FormatError::ImageTooLarge);
@@ -34,6 +39,7 @@ impl TagDictionary {
         Ok(image)
     }
 
+    /// Restores a dictionary from a complete image in the format used by `encode`.
     pub fn decode(image: &[u8]) -> Result<Self, FormatError> {
         if image.len() > MAX_IMAGE_BYTES {
             return Err(FormatError::ImageTooLarge);

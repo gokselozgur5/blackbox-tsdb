@@ -75,7 +75,7 @@ impl std::fmt::Display for PersistenceError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Io(error) => write!(formatter, "dictionary I/O failed: {error}"),
-            Self::Format(error) => error.fmt(formatter),
+            Self::Format(error) => std::fmt::Display::fmt(error, formatter),
             Self::SyncDirectoryAfterRename(error) => {
                 write!(
                     formatter,
