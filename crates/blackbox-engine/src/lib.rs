@@ -8,5 +8,6 @@ pub mod levels;
 mod reservations;
 pub mod retention;
 mod retire;
+mod rewrite;
 pub mod seal;
 pub mod snapshot;
