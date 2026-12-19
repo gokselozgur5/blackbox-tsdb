@@ -25,3 +25,29 @@ fn rejects_repeated_keys_regardless_of_value() {
         );
     }
 }
+
+#[test]
+fn delimiters_do_not_change_field_boundaries() {
+    let embedded = ChannelKey::new("imu", &[("axis", "x,unit=m/s")]).unwrap();
+    let separate = ChannelKey::new("imu", &[("axis", "x"), ("unit", "m/s")]).unwrap();
+    assert_ne!(embedded, separate);
+
+    let in_key = ChannelKey::new("imu", &[("axis=x", "y")]).unwrap();
+    let in_value = ChannelKey::new("imu", &[("axis", "x=y")]).unwrap();
+    assert_ne!(in_key, in_value);
+}
+
+#[test]
+fn empty_and_non_normalized_strings_are_preserved() {
+    let empty_tag = ChannelKey::new("", &[("", "")]).unwrap();
+    assert_eq!(empty_tag.name(), "");
+    assert_eq!(empty_tag.tags(), &[(String::new(), String::new())]);
+    assert_ne!(empty_tag, ChannelKey::new("", &[]).unwrap());
+
+    let composed = ChannelKey::new("é", &[("Label", " Ω\0 ")]).unwrap();
+    let decomposed = ChannelKey::new("e\u{301}", &[("Label", " Ω\0 ")]).unwrap();
+    assert_eq!(composed.name(), "é");
+    assert_eq!(composed.tags()[0].0, "Label");
+    assert_eq!(composed.tags()[0].1, " Ω\0 ");
+    assert_ne!(composed, decomposed);
+}
