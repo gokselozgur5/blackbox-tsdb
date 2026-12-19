@@ -142,10 +142,9 @@ impl Engine {
         let destination = path.as_deref().or(storage_path.as_deref());
         if destination.is_some_and(|path| {
             pending.iter().any(|segment| segment.reserves(path))
-                || state
-                    .sealed
-                    .iter()
-                    .any(|segment| segment.path.as_deref() == Some(path))
+                || state.sealed.iter().any(|segment| {
+                    segment.path.as_deref().or(segment.storage_path.as_deref()) == Some(path)
+                })
         }) {
             return Err(EngineError::Seal(SealError::Collision));
         }
@@ -167,7 +166,11 @@ impl Engine {
             .map_err(EngineError::Budget)?;
         let mut next = state.clone();
         drop(state);
-        let segment = Arc::new(PublishedSegment { image, path });
+        let segment = Arc::new(PublishedSegment {
+            image,
+            path,
+            storage_path,
+        });
         Arc::make_mut(&mut next.sealed).push(Arc::clone(&segment));
         next.head = Arc::new(next.head.retired());
         seal(storage, &segment.image, || {

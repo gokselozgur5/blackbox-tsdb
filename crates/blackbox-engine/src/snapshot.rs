@@ -8,7 +8,10 @@ use std::{path::PathBuf, sync::Arc};
 
 pub(crate) struct PublishedSegment {
     pub(crate) image: Vec<u8>,
+    /// Destination registered for retention.
     pub(crate) path: Option<PathBuf>,
+    /// Destination reserved by a generic file publication.
+    pub(crate) storage_path: Option<PathBuf>,
 }
 
 /// A pinned view of acknowledged samples at one instant.
