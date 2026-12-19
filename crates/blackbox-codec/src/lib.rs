@@ -20,3 +20,6 @@ pub trait BitWriter {
     /// Consume the writer and return its bytes, with zero padding in the last byte.
     fn finish(self) -> Vec<u8>;
 }
+
+mod bitwrite;
+pub use bitwrite::VecBitWriter;
