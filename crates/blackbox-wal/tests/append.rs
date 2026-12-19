@@ -1,4 +1,7 @@
-use blackbox_wal::{AppendIo, RepairIo};
+use blackbox_wal::{
+    decode_sample, AppendError, AppendIo, RepairIo, Sample, SeriesId, WalAppender, WalHeader,
+    WAL_HEADER_LEN,
+};
 use std::{collections::VecDeque, io};
 
 #[derive(Default)]
@@ -37,4 +40,44 @@ impl AppendIo for MemoryWal {
         self.bytes.extend_from_slice(&bytes[..len]);
         Ok(len)
     }
+}
+
+const SERIES: SeriesId = SeriesId(7);
+const SAMPLE: Sample = Sample {
+    t_ns: 42,
+    value: -0.0,
+};
+const HEADER: WalHeader = WalHeader {
+    flags: 0,
+    created_ns: 0,
+};
+
+impl MemoryWal {
+    fn new() -> Self {
+        Self {
+            bytes: HEADER.encode().to_vec(),
+            durable_len: WAL_HEADER_LEN,
+            ..Self::default()
+        }
+    }
+}
+
+#[test]
+fn short_writes_finish_before_sync_and_acknowledgement() {
+    let mut wal = MemoryWal::new();
+    wal.writes
+        .extend([Err(io::ErrorKind::Interrupted.into()), Ok(3), Ok(5)]);
+    WalAppender::open(&mut wal)
+        .unwrap()
+        .append(SERIES, SAMPLE)
+        .unwrap();
+
+    assert_eq!(wal.events, ["write", "write", "write", "write", "sync"]);
+    assert_eq!(wal.durable_len, wal.bytes.len());
+    let records = &wal.bytes[WAL_HEADER_LEN..];
+    let (series, sample, consumed) = decode_sample(records, WAL_HEADER_LEN as u64).unwrap();
+    assert_eq!(series, SERIES);
+    assert_eq!(sample.t_ns, SAMPLE.t_ns);
+    assert_eq!(sample.value.to_bits(), SAMPLE.value.to_bits());
+    assert_eq!(consumed, records.len());
 }
