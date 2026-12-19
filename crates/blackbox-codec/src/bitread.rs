@@ -63,6 +63,10 @@ impl<'a> SliceBitReader<'a> {
             position: 0,
         })
     }
+    /// Return the number of bits consumed, or the offset of the next bit.
+    pub fn position(&self) -> usize {
+        self.position
+    }
 }
 
 impl<'a> BitReader<'a> for SliceBitReader<'a> {
