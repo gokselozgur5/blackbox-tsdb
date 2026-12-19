@@ -13,6 +13,7 @@ const B: [u8; 26] = [
 struct MemoryWal {
     bytes: Vec<u8>,
     durable: Vec<u8>,
+    pending_truncation: bool,
     truncates: usize,
     syncs: usize,
     fail_sync: bool,
@@ -42,6 +43,7 @@ impl RepairIo for MemoryWal {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         self.bytes.truncate(len as usize);
+        self.pending_truncation = true;
         Ok(())
     }
 
@@ -51,7 +53,12 @@ impl RepairIo for MemoryWal {
             return Err(io::ErrorKind::WriteZero.into());
         }
         self.durable.clone_from(&self.bytes);
+        self.pending_truncation = false;
         Ok(())
+    }
+
+    fn repair_sync_required(&self) -> bool {
+        self.pending_truncation
     }
 }
 
