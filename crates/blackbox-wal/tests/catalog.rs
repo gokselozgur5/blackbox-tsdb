@@ -39,3 +39,26 @@ impl Drop for Fixture {
         fs::remove_dir_all(&self.0).unwrap();
     }
 }
+
+fn key(name: &str) -> ChannelKey {
+    ChannelKey::new(name, &[]).unwrap()
+}
+
+#[test]
+fn recovers_original_keys_and_allocates_above_the_persisted_high_water_mark() {
+    let fixture = Fixture::new();
+    let tagged = ChannelKey::new("sıcaklık", &[("zone", "east"), ("", "")]).unwrap();
+    {
+        let mut file = fixture.lock();
+        let mut catalog = SeriesCatalog::open(&mut file).unwrap();
+        assert_eq!(catalog.register(key("")).unwrap(), SeriesId(0));
+        assert_eq!(catalog.register(tagged.clone()).unwrap(), SeriesId(1));
+    }
+
+    let mut file = fixture.lock();
+    let mut catalog = SeriesCatalog::open(&mut file).unwrap();
+    assert_eq!(catalog.get(&key("")), Some(SeriesId(0)));
+    assert_eq!(catalog.get(&tagged), Some(SeriesId(1)));
+    assert_eq!(catalog.register(tagged).unwrap(), SeriesId(1));
+    assert_eq!(catalog.register(key("pressure")).unwrap(), SeriesId(2));
+}
