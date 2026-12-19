@@ -2,6 +2,7 @@
 
 mod append;
 mod catalog;
+mod catalog_record;
 mod crc32c;
 mod frame;
 mod group;
@@ -13,7 +14,7 @@ mod recovery;
 mod types;
 
 pub use append::{AppendError, WalAppender};
-pub use catalog::CatalogError;
+pub use catalog::{CatalogError, SeriesCatalog};
 pub use crc32c::crc32c;
 pub use frame::{decode_sample, encode_sample, WalFrame};
 pub use group::{GroupError, GroupTicket, WalGroup};
