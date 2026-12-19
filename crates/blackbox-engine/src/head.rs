@@ -112,6 +112,21 @@ impl Head {
 }
 
 impl Head {
+    pub(crate) fn retired(&self) -> Self {
+        let mut head = Self::new(self.max_series, self.samples_per_series);
+        head.samples
+            .extend(self.samples.iter().map(|(&series, head)| {
+                (
+                    series,
+                    SeriesHead {
+                        samples: Vec::new(),
+                        last_ns: head.last_ns,
+                    },
+                )
+            }));
+        head
+    }
+
     /// Check that an image contains exactly the active samples, in series order.
     pub fn matches_segment(
         &self,
