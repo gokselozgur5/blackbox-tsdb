@@ -6,6 +6,7 @@ mod frame;
 mod group;
 mod header;
 mod identity;
+mod ids;
 mod io;
 mod recovery;
 mod types;
@@ -16,6 +17,7 @@ pub use frame::{decode_sample, encode_sample, WalFrame};
 pub use group::{GroupError, GroupTicket, WalGroup};
 pub use header::{WalHeader, WAL_HEADER_LEN};
 pub use identity::{ChannelKey, ChannelKeyError};
+pub use ids::{SeriesIdExhausted, SeriesRegistry};
 pub use io::{AppendIo, LockedWal, RepairIo};
 pub use recovery::{
     plan_repair, scan_recovery, RecoveryAction, RecoveryScan, RepairError, RepairPlan,
