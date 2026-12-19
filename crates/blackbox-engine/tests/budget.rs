@@ -325,3 +325,38 @@ fn copied_series_remains_charged_in_both_generations_until_snapshot_drops() {
     drop(pinned);
     assert_eq!(observer.reserved_buffer_bytes(), capacity);
 }
+
+#[test]
+fn full_sparse_head_seals_after_pinned_reader_releases() {
+    let capacity = 4096 * size_of::<Sample>();
+    let observer = Head::with_buffer_limit(1, 4096, capacity);
+    let engine = Engine::new(observer.clone());
+    let series = SeriesId(3);
+    let mut backend = MemoryWal::default();
+    engine
+        .append(
+            &mut WalAppender::open(&mut backend).unwrap(),
+            series,
+            SAMPLE,
+        )
+        .unwrap();
+    assert_eq!(observer.reserved_buffer_bytes(), capacity);
+    let pinned = engine.snapshot().unwrap();
+    let mut storage = SealStorage(io::sink(), || Ok(()), 0, false);
+    assert!(matches!(
+        engine.seal(&mut storage, IMAGE.to_vec()),
+        Err(EngineError::Budget(BudgetError::LimitExceeded))
+    ));
+    assert_eq!(storage.2, 0);
+    assert_eq!(observer.reserved_buffer_bytes(), capacity);
+    assert_eq!(pinned.scan(series, 29, 29).unwrap(), [SAMPLE]);
+
+    drop(pinned);
+    engine.seal(&mut storage, IMAGE.to_vec()).unwrap();
+    assert_eq!(storage.2, 1);
+    assert_eq!(observer.reserved_buffer_bytes(), 0);
+    assert_eq!(
+        engine.snapshot().unwrap().scan(series, 29, 29).unwrap(),
+        [SAMPLE]
+    );
+}
