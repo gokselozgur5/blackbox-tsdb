@@ -90,3 +90,44 @@ fn read_failures_before_mutation_make_no_writes() {
         assert_eq!((wal.truncates, wal.syncs), (0, 0));
     }
 }
+
+#[test]
+fn invalid_header_and_interior_corruption_make_no_writes() {
+    let mut wal = MemoryWal {
+        bytes: [HEADER.as_slice(), &A, &B].concat(),
+        ..MemoryWal::default()
+    };
+    wal.bytes[0] ^= 1;
+    assert!(matches!(
+        plan_repair(&mut wal),
+        Err(RepairError::InvalidWal(
+            blackbox_wal::StorageError::InvalidMagic
+        ))
+    ));
+    wal.bytes[0] ^= 1;
+    wal.bytes[41] ^= 1;
+    assert!(matches!(
+        plan_repair(&mut wal),
+        Err(RepairError::InvalidWal(
+            blackbox_wal::StorageError::CorruptFrame { offset: 16, .. }
+        ))
+    ));
+    assert_eq!((wal.truncates, wal.syncs), (0, 0));
+}
+
+#[test]
+fn repairs_terminal_checksum_damage() {
+    let prefix = [HEADER.as_slice(), &A].concat();
+    let mut wal = MemoryWal {
+        bytes: [prefix.as_slice(), &B].concat(),
+        ..MemoryWal::default()
+    };
+    *wal.bytes.last_mut().unwrap() ^= 1;
+    let plan = plan_repair(&mut wal).unwrap();
+    assert_eq!(
+        plan.scan().action,
+        blackbox_wal::RecoveryAction::TruncateChecksumMismatch
+    );
+    assert_eq!(plan.apply().unwrap(), prefix);
+    assert_eq!((wal.truncates, wal.syncs), (1, 1));
+}
