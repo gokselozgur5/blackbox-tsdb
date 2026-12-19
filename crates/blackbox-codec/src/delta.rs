@@ -1,4 +1,4 @@
-use crate::WriteError;
+use crate::{BitWriter, VecBitWriter, WriteError};
 
 /// An error returned when a timestamp cannot be encoded.
 #[derive(Debug, PartialEq, Eq)]
@@ -27,5 +27,50 @@ impl std::error::Error for DeltaError {
             Self::Write(error) => Some(error),
             _ => None,
         }
+    }
+}
+
+/// An owning encoder for monotonic nanosecond timestamps.
+#[derive(Debug, Default)]
+pub struct DeltaEncoder {
+    writer: VecBitWriter,
+    previous: Option<(i64, i64)>,
+}
+
+impl DeltaEncoder {
+    /// Append a timestamp, preserving the stream and state on error.
+    pub fn push(&mut self, timestamp: i64) -> Result<(), DeltaError> {
+        let delta = if let Some((previous, previous_delta)) = self.previous {
+            if timestamp < previous {
+                return Err(DeltaError::OutOfOrderTimestamp);
+            }
+            let difference = i128::from(timestamp) - i128::from(previous);
+            let delta = i64::try_from(difference).map_err(|_| DeltaError::ArithmeticOverflow)?;
+            let change = i64::try_from(difference - i128::from(previous_delta))
+                .map_err(|_| DeltaError::ArithmeticOverflow)?;
+            let (tag, tag_width, payload, width) = match change {
+                0 => (0, 1, 0, 0),
+                -63..=64 => (0b10, 2, (change + 63) as u64, 7),
+                -255..=256 => (0b110, 3, (change + 255) as u64, 9),
+                -2047..=2048 => (0b1110, 4, (change + 2047) as u64, 12),
+                _ => (0b1111, 4, change as u64, 64),
+            };
+            self.writer
+                .try_write_fields(&[(tag, tag_width), (payload, width)], usize::MAX)
+                .map_err(DeltaError::Write)?;
+            delta
+        } else {
+            self.writer
+                .try_write_bits(timestamp as u64, 64, usize::MAX)
+                .map_err(DeltaError::Write)?;
+            0
+        };
+        self.previous = Some((timestamp, delta));
+        Ok(())
+    }
+
+    /// Consume the encoder, padding the last byte with zero bits.
+    pub fn finish(self) -> Vec<u8> {
+        self.writer.finish()
     }
 }
