@@ -22,4 +22,4 @@ pub trait BitWriter {
 }
 
 mod bitwrite;
-pub use bitwrite::VecBitWriter;
+pub use bitwrite::{VecBitWriter, WriteError};
