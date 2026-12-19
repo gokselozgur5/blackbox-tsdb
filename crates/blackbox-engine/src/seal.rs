@@ -93,6 +93,7 @@ impl std::error::Error for SealError {
     }
 }
 
+/// Filesystem storage for a segment and its reserved staging path.
 pub struct FileSeal {
     destination: PathBuf,
     staging: Option<fs::File>,
@@ -100,6 +101,10 @@ pub struct FileSeal {
 
 impl FileSeal {
     /// Use a stable destination with a `.seg` extension.
+    ///
+    /// The parent directory must already exist and be private. The caller
+    /// must serialize publication and reserve the corresponding `.seg.tmp`
+    /// path for this segment.
     pub fn new(destination: PathBuf) -> Self {
         Self {
             destination,
@@ -120,6 +125,12 @@ impl SealStorage for FileSeal {
 
     fn temporary(&mut self) -> io::Result<&mut dyn Write> {
         let path = self.destination.with_extension("seg.tmp");
+        self.staging = None;
+        match fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
         Ok(self.staging.insert(fs::File::create_new(path)?))
     }
 
