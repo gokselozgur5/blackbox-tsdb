@@ -47,3 +47,50 @@ fn reordered_catalog_tags_keep_their_identifiers_on_disk() {
     );
     assert_eq!(loaded.encode().unwrap(), dictionary.encode().unwrap());
 }
+
+#[test]
+fn missing_tags_and_empty_fields_are_distinct_after_reload() {
+    use blackbox_index::{DictionaryError, StringId, TagRef};
+
+    let fixture = Fixture::new();
+    let path = fixture.0.join("dictionary");
+    let missing = ChannelKey::new("", &[]).unwrap();
+    let empty = ChannelKey::new("", &[("", "")]).unwrap();
+    let mut dictionary = TagDictionary::default();
+    let tag = dictionary.intern_tags(&empty).unwrap()[0];
+    dictionary.save(&path).unwrap();
+
+    let mut loaded = TagDictionary::load(&path).unwrap();
+    assert!(loaded.intern_tags(&missing).unwrap().is_empty());
+    assert_eq!(loaded.intern_tags(&empty).unwrap(), [tag]);
+    assert_eq!(loaded.resolve_tag(tag), Ok(("", "")));
+
+    let unknown = StringId(u32::MAX);
+    for invalid in [
+        TagRef {
+            key: unknown,
+            ..tag
+        },
+        TagRef {
+            value: unknown,
+            ..tag
+        },
+    ] {
+        assert_eq!(
+            loaded.decode_tag(&invalid.to_le_bytes()),
+            Err(DictionaryError::UnknownString(unknown))
+        );
+    }
+    assert_eq!(
+        loaded.resolve_tags(&[tag, tag]),
+        Err(DictionaryError::DuplicateTagKey(tag.key))
+    );
+    assert_eq!(
+        loaded.decode_tag(&tag.to_le_bytes()[..7]),
+        Err(DictionaryError::TruncatedReference)
+    );
+    assert_eq!(
+        loaded.decode_tag(&[0; 9]),
+        Err(DictionaryError::OversizeReference)
+    );
+}
