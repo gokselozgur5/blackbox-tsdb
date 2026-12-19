@@ -1,0 +1,49 @@
+use blackbox_segment::{
+    blocks::{encode_block, Sample, SeriesId},
+    directory::DirectoryEntry,
+};
+
+fn checksum(bytes: &[u8]) -> u32 {
+    !bytes.iter().fold(u32::MAX, |crc, &byte| {
+        (0..8).fold(crc ^ u32::from(byte), |crc, _| {
+            (crc >> 1) ^ (0x82f6_3b78 & 0u32.wrapping_sub(crc & 1))
+        })
+    })
+}
+
+fn image() -> (Vec<u8>, Vec<DirectoryEntry>) {
+    let mut bytes = b"BSEG\x01\0\0\0".to_vec();
+    bytes.extend([0i64, 31].into_iter().flat_map(i64::to_le_bytes));
+    bytes.extend(4u32.to_le_bytes());
+    bytes.extend(checksum(&bytes).to_le_bytes());
+    let mut entries = Vec::new();
+    for (id, times) in [
+        (1, [0, 2, 3]),
+        (2, [1, 2, 3]),
+        (1, [3, 3, 5]),
+        (1, [29, 30, 31]),
+    ] {
+        let series_id = SeriesId(id);
+        let samples = times.map(|t_ns| Sample {
+            t_ns,
+            value: f64::from_bits(bytes.len() as u64 + t_ns as u64),
+        });
+        let block = encode_block(series_id, &samples).unwrap();
+        entries.push(DirectoryEntry {
+            series_id,
+            sample_count: samples.len() as u32,
+            min_t_ns: times[0],
+            max_t_ns: times[2],
+            offset: bytes.len() as u32,
+            len: block.len() as u32,
+        });
+        bytes.extend(block);
+    }
+    let index = bytes.len();
+    bytes.extend(entries.iter().flat_map(|entry| entry.to_bytes()));
+    let crc = checksum(&bytes[index..]);
+    bytes.extend((index as u64).to_le_bytes());
+    bytes.extend(crc.to_le_bytes());
+    bytes.extend(b"GESB");
+    (bytes, entries)
+}
