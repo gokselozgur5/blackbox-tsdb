@@ -1,4 +1,4 @@
-use blackbox_codec::DeltaEncoder;
+use blackbox_codec::{DeltaEncoder, DeltaError};
 
 fn append_expected(bytes: &mut Vec<u8>, record: u128, width: u32) {
     let padded = (record << (128 - width)).to_be_bytes();
@@ -35,5 +35,30 @@ fn encodes_both_sides_of_every_signed_tier_boundary() {
         expected.extend_from_slice(&[0xef, 0xff]);
         append_expected(&mut expected, record, width);
         assert_eq!(encoder.finish(), expected, "change {change}");
+    }
+}
+
+#[test]
+fn rejects_invalid_timestamps_without_changing_bytes_or_state() {
+    for (invalid, expected_error) in [
+        (i64::MIN, DeltaError::OutOfOrderTimestamp),
+        (i64::MAX, DeltaError::ArithmeticOverflow),
+    ] {
+        for continuation in [None, Some(i64::MIN + 2)] {
+            let mut encoder = DeltaEncoder::default();
+            encoder.push(i64::MIN).unwrap();
+            encoder.push(i64::MIN + 1).unwrap();
+            assert_eq!(encoder.push(invalid).as_ref(), Err(&expected_error));
+
+            let mut expected = i64::MIN.to_be_bytes().to_vec();
+            expected.extend_from_slice(&[0xa0, 0x00]);
+            if let Some(timestamp) = continuation {
+                for next in timestamp..timestamp + 8 {
+                    encoder.push(next).unwrap();
+                }
+                expected.push(0);
+            }
+            assert_eq!(encoder.finish(), expected, "{expected_error}");
+        }
     }
 }
