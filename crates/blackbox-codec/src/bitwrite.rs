@@ -39,7 +39,19 @@ impl VecBitWriter {
         bit_len: u8,
         max_bytes: usize,
     ) -> Result<(), WriteError> {
-        let byte_len = field_end(self.cursor, bit_len)?.div_ceil(8);
+        self.try_write_fields(&[(value, bit_len)], max_bytes)
+    }
+
+    pub(crate) fn try_write_fields(
+        &mut self,
+        fields: &[(u64, u8)],
+        max_bytes: usize,
+    ) -> Result<(), WriteError> {
+        let mut end = self.cursor;
+        for &(_, width) in fields {
+            end = field_end(end, width)?;
+        }
+        let byte_len = end.div_ceil(8);
         if byte_len > max_bytes {
             return Err(WriteError::InsufficientCapacity);
         }
@@ -47,8 +59,10 @@ impl VecBitWriter {
             .try_reserve(byte_len - self.bytes.len())
             .map_err(|_| WriteError::InsufficientCapacity)?;
         self.bytes.resize(byte_len, 0);
-        self.cursor = pack(&mut self.bytes, self.cursor, value, bit_len)
-            .expect("resized buffer must fit the field");
+        for &(value, width) in fields {
+            self.cursor = pack(&mut self.bytes, self.cursor, value, width)
+                .expect("validated fields must fit the resized buffer");
+        }
         Ok(())
     }
 }
