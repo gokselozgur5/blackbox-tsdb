@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 pub mod blocks;
+mod cursor;
 pub mod directory;
 pub mod footer;
 pub mod prune;
