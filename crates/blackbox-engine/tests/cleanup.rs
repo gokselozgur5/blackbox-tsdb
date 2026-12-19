@@ -118,9 +118,15 @@ fn read_segment(path: &Path) -> Vec<(u32, i64, u64)> {
     history
 }
 
-struct BeforeDirectorySync(FileSeal);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Cut {
+    Rename,
+    DirectorySync,
+}
 
-impl SealStorage for BeforeDirectorySync {
+struct InterruptedSeal(FileSeal, Cut);
+
+impl SealStorage for InterruptedSeal {
     fn destination(&mut self, image: &[u8]) -> io::Result<Destination> {
         self.0.destination(image)
     }
@@ -134,6 +140,9 @@ impl SealStorage for BeforeDirectorySync {
     }
 
     fn rename(&mut self) -> io::Result<()> {
+        if self.1 == Cut::Rename {
+            return Err(io::Error::other("interrupted before rename"));
+        }
         self.0.rename()
     }
 
@@ -143,7 +152,13 @@ impl SealStorage for BeforeDirectorySync {
 }
 
 #[test]
-fn reopens_published_generations_and_retained_wal_twice() {
+fn restarts_after_each_seal_interruption() {
+    for cut in [Cut::Rename, Cut::DirectorySync] {
+        check_restart(cut);
+    }
+}
+
+fn check_restart(cut: Cut) {
     let fixture = Fixture::new();
     let previous = fixture.0.join("previous.seg");
     let current = fixture.0.join("current.seg");
@@ -153,15 +168,24 @@ fn reopens_published_generations_and_retained_wal_twice() {
     seal(&mut FileSeal::new(previous.clone()), IMAGE, || ()).unwrap();
     acknowledge(&source, &[SEALED]);
     acknowledge(&tail, &TAIL);
-    let mut interrupted = BeforeDirectorySync(FileSeal::new(current.clone()));
-    assert!(matches!(
-        seal(&mut interrupted, IMAGE, || panic!(
-            "retired before directory sync"
-        )),
-        Err(SealError::DirectorySync(_))
-    ));
-    drop(interrupted);
-    assert_eq!(read_segment(&current), [SEALED]);
+    let result: Result<(), SealError> = seal(
+        &mut InterruptedSeal(FileSeal::new(current.clone()), cut),
+        IMAGE,
+        || panic!("retired at {cut:?}"),
+    );
+    assert!(
+        matches!(
+            (cut, &result),
+            (Cut::Rename, Err(SealError::Rename(_)))
+                | (Cut::DirectorySync, Err(SealError::DirectorySync(_)))
+        ),
+        "{cut:?}: {result:?}"
+    );
+    if cut == Cut::DirectorySync {
+        assert_eq!(read_segment(&current), [SEALED]);
+    } else {
+        assert!(!current.exists());
+    }
     assert_eq!(read_wal(&source), [SEALED]);
 
     seal(&mut FileSeal::new(current.clone()), IMAGE, || {
