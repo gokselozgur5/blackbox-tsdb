@@ -1,4 +1,4 @@
-use blackbox_codec::{DeltaEncoder, DeltaError};
+use blackbox_codec::{BitReader, DeltaEncoder, DeltaError, SliceBitReader, StorageError};
 
 fn append_expected(bytes: &mut Vec<u8>, record: u128, width: u32) {
     let padded = (record << (128 - width)).to_be_bytes();
@@ -85,4 +85,29 @@ fn finishes_empty_and_single_timestamp_streams() {
     let mut encoder = DeltaEncoder::default();
     encoder.push(i64::MAX).unwrap();
     assert_eq!(encoder.finish(), i64::MAX.to_be_bytes());
+}
+
+#[test]
+fn reports_exact_bit_length_for_the_reader() {
+    let mut encoder = DeltaEncoder::default();
+    assert_eq!(encoder.bit_len(), 0);
+
+    encoder.push(42).unwrap();
+    assert_eq!(encoder.bit_len(), 64);
+    for expected_len in 65..=67 {
+        encoder.push(42).unwrap();
+        assert_eq!(encoder.bit_len(), expected_len);
+    }
+    assert_eq!(encoder.push(41), Err(DeltaError::OutOfOrderTimestamp));
+    let bit_len = encoder.bit_len();
+    assert_eq!(bit_len, 67);
+
+    let bytes = encoder.finish();
+    let mut reader = SliceBitReader::new(&bytes, bit_len).unwrap();
+    assert_eq!(reader.read_bits(64), Ok(42));
+    assert_eq!(reader.read_bits(3), Ok(0));
+    assert_eq!(
+        reader.read_bit(),
+        Err(StorageError::BoundsViolation { offset: 67, len: 1 })
+    );
 }
