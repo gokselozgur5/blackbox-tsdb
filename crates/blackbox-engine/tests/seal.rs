@@ -137,3 +137,53 @@ fn preserves_the_source_at_every_failed_barrier() {
         assert_eq!(head, [1.25]);
     }
 }
+
+#[test]
+fn restart_confirms_the_existing_image_without_renaming_again() {
+    let mut storage = MemoryStorage {
+        fail: Some("directory sync"),
+        ..MemoryStorage::default()
+    };
+    assert!(matches!(
+        seal(&mut storage, IMAGE, || panic!(
+            "retired before confirmation"
+        )),
+        Err(SealError::DirectorySync(_))
+    ));
+
+    let mut restarted = MemoryStorage {
+        published: storage.published,
+        ..MemoryStorage::default()
+    };
+    assert_eq!(seal(&mut restarted, IMAGE, || 7).unwrap(), 7);
+    assert_eq!(restarted.steps, ["directory sync"]);
+    assert_eq!(restarted.published.as_deref(), Some(IMAGE));
+}
+
+#[test]
+fn invalid_images_do_not_begin_publication() {
+    let mut storage = MemoryStorage::default();
+    assert!(matches!(
+        seal(&mut storage, &IMAGE[..5], || panic!(
+            "retired invalid image"
+        )),
+        Err(SealError::InvalidImage(_))
+    ));
+    assert!(storage.steps.is_empty());
+}
+
+#[test]
+fn destination_collision_preserves_existing_bytes() {
+    let fixture = Fixture::new();
+    let destination = fixture.0.join("7.seg");
+    fs::write(&destination, b"existing").unwrap();
+
+    assert!(matches!(
+        seal(&mut FileSeal::new(destination.clone()), IMAGE, || {
+            panic!("retired on collision")
+        }),
+        Err(SealError::Collision)
+    ));
+    assert_eq!(fs::read(&destination).unwrap(), b"existing");
+    assert!(!destination.with_extension("seg.tmp").exists());
+}
