@@ -206,3 +206,31 @@ impl SealStorage for InterruptRename {
         self.0.sync_directory()
     }
 }
+
+#[test]
+fn interrupted_publication_preserves_inputs_and_can_retry() {
+    let fixture = Fixture::new();
+    let engine = fixture.overlapping();
+    let pinned = engine.snapshot().unwrap();
+    let inventory = pinned.levels().unwrap();
+    let plan = plan_compaction(&inventory, 0, u64::MAX).unwrap().unwrap();
+    let destination = fixture.0.join("interrupted.seg");
+    let mut storage = InterruptRename(FileSeal::new(destination.clone()));
+    assert!(matches!(
+        engine.compact_with(&pinned, &plan, &mut storage, replacement()),
+        Err(PublishCompactionError::Storage(SealError::Rename(_)))
+    ));
+    assert!(!destination.exists());
+    assert_eq!(fs::read(fixture.0.join("z.seg")).unwrap(), image(&[FIRST]));
+    assert_eq!(fs::read(fixture.0.join("a.seg")).unwrap(), image(&[SECOND]));
+    let after = engine.snapshot().unwrap();
+    assert_eq!(after.levels().unwrap(), inventory);
+    assert_eq!(replay(&after), replay(&pinned));
+
+    let retry = fixture.0.join("retry.seg");
+    engine
+        .compact_file(&pinned, &plan, &retry, replacement())
+        .unwrap();
+    assert_eq!(fs::read(retry).unwrap(), replacement());
+    assert_eq!(replay(&engine.snapshot().unwrap()), replay(&pinned));
+}
