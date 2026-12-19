@@ -1,5 +1,6 @@
 use crate::{
     head::{Head, HeadError},
+    seal::{seal, SealError, SealStorage},
     snapshot::Snapshot,
 };
 use blackbox_wal::{AppendIo, Sample, SeriesId, WalAppender};
@@ -42,6 +43,30 @@ impl Engine {
             .append(wal, series, sample)
             .map_err(EngineError::Append)
     }
+
+    /// Publish the active generation to its own stable segment destination.
+    ///
+    /// Serialize access to the destination and retry a failed publication with
+    /// the same image before appending again. WAL rotation remains caller-owned.
+    pub fn seal(&self, storage: &mut impl SealStorage, image: Vec<u8>) -> Result<(), EngineError> {
+        let _writer = self.writer.lock().map_err(|_| EngineError::Poisoned)?;
+        let mut next = self.snapshot()?;
+        if !next
+            .head
+            .matches_segment(&image)
+            .map_err(|error| EngineError::Seal(SealError::InvalidImage(error)))?
+        {
+            return Err(EngineError::HeadMismatch);
+        }
+        let image: Arc<[u8]> = image.into();
+        Arc::make_mut(&mut next.sealed).push(Arc::clone(&image));
+        next.head = Arc::new(next.head.retired());
+        seal(storage, &image, || {
+            *self.state.lock().map_err(|_| EngineError::Poisoned)? = next;
+            Ok(())
+        })
+        .map_err(EngineError::Seal)?
+    }
 }
 
 /// An engine operation could not complete.
@@ -49,11 +74,15 @@ impl Engine {
 pub enum EngineError {
     Poisoned,
     Append(HeadError),
+    Seal(SealError),
+    HeadMismatch,
 }
 
 impl std::fmt::Display for EngineError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::Seal(error) => write!(f, "seal failed: {error}"),
+            Self::HeadMismatch => f.write_str("segment does not match the active head"),
             Self::Poisoned => f.write_str("engine lock poisoned"),
             Self::Append(error) => write!(f, "head append failed: {error:?}"),
         }
