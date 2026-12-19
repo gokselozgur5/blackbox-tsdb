@@ -1,6 +1,7 @@
 //! Sparse index entries for immutable segment blocks.
 
 use crate::blocks::SeriesId;
+use std::ops::Range;
 
 /// The size of one little-endian entry in the segment index.
 pub const ENTRY_LEN: usize = 32;
@@ -79,3 +80,51 @@ impl std::fmt::Display for DirectoryError {
 }
 
 impl std::error::Error for DirectoryError {}
+
+/// A complete, validated segment index ordered by series and minimum timestamp.
+#[derive(Debug, PartialEq, Eq)]
+pub struct BlockDirectory {
+    entries: Vec<DirectoryEntry>,
+}
+
+impl BlockDirectory {
+    /// Validate entries against the half-open region reserved for block data.
+    ///
+    /// All extent endpoints must be representable as 32-bit file offsets.
+    pub fn new(
+        mut entries: Vec<DirectoryEntry>,
+        block_region: Range<u32>,
+    ) -> Result<Self, DirectoryError> {
+        if block_region.start > block_region.end {
+            return Err(DirectoryError::InvalidBlockRegion);
+        }
+        entries.sort_unstable_by_key(|entry| entry.offset);
+        let mut previous_end = block_region.start;
+        for entry in &entries {
+            let offset = entry.offset;
+            if entry.len == 0 || entry.sample_count == 0 {
+                return Err(DirectoryError::EmptyBlock { offset });
+            }
+            if entry.min_t_ns > entry.max_t_ns {
+                return Err(DirectoryError::InvertedTimeBounds { offset });
+            }
+            let end = offset
+                .checked_add(entry.len)
+                .ok_or(DirectoryError::ExtentOverflow { offset })?;
+            if offset < block_region.start || end > block_region.end {
+                return Err(DirectoryError::ExtentOutsideBlockRegion { offset });
+            }
+            if offset < previous_end {
+                return Err(DirectoryError::OverlappingExtents { offset });
+            }
+            previous_end = end;
+        }
+        entries.sort_unstable_by_key(|entry| (entry.series_id, entry.min_t_ns, entry.offset));
+        Ok(Self { entries })
+    }
+
+    /// Entries in series, minimum timestamp, and offset order.
+    pub fn entries(&self) -> &[DirectoryEntry] {
+        &self.entries
+    }
+}
