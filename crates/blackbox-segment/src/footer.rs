@@ -1,6 +1,6 @@
 //! Validation for the immutable segment layout.
 
-use crate::blocks::{crc32c, validate_block};
+use crate::blocks::{crc32c, validate_block, SeriesId};
 use crate::directory::{BlockDirectory, DirectoryEntry, ENTRY_LEN};
 
 const HEADER_LEN: usize = 32;
@@ -200,10 +200,31 @@ impl<'a> SegmentView<'a> {
 
     /// Borrow the checked block bytes in directory order.
     pub fn blocks(&self) -> impl Iterator<Item = (&DirectoryEntry, &'a [u8])> {
-        self.directory.entries().iter().map(|entry| {
-            let start = entry.offset as usize;
-            (entry, &self.image[start..start + entry.len as usize])
-        })
+        self.directory
+            .entries()
+            .iter()
+            .map(|entry| (entry, self.block_bytes(entry)))
+    }
+
+    /// Create an independent cursor over blocks intersecting the inclusive range.
+    ///
+    /// The cursor yields whole blocks in directory order without allocating or
+    /// copying their bytes. An inverted range produces an empty cursor.
+    pub fn cursor(
+        &self,
+        series_id: SeriesId,
+        start_ns: i64,
+        end_ns: i64,
+    ) -> impl Iterator<Item = (&DirectoryEntry, &'a [u8])> {
+        self.directory
+            .select(series_id, start_ns, end_ns)
+            .map(move |entry| (entry, self.block_bytes(entry)))
+    }
+
+    fn block_bytes(&self, entry: &DirectoryEntry) -> &'a [u8] {
+        // Opening the view validated every extent against the block region.
+        let start = entry.offset as usize;
+        &self.image[start..start + entry.len as usize]
     }
 
     /// Validated sparse index.
