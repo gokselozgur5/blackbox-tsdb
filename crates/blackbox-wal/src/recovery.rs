@@ -134,12 +134,15 @@ impl<B: crate::RepairIo + ?Sized> RepairPlan<'_, B> {
         if current != self.snapshot {
             return Err(RepairError::StalePlan);
         }
-        if self.scan.action == RecoveryAction::Keep {
+        let needs_truncation = self.scan.action != RecoveryAction::Keep;
+        if !needs_truncation && !self.backend.repair_sync_required() {
             return Ok(current);
         }
         drop(current);
 
-        self.backend.truncate(self.scan.valid_prefix)?;
+        if needs_truncation {
+            self.backend.truncate(self.scan.valid_prefix)?;
+        }
         self.backend.sync()?;
         let reopened = self.backend.read_snapshot()?;
         if reopened != self.snapshot[..self.scan.valid_prefix as usize] {

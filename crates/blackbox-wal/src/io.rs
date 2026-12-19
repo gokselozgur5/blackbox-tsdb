@@ -13,11 +13,20 @@ pub trait RepairIo {
 
     /// Makes the truncation durable.
     fn sync(&mut self) -> io::Result<()>;
+
+    /// Reports whether repair must sync even when the visible WAL is clean.
+    ///
+    /// Return false only when no truncation in this session awaits a successful
+    /// sync. Backends without session tracking conservatively require a sync.
+    fn repair_sync_required(&self) -> bool {
+        true
+    }
 }
 
 /// A file backend holding an exclusive advisory lock until dropped.
 pub struct LockedWal {
     file: std::fs::File,
+    pending_truncation: bool,
 }
 
 impl LockedWal {
@@ -27,7 +36,10 @@ impl LockedWal {
     /// duplicated handles and prevent replacement of the WAL during recovery.
     pub fn lock(file: std::fs::File) -> io::Result<Self> {
         file.lock()?;
-        Ok(Self { file })
+        Ok(Self {
+            file,
+            pending_truncation: false,
+        })
     }
 }
 
@@ -42,11 +54,19 @@ impl RepairIo for LockedWal {
     }
 
     fn truncate(&mut self, len: u64) -> io::Result<()> {
-        self.file.set_len(len)
+        self.file.set_len(len)?;
+        self.pending_truncation = true;
+        Ok(())
     }
 
     fn sync(&mut self) -> io::Result<()> {
-        self.file.sync_all()
+        self.file.sync_all()?;
+        self.pending_truncation = false;
+        Ok(())
+    }
+
+    fn repair_sync_required(&self) -> bool {
+        self.pending_truncation
     }
 }
 
