@@ -62,3 +62,41 @@ fn recovers_original_keys_and_allocates_above_the_persisted_high_water_mark() {
     assert_eq!(catalog.register(tagged).unwrap(), SeriesId(1));
     assert_eq!(catalog.register(key("pressure")).unwrap(), SeriesId(2));
 }
+
+const HEADER: &[u8] = b"BCAT\x01\x00";
+
+fn frame(id: u32, payload: &[u8]) -> Vec<u8> {
+    blackbox_wal::WalFrame {
+        series: SeriesId(id),
+        t_ns: 0,
+        payload,
+    }
+    .encode(0)
+    .unwrap()
+}
+
+fn assert_rejected(bytes: &[u8], expected: blackbox_wal::CatalogError) {
+    let fixture = Fixture::new();
+    let path = fixture.0.join("catalog");
+    fs::write(&path, bytes).unwrap();
+    {
+        let mut file = fixture.lock();
+        assert_eq!(SeriesCatalog::open(&mut file).err(), Some(expected));
+    }
+    assert_eq!(fs::read(path).unwrap(), bytes);
+}
+
+#[test]
+fn rejects_conflicts_in_both_mapping_directions() {
+    let first = frame(7, b"\x01\x00a\x00\x00");
+    for (id, payload) in [(7, b"\x01\x00b\x00\x00"), (8, b"\x01\x00a\x00\x00")] {
+        let second = frame(id, payload);
+        assert_rejected(
+            &[HEADER, &first, &second].concat(),
+            blackbox_wal::CatalogError::Conflict {
+                offset: (HEADER.len() + first.len()) as u64,
+                id: SeriesId(id),
+            },
+        );
+    }
+}
