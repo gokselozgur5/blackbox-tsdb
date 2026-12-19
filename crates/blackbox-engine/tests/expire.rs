@@ -39,3 +39,35 @@ impl Drop for Fixture {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
+
+impl Fixture {
+    pub fn append(&self, engine: &blackbox_engine::engine::Engine, sample: Sample) {
+        use blackbox_wal::{LockedWal, WalAppender, WalHeader};
+
+        let path = self.0.join("head.wal");
+        if !path.exists() {
+            fs::write(
+                &path,
+                WalHeader {
+                    flags: 0,
+                    created_ns: 0,
+                }
+                .encode(),
+            )
+            .unwrap();
+        }
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)
+            .unwrap();
+        let mut backend = LockedWal::lock(file).unwrap();
+        engine
+            .append(
+                &mut WalAppender::open(&mut backend).unwrap(),
+                SERIES,
+                sample,
+            )
+            .unwrap();
+    }
+}
