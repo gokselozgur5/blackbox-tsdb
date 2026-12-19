@@ -243,7 +243,19 @@ pub fn decode_block(block: &[u8]) -> Result<DecodedBlock, BlockError> {
     Ok(DecodedBlock { header, samples })
 }
 
-pub(crate) fn visit_samples(
+/// Validate both sample streams and return the header and inclusive time bounds.
+pub fn validate_block(block: &[u8]) -> Result<(BlockHeader, (i64, i64)), BlockError> {
+    let mut first = None;
+    let mut last = 0;
+    let header = visit_samples(block, |sample| {
+        first.get_or_insert(sample.t_ns);
+        last = sample.t_ns;
+        Ok(())
+    })?;
+    Ok((header, (first.ok_or(BlockError::EmptyBlock)?, last)))
+}
+
+fn visit_samples(
     block: &[u8],
     mut visit: impl FnMut(Sample) -> Result<(), BlockError>,
 ) -> Result<BlockHeader, BlockError> {
