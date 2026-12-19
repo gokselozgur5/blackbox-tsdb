@@ -155,3 +155,45 @@ fn rejects_checked_directories_with_invalid_extents_or_metadata() {
         assert_eq!(SegmentView::open(&bytes).unwrap_err(), expected);
     }
 }
+
+#[test]
+fn rejects_checked_headers_with_inconsistent_counts_or_bounds() {
+    for (field, replacement, expected) in [
+        (
+            24,
+            3u32.to_le_bytes().to_vec(),
+            SegmentError::BlockCountMismatch,
+        ),
+        (
+            8,
+            30i64.to_le_bytes().to_vec(),
+            SegmentError::InvertedTimeBounds,
+        ),
+        (
+            8,
+            (-12i64).to_le_bytes().to_vec(),
+            SegmentError::SegmentTimeBoundsMismatch,
+        ),
+    ] {
+        let mut bytes = image();
+        bytes[field..field + replacement.len()].copy_from_slice(&replacement);
+        let crc = checksum(&bytes[..28]);
+        bytes[28..32].copy_from_slice(&crc.to_le_bytes());
+        assert_eq!(SegmentView::open(&bytes).unwrap_err(), expected);
+    }
+}
+
+#[test]
+fn rejects_an_invalid_sample_stream_with_a_checked_block_digest() {
+    let mut bytes = image();
+    bytes[48..52].copy_from_slice(&63u32.to_le_bytes());
+    let crc = checksum(&bytes[36..68]);
+    bytes[32..36].copy_from_slice(&crc.to_le_bytes());
+    assert!(matches!(
+        SegmentView::open(&bytes),
+        Err(SegmentError::Block {
+            offset: 32,
+            error: blackbox_segment::blocks::BlockError::InvalidSampleCount,
+        })
+    ));
+}
