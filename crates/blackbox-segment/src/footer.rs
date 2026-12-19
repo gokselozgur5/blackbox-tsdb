@@ -167,20 +167,7 @@ impl<'a> SegmentView<'a> {
         let directory = read_directory(image, header.block_count)?;
         let mut bounds = (i64::MAX, i64::MIN);
         for entry in directory.entries() {
-            let start = entry.offset as usize;
-            let (block, times) = validate_block(&image[start..start + entry.len as usize])
-                .map_err(|error| SegmentError::Block {
-                    offset: entry.offset,
-                    error,
-                })?;
-            if block.series_id != entry.series_id
-                || block.sample_count != entry.sample_count
-                || times != (entry.min_t_ns, entry.max_t_ns)
-            {
-                return Err(SegmentError::BlockMetadataMismatch {
-                    offset: entry.offset,
-                });
-            }
+            let (_, times) = validate_entry(entry, block_bytes(image, entry))?;
             bounds = (bounds.0.min(times.0), bounds.1.max(times.1));
         }
         if header.block_count != 0 && bounds != (header.min_t_ns, header.max_t_ns) {
@@ -203,7 +190,7 @@ impl<'a> SegmentView<'a> {
         self.directory
             .entries()
             .iter()
-            .map(|entry| (entry, self.block_bytes(entry)))
+            .map(|entry| (entry, block_bytes(self.image, entry)))
     }
 
     /// Create an independent cursor over blocks intersecting the inclusive range.
@@ -218,17 +205,35 @@ impl<'a> SegmentView<'a> {
     ) -> impl Iterator<Item = (&DirectoryEntry, &'a [u8])> {
         self.directory
             .select(series_id, start_ns, end_ns)
-            .map(move |entry| (entry, self.block_bytes(entry)))
-    }
-
-    fn block_bytes(&self, entry: &DirectoryEntry) -> &'a [u8] {
-        // Opening the view validated every extent against the block region.
-        let start = entry.offset as usize;
-        &self.image[start..start + entry.len as usize]
+            .map(move |entry| (entry, block_bytes(self.image, entry)))
     }
 
     /// Validated sparse index.
     pub fn directory(&self) -> &BlockDirectory {
         &self.directory
     }
+}
+
+pub(crate) fn block_bytes<'a>(image: &'a [u8], entry: &DirectoryEntry) -> &'a [u8] {
+    let start = entry.offset as usize;
+    &image[start..start + entry.len as usize]
+}
+
+pub(crate) fn validate_entry(
+    entry: &DirectoryEntry,
+    bytes: &[u8],
+) -> Result<(crate::blocks::BlockHeader, (i64, i64)), SegmentError> {
+    let (block, times) = validate_block(bytes).map_err(|error| SegmentError::Block {
+        offset: entry.offset,
+        error,
+    })?;
+    if block.series_id != entry.series_id
+        || block.sample_count != entry.sample_count
+        || times != (entry.min_t_ns, entry.max_t_ns)
+    {
+        return Err(SegmentError::BlockMetadataMismatch {
+            offset: entry.offset,
+        });
+    }
+    Ok((block, times))
 }
