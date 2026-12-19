@@ -25,6 +25,11 @@ impl TagDictionary {
     }
 
     /// Publishes a complete image using an atomic replacement in the same directory.
+    ///
+    /// Use a private parent directory and reserve names starting with
+    /// `.tag-dictionary-` for staging. Serialize saves to the same path if
+    /// the order of publication matters.
+    ///
     /// A directory sync error means replacement occurred but durability is uncertain.
     pub fn save(&self, path: impl AsRef<Path>) -> Result<(), PersistenceError> {
         static NEXT_STAGE: AtomicU64 = AtomicU64::new(0);
@@ -63,5 +68,29 @@ impl TagDictionary {
         directory
             .sync_all()
             .map_err(PersistenceError::SyncDirectoryAfterRename)
+    }
+}
+
+impl std::fmt::Display for PersistenceError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Io(error) => write!(formatter, "dictionary I/O failed: {error}"),
+            Self::Format(error) => error.fmt(formatter),
+            Self::SyncDirectoryAfterRename(error) => {
+                write!(
+                    formatter,
+                    "dictionary was replaced but directory sync failed: {error}"
+                )
+            }
+        }
+    }
+}
+
+impl std::error::Error for PersistenceError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Io(error) | Self::SyncDirectoryAfterRename(error) => Some(error),
+            Self::Format(error) => Some(error),
+        }
     }
 }
