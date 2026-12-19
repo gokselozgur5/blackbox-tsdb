@@ -230,3 +230,44 @@ fn generic_file_seal_rejects_a_destination_pending_cleanup() {
     engine.retry_retired().unwrap();
     assert_eq!(fs::read(path).unwrap(), IMAGE);
 }
+
+#[test]
+fn both_seal_methods_respect_managed_paths_through_parent_aliases() {
+    use blackbox_engine::{
+        engine::{Engine, EngineError},
+        retention::RetentionPolicy,
+        seal::{FileSeal, SealError},
+    };
+
+    let fixture = Fixture::new("alias");
+    let engine = Engine::new(Default::default());
+    let path = fixture.0.join("old.seg");
+    fs::create_dir(fixture.0.join("child")).unwrap();
+    let alias = fixture.0.join("child/../old.seg");
+    fixture.append(&engine, SAMPLE);
+    engine.seal_file(&path, IMAGE.to_vec()).unwrap();
+    fixture.append(&engine, SAMPLE);
+    let mut storage = FileSeal::new(alias.clone());
+    let assert_reserved = |storage: &mut FileSeal| {
+        assert!(matches!(
+            engine.seal(storage, IMAGE.to_vec()),
+            Err(EngineError::Seal(SealError::Collision))
+        ));
+        assert!(matches!(
+            engine.seal_file(&alias, IMAGE.to_vec()),
+            Err(EngineError::Seal(SealError::Collision))
+        ));
+        assert_eq!(fs::read(&path).unwrap(), IMAGE);
+    };
+
+    assert_reserved(&mut storage);
+    let policy = RetentionPolicy {
+        max_bytes: Some(0),
+        max_age_ns: None,
+    };
+    assert_eq!(engine.expire(policy, 29).unwrap(), 1);
+    assert_reserved(&mut storage);
+    engine.retry_retired().unwrap();
+    engine.seal_file(&alias, IMAGE.to_vec()).unwrap();
+    assert_eq!(fs::read(path).unwrap(), IMAGE);
+}
