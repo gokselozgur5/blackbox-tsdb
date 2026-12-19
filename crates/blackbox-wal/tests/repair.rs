@@ -204,3 +204,53 @@ fn repairs_every_retained_length_through_256_bytes() {
         assert_eq!((wal.truncates, wal.syncs), (writes, writes));
     }
 }
+
+#[test]
+fn reopens_an_isolated_repaired_file_twice() -> io::Result<()> {
+    use blackbox_wal::{decode_sample, LockedWal, RecoveryAction, SeriesId, WAL_HEADER_LEN};
+    use std::fs::{self, OpenOptions};
+    use std::io::Write;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    struct Fixture(PathBuf);
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_file(&self.0);
+        }
+    }
+
+    static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+    let path = std::env::temp_dir().join(format!(
+        "blackbox-wal-repair-{}-{}",
+        std::process::id(),
+        NEXT_ID.fetch_add(1, Ordering::Relaxed)
+    ));
+    let mut file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(&path)?;
+    let fixture = Fixture(path);
+    let prefix = [HEADER.as_slice(), &A].concat();
+    file.write_all(&prefix)?;
+    file.write_all(&B[..13])?;
+    {
+        let mut wal = LockedWal::lock(file)?;
+        assert_eq!(plan_repair(&mut wal).unwrap().apply().unwrap(), prefix);
+    }
+
+    for _ in 0..2 {
+        let file = OpenOptions::new().read(true).write(true).open(&fixture.0)?;
+        let mut wal = LockedWal::lock(file)?;
+        let plan = plan_repair(&mut wal).unwrap();
+        assert_eq!(plan.scan().action, RecoveryAction::Keep);
+        let bytes = plan.apply().unwrap();
+        let records = &bytes[WAL_HEADER_LEN..];
+        let (series, sample, consumed) = decode_sample(records, WAL_HEADER_LEN as u64).unwrap();
+        assert_eq!(series, SeriesId(7));
+        assert_eq!(sample.t_ns, 42);
+        assert_eq!(sample.value.to_bits(), (-0.0f64).to_bits());
+        assert_eq!(consumed, records.len());
+    }
+    Ok(())
+}
