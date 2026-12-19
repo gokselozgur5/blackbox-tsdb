@@ -203,3 +203,37 @@ fn reopens_an_isolated_file_with_exact_sample_bits() -> io::Result<()> {
     assert_eq!(offset, bytes.len());
     Ok(())
 }
+
+#[test]
+fn rejects_regression_without_io_before_and_after_reopen() {
+    let mut wal = MemoryWal::new();
+    let earlier = Sample {
+        t_ns: i64::MIN,
+        ..SAMPLE
+    };
+    let expected = || {
+        Err(AppendError::Storage(
+            blackbox_wal::StorageError::OutOfOrderTimestamp {
+                series: SERIES,
+                prev_ns: SAMPLE.t_ns,
+                got_ns: earlier.t_ns,
+            },
+        ))
+    };
+    {
+        let mut appender = WalAppender::open(&mut wal).unwrap();
+        appender.append(SERIES, SAMPLE).unwrap();
+        assert_eq!(appender.append(SERIES, earlier), expected());
+        appender.append(SeriesId(8), earlier).unwrap();
+    }
+
+    assert_eq!(wal.events, ["write", "sync", "write", "sync"]);
+    let prefix = wal.bytes.clone();
+    wal.events.clear();
+    assert_eq!(
+        WalAppender::open(&mut wal).unwrap().append(SERIES, earlier),
+        expected()
+    );
+    assert_eq!(wal.bytes, prefix);
+    assert!(wal.events.is_empty());
+}
