@@ -1,5 +1,6 @@
 #![cfg(unix)]
-use blackbox_engine::seal::{seal, FileSeal};
+use blackbox_engine::seal::{seal, Destination, FileSeal, SealError, SealStorage};
+use std::io::{self, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 use std::{fs, os::unix::fs::DirBuilderExt, path::PathBuf};
@@ -117,6 +118,30 @@ fn read_segment(path: &Path) -> Vec<(u32, i64, u64)> {
     history
 }
 
+struct BeforeDirectorySync(FileSeal);
+
+impl SealStorage for BeforeDirectorySync {
+    fn destination(&mut self, image: &[u8]) -> io::Result<Destination> {
+        self.0.destination(image)
+    }
+
+    fn temporary(&mut self) -> io::Result<&mut dyn Write> {
+        self.0.temporary()
+    }
+
+    fn sync_file(&mut self) -> io::Result<()> {
+        self.0.sync_file()
+    }
+
+    fn rename(&mut self) -> io::Result<()> {
+        self.0.rename()
+    }
+
+    fn sync_directory(&mut self) -> io::Result<()> {
+        Err(io::Error::other("interrupted before directory sync"))
+    }
+}
+
 #[test]
 fn reopens_published_generations_and_retained_wal_twice() {
     let fixture = Fixture::new();
@@ -128,6 +153,17 @@ fn reopens_published_generations_and_retained_wal_twice() {
     seal(&mut FileSeal::new(previous.clone()), IMAGE, || ()).unwrap();
     acknowledge(&source, &[SEALED]);
     acknowledge(&tail, &TAIL);
+    let mut interrupted = BeforeDirectorySync(FileSeal::new(current.clone()));
+    assert!(matches!(
+        seal(&mut interrupted, IMAGE, || panic!(
+            "retired before directory sync"
+        )),
+        Err(SealError::DirectorySync(_))
+    ));
+    drop(interrupted);
+    assert_eq!(read_segment(&current), [SEALED]);
+    assert_eq!(read_wal(&source), [SEALED]);
+
     seal(&mut FileSeal::new(current.clone()), IMAGE, || {
         fs::remove_file(&source)
     })
