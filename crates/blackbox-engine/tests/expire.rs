@@ -185,3 +185,48 @@ fn retries_when_unlink_completed_before_the_error() {
     engine.seal_file(&path, IMAGE.to_vec()).unwrap();
     assert_eq!(fs::read(path).unwrap(), IMAGE);
 }
+
+#[test]
+fn generic_file_seal_rejects_a_destination_pending_cleanup() {
+    use blackbox_engine::{
+        engine::{Engine, EngineError},
+        expire::ExpireError,
+        retention::RetentionPolicy,
+        seal::{FileSeal, SealError},
+    };
+
+    let fixture = Fixture::new("mixed");
+    let engine = Engine::new(Default::default());
+    let path = fixture.0.join("old.seg");
+    fixture.append(&engine, SAMPLE);
+    engine.seal_file(&path, IMAGE.to_vec()).unwrap();
+    let policy = RetentionPolicy {
+        max_bytes: Some(0),
+        max_age_ns: None,
+    };
+    assert_eq!(engine.expire(policy, 29).unwrap(), 1);
+    let result = engine.retry_retired_with(|path| {
+        fs::remove_file(path)?;
+        Err(std::io::Error::other("directory sync failed"))
+    });
+    assert!(matches!(result, Err(ExpireError::Unlink { .. })));
+    assert!(!path.exists());
+
+    fixture.append(&engine, SAMPLE);
+    let mut storage = FileSeal::new(path.clone());
+    assert!(matches!(
+        engine.seal(&mut storage, IMAGE.to_vec()),
+        Err(EngineError::Seal(SealError::Collision))
+    ));
+    assert!(!path.exists());
+    assert_eq!(
+        engine.snapshot().unwrap().scan(SERIES, 29, 29).unwrap(),
+        [SAMPLE]
+    );
+
+    engine.retry_retired().unwrap();
+    engine.seal(&mut storage, IMAGE.to_vec()).unwrap();
+    assert_eq!(engine.expire(policy, 29).unwrap(), 0);
+    engine.retry_retired().unwrap();
+    assert_eq!(fs::read(path).unwrap(), IMAGE);
+}
