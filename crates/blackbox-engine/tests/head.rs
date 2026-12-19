@@ -80,6 +80,35 @@ fn reversal_is_invisible_to_head_and_wal() {
 }
 
 #[test]
+fn reversal_after_wal_rotation_is_invisible_to_head_and_wal() {
+    use blackbox_engine::head::HeadError;
+    use blackbox_wal::{AppendError, StorageError};
+
+    let header = HEADER.encode().to_vec();
+    let mut first = MemoryWal(header.clone(), false);
+    let mut second = MemoryWal(header.clone(), false);
+    let mut head = Head::new(1, 2);
+    head.append(&mut WalAppender::open(&mut first).unwrap(), A, sample(10))
+        .unwrap();
+
+    {
+        let mut wal = WalAppender::open(&mut second).unwrap();
+        assert_eq!(
+            head.append(&mut wal, A, sample(9)),
+            Err(HeadError::Wal(AppendError::Storage(
+                StorageError::OutOfOrderTimestamp {
+                    series: A,
+                    prev_ns: 10,
+                    got_ns: 9,
+                },
+            )))
+        );
+    }
+    assert_eq!(second.0, header);
+    assert_eq!(head.samples(A), [sample(10)]);
+}
+
+#[test]
 fn capacity_rejections_do_not_reach_the_wal() {
     use blackbox_engine::head::HeadError;
     use blackbox_wal::encode_sample;
