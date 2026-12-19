@@ -97,3 +97,23 @@ impl std::error::Error for PersistenceError {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::staging_candidate;
+    use std::ffi::OsStr;
+    use std::path::Path;
+
+    #[test]
+    fn staging_candidate_skips_ascii_case_variants_of_destination() {
+        let parent = Path::new(".");
+        for name in [
+            ".tag-dictionary-42-0.tmp",
+            ".TAG-DICTIONARY-42-0.TMP",
+            ".Tag-Dictionary-42-0.TmP",
+        ] {
+            assert!(staging_candidate(parent, OsStr::new(name), 42, 0).is_none());
+            assert!(staging_candidate(parent, OsStr::new(name), 42, 1).is_some());
+        }
+    }
+}
