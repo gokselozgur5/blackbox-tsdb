@@ -78,3 +78,40 @@ fn read_string<'a>(bytes: &mut &'a [u8]) -> Option<&'a str> {
     *bytes = rest;
     std::str::from_utf8(value).ok()
 }
+
+pub(crate) fn replay(bytes: &[u8]) -> Result<crate::SeriesRegistry, CatalogError> {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    let header = bytes
+        .first_chunk::<6>()
+        .filter(|header| header[..4] == HEADER[..4])
+        .ok_or(CatalogError::InvalidHeader)?;
+    let version = u16::from_le_bytes([header[4], header[5]]);
+    if version != 1 {
+        return Err(CatalogError::UnsupportedVersion(version));
+    }
+
+    let mut entries = BTreeMap::new();
+    let mut identifiers = BTreeSet::new();
+    let mut offset = HEADER.len();
+    while offset < bytes.len() {
+        let (id, key, consumed) = decode(&bytes[offset..], offset as u64)?;
+        if let Some(existing) = entries.get(&key) {
+            if *existing != id {
+                return Err(CatalogError::Conflict {
+                    offset: offset as u64,
+                    id,
+                });
+            }
+        } else if identifiers.insert(id) {
+            entries.insert(key, id);
+        } else {
+            return Err(CatalogError::Conflict {
+                offset: offset as u64,
+                id,
+            });
+        }
+        offset += consumed;
+    }
+    Ok(crate::SeriesRegistry::from_entries(entries))
+}
