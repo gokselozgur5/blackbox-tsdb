@@ -110,3 +110,53 @@ impl Head {
         Ok(())
     }
 }
+
+impl Head {
+    /// Check that an image contains exactly the active samples, in series order.
+    pub fn matches_segment(
+        &self,
+        image: &[u8],
+    ) -> Result<bool, blackbox_segment::footer::SegmentError> {
+        use blackbox_segment::{
+            blocks::SeriesId as SegmentSeries, footer::SegmentView, views::IndexedSegmentView,
+        };
+
+        let segment = SegmentView::open(image)?;
+        let count: u64 = segment
+            .directory()
+            .entries()
+            .iter()
+            .map(|entry| u64::from(entry.sample_count))
+            .sum();
+        let active: u64 = self
+            .samples
+            .values()
+            .map(|head| head.samples.len() as u64)
+            .sum();
+        if active == 0 || count != active {
+            return Ok(false);
+        }
+
+        let indexed = IndexedSegmentView::open(image)?;
+        for (&series, head) in &self.samples {
+            let mut expected = head.samples.iter();
+            let Ok(samples) = indexed.scan_series(SegmentSeries(series.0), i64::MIN, i64::MAX)
+            else {
+                return Ok(false);
+            };
+            for sample in samples {
+                let sample = sample?;
+                if !expected.next().is_some_and(|sample_in_head| {
+                    sample.t_ns == sample_in_head.t_ns
+                        && sample.value.to_bits() == sample_in_head.value.to_bits()
+                }) {
+                    return Ok(false);
+                }
+            }
+            if expected.next().is_some() {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+}
