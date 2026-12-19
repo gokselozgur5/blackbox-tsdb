@@ -12,6 +12,8 @@ checksum = "beb9e990c0a33699f1984d85a6abead615ccc72dd8130bf3e15dcabe2ca149c9"
 name = "blackbox-cli"
 version = "0.1.0"
 dependencies = [
+ "blackbox-engine",
+ "blackbox-query",
  "blackbox-segment",
  "blackbox-wal",
 ]
