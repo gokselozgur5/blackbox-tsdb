@@ -178,3 +178,31 @@ fn rewrites_unequal_blocks_in_acknowledgment_order_and_pins_old_files() {
     assert!(!fixture.0.join("a.seg").exists());
     assert!(!fixture.0.join("z.seg").exists());
 }
+
+struct InterruptRename(FileSeal);
+
+impl SealStorage for InterruptRename {
+    fn destination_path(&self) -> Option<&Path> {
+        self.0.destination_path()
+    }
+
+    fn destination(&mut self, expected: &[u8]) -> io::Result<Destination> {
+        self.0.destination(expected)
+    }
+
+    fn temporary(&mut self) -> io::Result<&mut dyn io::Write> {
+        self.0.temporary()
+    }
+
+    fn sync_file(&mut self) -> io::Result<()> {
+        self.0.sync_file()
+    }
+
+    fn rename(&mut self) -> io::Result<()> {
+        Err(io::Error::other("interrupted before rename"))
+    }
+
+    fn sync_directory(&mut self) -> io::Result<()> {
+        self.0.sync_directory()
+    }
+}
