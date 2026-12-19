@@ -2,3 +2,4 @@
 #![forbid(unsafe_code)]
 
 pub mod blocks;
+pub mod directory;
