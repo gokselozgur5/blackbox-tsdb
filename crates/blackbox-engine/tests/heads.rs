@@ -138,3 +138,52 @@ fn snapshots_preserve_boundary_duplicates_across_concurrent_seal() {
     assert_eq!(current.scan(SERIES, 29, 29).unwrap(), reference);
     assert_eq!(first.published.as_deref(), Some(IMAGE));
 }
+
+#[test]
+fn failed_publication_leaves_the_head_visible_and_retries_without_replay() {
+    use blackbox_engine::{engine::EngineError, seal::SealError};
+
+    let engine = Engine::new(Head::new(1, 1));
+    let mut backend = MemoryWal::new();
+    engine
+        .append(
+            &mut WalAppender::open(&mut backend).unwrap(),
+            SERIES,
+            BOUNDARY,
+        )
+        .unwrap();
+    let mut fail = true;
+    let mut storage = Storage {
+        staged: vec![],
+        published: None,
+        sync_directory: || {
+            if std::mem::take(&mut fail) {
+                return Err(io::Error::other("directory sync failed"));
+            }
+            Ok(())
+        },
+    };
+    assert!(matches!(
+        engine.seal(&mut storage, IMAGE.to_vec()),
+        Err(EngineError::Seal(SealError::DirectorySync(_)))
+    ));
+    assert_eq!(storage.published.as_deref(), Some(IMAGE));
+    let before_retry = engine.snapshot().unwrap();
+    assert_eq!(before_retry.scan(SERIES, 29, 29).unwrap(), [BOUNDARY]);
+
+    engine.seal(&mut storage, IMAGE.to_vec()).unwrap();
+    let mut rotated = MemoryWal::new();
+    let mut wal = WalAppender::open(&mut rotated).unwrap();
+    let earlier = Sample {
+        t_ns: 28,
+        ..BOUNDARY
+    };
+    assert!(matches!(
+        engine.append(&mut wal, SERIES, earlier),
+        Err(EngineError::Append(_))
+    ));
+    engine.append(&mut wal, SERIES, BOUNDARY).unwrap();
+    assert_eq!(before_retry.scan(SERIES, 29, 29).unwrap(), [BOUNDARY]);
+    let current = engine.snapshot().unwrap();
+    assert_eq!(current.scan(SERIES, 29, 29).unwrap(), [BOUNDARY, BOUNDARY]);
+}
