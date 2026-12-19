@@ -118,3 +118,40 @@ fn partial_write_failure_requires_tail_repair() {
             .unwrap();
     }
 }
+
+#[test]
+fn power_loss_after_failed_sync_keeps_the_acknowledged_prefix() {
+    let mut wal = MemoryWal::new();
+    WalAppender::open(&mut wal)
+        .unwrap()
+        .append(SERIES, SAMPLE)
+        .unwrap();
+    let prefix = wal.bytes.clone();
+    let unsynced = Sample {
+        t_ns: 100,
+        value: 1.0,
+    };
+    wal.events.clear();
+    wal.fail_sync = true;
+    {
+        let mut appender = WalAppender::open(&mut wal).unwrap();
+        assert_eq!(
+            appender.append(SERIES, unsynced),
+            Err(AppendError::Io(io::ErrorKind::Other))
+        );
+        assert_eq!(
+            appender.append(SERIES, unsynced),
+            Err(AppendError::Poisoned)
+        );
+    }
+    assert_eq!(wal.events, ["write", "sync"]);
+    assert!(wal.bytes.len() > wal.durable_len);
+
+    wal.bytes.truncate(wal.durable_len);
+    assert_eq!(wal.bytes, prefix);
+    wal.fail_sync = false;
+    WalAppender::open(&mut wal)
+        .unwrap()
+        .append(SERIES, SAMPLE)
+        .unwrap();
+}
