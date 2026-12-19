@@ -1,8 +1,8 @@
 use blackbox_segment::{
-    blocks::{decode_block, encode_block, Sample, SeriesId},
+    blocks::{decode_block, encode_block, BlockError, Sample, SeriesId},
     directory::DirectoryEntry,
     prune::PruneError,
-    views::IndexedSegmentView,
+    views::{IndexedSegmentView, SegmentError, SegmentView},
 };
 
 fn checksum(bytes: &[u8]) -> u32 {
@@ -87,4 +87,43 @@ fn inclusive_scan_matches_decoded_records_across_block_edges() {
             end_ns: 3
         })
     ));
+}
+
+#[test]
+fn scans_report_selected_corruption_and_skip_unrelated_payloads() {
+    let (mut bytes, entries) = image();
+    // Corrupt the selected block, another series, and a disjoint time range.
+    for index in [0, 1, 3] {
+        bytes[entries[index].offset as usize] ^= 1;
+    }
+    assert!(matches!(
+        SegmentView::open(&bytes),
+        Err(SegmentError::Block {
+            error: BlockError::ChecksumMismatch { .. },
+            ..
+        })
+    ));
+    let view = IndexedSegmentView::open(&bytes).unwrap();
+    let mut scan = view.scan_series(SeriesId(1), 2, 4).unwrap();
+    assert_eq!(scan.next().unwrap().unwrap().t_ns, 2);
+    assert_eq!(scan.next().unwrap().unwrap().t_ns, 3);
+    assert!(matches!(
+        scan.next(),
+        Some(Err(SegmentError::Block {
+            offset,
+            error: BlockError::ChecksumMismatch { .. },
+        })) if offset == entries[0].offset
+    ));
+    assert!(scan.next().is_none());
+
+    // Selecting either previously skipped block makes the same damage visible.
+    for (series_id, time, entry) in [(SeriesId(2), 2, entries[1]), (SeriesId(1), 30, entries[3])] {
+        assert!(matches!(
+            view.scan_series(series_id, time, time).unwrap().next(),
+            Some(Err(SegmentError::Block {
+                offset,
+                error: BlockError::ChecksumMismatch { .. },
+            })) if offset == entry.offset
+        ));
+    }
 }
