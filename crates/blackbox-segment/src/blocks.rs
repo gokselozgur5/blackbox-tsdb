@@ -255,7 +255,7 @@ pub fn validate_block(block: &[u8]) -> Result<(BlockHeader, (i64, i64)), BlockEr
     Ok((header, (first.ok_or(BlockError::EmptyBlock)?, last)))
 }
 
-fn sample_decoders(
+pub(crate) fn sample_decoders(
     header: BlockHeader,
     block: &[u8],
 ) -> Result<(DeltaDecoder<'_>, XorDecoder<'_>), BlockError> {
@@ -267,6 +267,24 @@ fn sample_decoders(
     Ok((timestamps, values))
 }
 
+pub(crate) fn read_sample(
+    timestamps: &mut DeltaDecoder<'_>,
+    values: &mut XorDecoder<'_>,
+) -> Result<Sample, BlockError> {
+    let t_ns = timestamps
+        .next_timestamp()
+        .map_err(BlockError::TimestampDecode)?
+        .ok_or(BlockError::InvalidSampleCount)?;
+    let bits = values
+        .next_bits()
+        .map_err(BlockError::ValueDecode)?
+        .ok_or(BlockError::InvalidSampleCount)?;
+    Ok(Sample {
+        t_ns,
+        value: f64::from_bits(bits),
+    })
+}
+
 fn visit_samples(
     block: &[u8],
     mut visit: impl FnMut(Sample) -> Result<(), BlockError>,
@@ -274,18 +292,7 @@ fn visit_samples(
     let header = BlockHeader::parse_envelope(block)?;
     let (mut timestamps, mut values) = sample_decoders(header, block)?;
     for _ in 0..header.sample_count {
-        let t_ns = timestamps
-            .next_timestamp()
-            .map_err(BlockError::TimestampDecode)?
-            .ok_or(BlockError::InvalidSampleCount)?;
-        let bits = values
-            .next_bits()
-            .map_err(BlockError::ValueDecode)?
-            .ok_or(BlockError::InvalidSampleCount)?;
-        visit(Sample {
-            t_ns,
-            value: f64::from_bits(bits),
-        })?;
+        visit(read_sample(&mut timestamps, &mut values)?)?;
     }
     if timestamps
         .next_timestamp()
