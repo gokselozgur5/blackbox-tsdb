@@ -9,6 +9,7 @@ use std::{
 pub enum GroupError {
     Append(Arc<AppendError>),
     Cancelled,
+    Closed,
     Full,
     ClockRegressed { previous: u64, now: u64 },
     DeadlineOverflow,
@@ -38,6 +39,8 @@ pub struct WalGroup<'a, B: ?Sized> {
     max_delay_ns: NonZeroU64,
     last_now: u64,
     deadline: Option<u64>,
+    closed: bool,
+    failure: Option<GroupError>,
 }
 
 impl<'a, B: AppendIo + ?Sized> WalGroup<'a, B> {
@@ -57,6 +60,8 @@ impl<'a, B: AppendIo + ?Sized> WalGroup<'a, B> {
             max_delay_ns,
             last_now: 0,
             deadline: None,
+            closed: false,
+            failure: None,
         })
     }
 
@@ -68,6 +73,9 @@ impl<'a, B: AppendIo + ?Sized> WalGroup<'a, B> {
         series: SeriesId,
         sample: Sample,
     ) -> Result<GroupTicket, GroupError> {
+        if self.closed {
+            return Err(GroupError::Closed);
+        }
         self.poll(now)?;
         if self.pending == self.capacity.get() {
             return Err(GroupError::Full);
@@ -111,6 +119,19 @@ impl<'a, B: AppendIo + ?Sized> WalGroup<'a, B> {
         Ok(false)
     }
 
+    /// Closes this writer and flushes any pending samples immediately.
+    ///
+    /// All later submissions return [`GroupError::Closed`], even if close fails.
+    /// A previous batch persistence failure is returned unchanged. Repeated
+    /// calls return the same result without performing I/O.
+    pub fn close(&mut self) -> Result<(), GroupError> {
+        if !self.closed {
+            self.closed = true;
+            self.flush()?;
+        }
+        self.failure.clone().map_or(Ok(()), Err)
+    }
+
     /// Flushes pending samples early with one sync. An empty batch performs no I/O.
     ///
     /// A write or sync failure poisons the session. Complete but unacknowledged
@@ -123,6 +144,9 @@ impl<'a, B: AppendIo + ?Sized> WalGroup<'a, B> {
             .appender
             .persist(&self.bytes)
             .map_err(|error| GroupError::Append(Arc::new(error)));
+        if let Err(error) = &result {
+            self.failure = Some(error.clone());
+        }
         self.bytes.clear();
         self.pending = 0;
         self.deadline = None;
