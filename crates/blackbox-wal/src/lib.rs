@@ -13,7 +13,7 @@ mod types;
 pub use append::{AppendError, WalAppender};
 pub use crc32c::crc32c;
 pub use frame::{decode_sample, encode_sample, WalFrame};
-pub use group::{GroupError, WalGroup};
+pub use group::{GroupError, GroupTicket, WalGroup};
 pub use header::{WalHeader, WAL_HEADER_LEN};
 pub use identity::{ChannelKey, ChannelKeyError};
 pub use io::{AppendIo, LockedWal, RepairIo};
