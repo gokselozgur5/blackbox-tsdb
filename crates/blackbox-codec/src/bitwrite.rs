@@ -1,10 +1,24 @@
 use crate::BitWriter;
 
+/// An error returned when a bit field cannot be appended.
 #[derive(Debug, PartialEq, Eq)]
-enum WriteError {
+pub enum WriteError {
+    /// The field width exceeds 64 bits.
     InvalidWidth,
+    /// The byte limit was exceeded, the bit cursor overflowed, or allocation failed.
     InsufficientCapacity,
 }
+
+impl std::fmt::Display for WriteError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::InvalidWidth => "bit field width exceeds 64",
+            Self::InsufficientCapacity => "insufficient capacity for bit field",
+        })
+    }
+}
+
+impl std::error::Error for WriteError {}
 
 /// An in-memory bit writer. The first bit occupies the high bit of the first byte.
 #[derive(Debug, Default)]
@@ -13,12 +27,36 @@ pub struct VecBitWriter {
     cursor: usize,
 }
 
-impl BitWriter for VecBitWriter {
-    fn write_bits(&mut self, value: u64, bit_len: u8) {
-        let end = field_end(self.cursor, bit_len).expect("invalid bit field");
-        self.bytes.resize(end.div_ceil(8), 0);
+impl VecBitWriter {
+    /// Append the low `bit_len` bits, most significant bit first.
+    ///
+    /// # Errors
+    /// Returns an error without changing the stream if the field is invalid or
+    /// cannot fit. The byte limit includes any partial last byte.
+    pub fn try_write_bits(
+        &mut self,
+        value: u64,
+        bit_len: u8,
+        max_bytes: usize,
+    ) -> Result<(), WriteError> {
+        let byte_len = field_end(self.cursor, bit_len)?.div_ceil(8);
+        if byte_len > max_bytes {
+            return Err(WriteError::InsufficientCapacity);
+        }
+        self.bytes
+            .try_reserve(byte_len - self.bytes.len())
+            .map_err(|_| WriteError::InsufficientCapacity)?;
+        self.bytes.resize(byte_len, 0);
         self.cursor = pack(&mut self.bytes, self.cursor, value, bit_len)
             .expect("resized buffer must fit the field");
+        Ok(())
+    }
+}
+
+impl BitWriter for VecBitWriter {
+    fn write_bits(&mut self, value: u64, bit_len: u8) {
+        self.try_write_bits(value, bit_len, usize::MAX)
+            .expect("could not write bit field");
     }
     fn finish(self) -> Vec<u8> {
         self.bytes
