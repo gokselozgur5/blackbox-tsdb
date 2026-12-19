@@ -28,6 +28,46 @@ impl RepairIo for MemoryWal {
 }
 
 #[test]
+fn refuses_every_interior_frame_bit_flip() {
+    let mut original = [
+        HEADER.as_slice(),
+        &PREFIX_FRAME,
+        &TARGET_FRAME,
+        &PREFIX_FRAME,
+    ]
+    .concat();
+    // Keep the largest single-bit length change (8 XOR 32768) within the file.
+    original.extend_from_slice(&PREFIX_FRAME.repeat(1261));
+    let mut wal = MemoryWal(original.clone());
+    let recovered = plan_repair(&mut wal).unwrap().apply().unwrap();
+    assert_eq!(recovered, original, "unmodified fixture: recovered bytes");
+    assert_eq!(wal.0, original, "unmodified fixture: stored bytes");
+
+    for (field, bytes) in [
+        ("checksum", 0..4),
+        ("length", 4..6),
+        ("series", 6..10),
+        ("timestamp", 10..18),
+        ("payload", 18..TARGET_FRAME.len()),
+    ] {
+        for byte in bytes {
+            for bit in 0..8 {
+                let mut damaged = original.clone();
+                damaged[TARGET_OFFSET + byte] ^= 1 << bit;
+                let mut wal = MemoryWal(damaged.clone());
+                let result = plan_repair(&mut wal).and_then(|plan| plan.apply());
+                let case = format!("{field}, frame byte {byte}, bit {bit}");
+                assert_eq!(wal.0, damaged, "{case}: storage changed");
+                assert!(
+                    matches!(&result, Err(RepairError::InvalidWal(StorageError::CorruptFrame { offset, .. })) if *offset == TARGET_OFFSET as u64),
+                    "{case}: expected corruption at offset {TARGET_OFFSET}, got {result:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn refuses_interior_length_past_eof_before_valid_record() {
     let mut damaged = [&HEADER[..], &PREFIX_FRAME, &TARGET_FRAME, &PREFIX_FRAME].concat();
     damaged[TARGET_OFFSET + 5] ^= 0x80;
