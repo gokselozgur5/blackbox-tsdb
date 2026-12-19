@@ -52,6 +52,11 @@ impl Engine {
     /// The engine takes ownership of the image and reserves its capacity before
     /// storage access. After successful publication, snapshots share the same
     /// allocation as an archive outside the ingestion budget.
+    ///
+    /// Under budget pressure, sealing can reclaim unused sample capacity from
+    /// buffers owned exclusively by the active head. Callers must leave enough
+    /// headroom for the image capacity and the remaining live buffers to fit
+    /// together, including any buffers pinned by readers.
     pub fn seal(&self, storage: &mut impl SealStorage, image: Vec<u8>) -> Result<(), EngineError> {
         let _writer = self.writer.lock().map_err(|_| EngineError::Poisoned)?;
         let mut state = self.state.lock().map_err(|_| EngineError::Poisoned)?;
