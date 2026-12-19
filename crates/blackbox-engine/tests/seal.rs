@@ -1,5 +1,6 @@
 use blackbox_engine::seal::{seal, Destination, FileSeal, SealError, SealStorage};
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::DirBuilderExt;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -25,7 +26,14 @@ impl Fixture {
             std::process::id(),
             nonce.as_nanos()
         ));
-        fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
+        let builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        let builder = {
+            let mut builder = builder;
+            builder.mode(0o700);
+            builder
+        };
+        builder.create(&path).unwrap();
         Self(path)
     }
 }
@@ -36,6 +44,7 @@ impl Drop for Fixture {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn restarts_after_an_incomplete_temporary_write() {
     let fixture = Fixture::new();
@@ -207,6 +216,7 @@ fn destination_collision_preserves_existing_bytes() {
     assert!(!destination.with_extension("seg.tmp").exists());
 }
 
+#[cfg(unix)]
 #[test]
 fn dangling_destination_symlink_is_a_collision() {
     let fixture = Fixture::new();
