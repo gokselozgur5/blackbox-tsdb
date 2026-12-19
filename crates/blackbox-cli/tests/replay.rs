@@ -232,3 +232,31 @@ fn replay_is_stable_across_rotation_and_expiry() -> Result<(), Box<dyn Error>> {
     assert_replay(&engine.snapshot()?, channels, &retained, "after unlink")?;
     Ok(())
 }
+
+pub struct ObservedSeal<F>(pub blackbox_engine::seal::FileSeal, pub F);
+
+impl<F: FnMut()> blackbox_engine::seal::SealStorage for ObservedSeal<F> {
+    fn destination(
+        &mut self,
+        expected: &[u8],
+    ) -> std::io::Result<blackbox_engine::seal::Destination> {
+        (self.1)();
+        self.0.destination(expected)
+    }
+
+    fn temporary(&mut self) -> std::io::Result<&mut dyn Write> {
+        self.0.temporary()
+    }
+
+    fn sync_file(&mut self) -> std::io::Result<()> {
+        self.0.sync_file()
+    }
+
+    fn rename(&mut self) -> std::io::Result<()> {
+        self.0.rename()
+    }
+
+    fn sync_directory(&mut self) -> std::io::Result<()> {
+        self.0.sync_directory()
+    }
+}
