@@ -139,6 +139,30 @@ impl BlockDirectory {
         Self::new(entries, block_region)
     }
 
+    /// Select blocks for one series that intersect the inclusive time range.
+    ///
+    /// An inverted query returns no entries.
+    pub fn select(
+        &self,
+        series_id: SeriesId,
+        start_ns: i64,
+        end_ns: i64,
+    ) -> impl Iterator<Item = &DirectoryEntry> {
+        let first = self
+            .entries
+            .partition_point(|entry| entry.series_id < series_id);
+        let candidates = &self.entries[first..];
+        let end = if start_ns <= end_ns {
+            candidates
+                .partition_point(|entry| entry.series_id == series_id && entry.min_t_ns <= end_ns)
+        } else {
+            0
+        };
+        candidates[..end]
+            .iter()
+            .filter(move |entry| entry.max_t_ns >= start_ns)
+    }
+
     /// Entries in series, minimum timestamp, and offset order.
     pub fn entries(&self) -> &[DirectoryEntry] {
         &self.entries
