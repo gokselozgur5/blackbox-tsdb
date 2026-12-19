@@ -179,3 +179,31 @@ fn ordering_checks_include_pending_samples_and_drop_cancels_without_io() {
     assert_eq!(pending.outcome(), Some(&Err(GroupError::Cancelled)));
     assert_eq!(wal.bytes, original);
 }
+
+#[test]
+fn clock_regression_and_deadline_overflow_leave_pending_state_consistent() {
+    let mut wal = MemoryWal::new();
+    {
+        let mut group = open(&mut wal);
+        let start = u64::MAX - 10;
+        let pending = group.enqueue(start, SERIES, SAMPLE).unwrap();
+        assert_eq!(
+            group.poll(start - 1),
+            Err(GroupError::ClockRegressed {
+                previous: start,
+                now: start - 1,
+            })
+        );
+        assert_eq!(pending.outcome(), None);
+        assert_eq!(group.deadline(), Some(u64::MAX));
+        assert!(group.poll(u64::MAX).unwrap());
+        assert_eq!(pending.outcome(), Some(&Ok(())));
+        assert_eq!(
+            group.enqueue(u64::MAX, SERIES, SAMPLE).unwrap_err(),
+            GroupError::DeadlineOverflow
+        );
+        assert_eq!(group.deadline(), None);
+        assert!(!group.flush().unwrap());
+    }
+    assert_eq!(wal.syncs, 1);
+}
