@@ -40,3 +40,25 @@ impl std::error::Error for UnwindowError {
         }
     }
 }
+
+/// A decoder for raw binary64 bits written by [`crate::XorEncoder`].
+#[derive(Debug)]
+pub struct XorDecoder<'a> {
+    reader: crate::SliceBitReader<'a>,
+    previous: Option<u64>,
+    window: Option<(u8, u8)>,
+}
+
+impl<'a> XorDecoder<'a> {
+    /// Begin at bit zero, excluding byte padding from `valid_bits`.
+    ///
+    /// # Errors
+    /// Returns a bounds error if the slice cannot hold the specified bits.
+    pub fn new(bytes: &'a [u8], valid_bits: usize) -> Result<Self, StorageError> {
+        Ok(Self {
+            reader: crate::SliceBitReader::new(bytes, valid_bits)?,
+            previous: None,
+            window: None,
+        })
+    }
+}
