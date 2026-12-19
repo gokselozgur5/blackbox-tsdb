@@ -36,3 +36,29 @@ fn sparse_and_dense_insertions_match_an_ordered_set() {
     }
     assert!(postings.iter().eq(expected.iter().copied()));
 }
+
+#[test]
+fn boundary_members_can_be_removed_until_the_list_is_empty() {
+    let mut postings = PostingList::new();
+    let left = SeriesId(65_535);
+    let right = SeriesId(65_536);
+    let last = SeriesId(u32::MAX);
+    assert!(postings.is_empty());
+    assert!(!postings.remove(last));
+
+    for id in [last, right, left] {
+        assert!(postings.insert(id));
+    }
+    assert!(postings.iter().eq([left, right, last]));
+
+    assert!(postings.remove(right));
+    assert!(!postings.remove(right));
+    assert!(postings.iter().eq([left, last]));
+    assert!(postings.remove(left));
+    assert!(postings.remove(last));
+    assert!(postings.is_empty());
+    assert_eq!(postings.iter().next(), None);
+
+    assert!(postings.insert(right));
+    assert!(postings.iter().eq([right]));
+}
