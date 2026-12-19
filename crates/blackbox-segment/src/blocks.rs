@@ -274,4 +274,42 @@ mod tests {
     fn uses_the_castagnoli_checksum() {
         assert_eq!(crc32c(b"123456789"), 0xe306_9283);
     }
+
+    fn refresh_checksum(block: &mut [u8]) {
+        let checksum = crc32c(&block[4..]);
+        block[..4].copy_from_slice(&checksum.to_le_bytes());
+    }
+
+    fn repeated_samples(count: usize) -> Vec<u8> {
+        encode_block(
+            SeriesId(1),
+            &vec![
+                Sample {
+                    t_ns: 0,
+                    value: 0.0
+                };
+                count
+            ],
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn rejects_nonzero_padding_in_either_stream() {
+        let original = repeated_samples(2);
+        for offset in [28, 37] {
+            let mut block = original.clone();
+            block[offset] |= 1;
+            refresh_checksum(&mut block);
+            assert_eq!(decode_block(&block), Err(BlockError::NonzeroPadding));
+        }
+    }
+
+    #[test]
+    fn rejects_stream_records_beyond_the_declared_count() {
+        let mut block = repeated_samples(3);
+        block[8..12].copy_from_slice(&2u32.to_le_bytes());
+        refresh_checksum(&mut block);
+        assert_eq!(decode_block(&block), Err(BlockError::InvalidSampleCount));
+    }
 }
