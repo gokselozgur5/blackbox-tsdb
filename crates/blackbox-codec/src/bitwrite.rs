@@ -100,7 +100,20 @@ fn pack(bytes: &mut [u8], cursor: usize, value: u64, width: u8) -> Result<usize,
 
 #[cfg(test)]
 mod tests {
-    use super::{pack, WriteError};
+    use super::{pack, VecBitWriter, WriteError};
+    use crate::BitWriter;
+
+    #[test]
+    fn rejects_a_record_that_fits_only_its_tag() {
+        let mut writer = VecBitWriter::default();
+        writer.write_bits(0b101, 3);
+        assert_eq!(
+            writer.try_write_fields(&[(0b1111, 4), (u64::MAX, 64)], 8),
+            Err(WriteError::InsufficientCapacity)
+        );
+        writer.write_bits(0b10011, 5);
+        assert_eq!(writer.finish(), [0xb3]);
+    }
 
     #[test]
     fn rejects_cross_byte_overflow_before_changing_any_byte() {
