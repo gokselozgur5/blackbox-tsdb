@@ -104,3 +104,29 @@ pub fn row(series: u32, timestamp: i64, value: f64) -> [u8; 20] {
     bytes[12..].copy_from_slice(&value.to_bits().to_le_bytes());
     bytes
 }
+
+pub fn merged_snapshot(
+    snapshot: &blackbox_engine::snapshot::Snapshot,
+    channels: u32,
+) -> Result<
+    impl Iterator<
+        Item = Result<blackbox_query::merge::MergedSample, blackbox_engine::snapshot::ScanError>,
+    >,
+    blackbox_engine::snapshot::ScanError,
+> {
+    use blackbox_engine::snapshot::ScanError;
+    use blackbox_segment::blocks::{Sample as BlockSample, SeriesId as BlockSeries};
+
+    let mut sources = Vec::new();
+    for id in (0..channels).rev() {
+        let samples = snapshot.scan(SeriesId(id), i64::MIN, i64::MAX)?;
+        let cursor = samples.into_iter().map(|sample| {
+            Ok::<_, ScanError>(BlockSample {
+                t_ns: sample.t_ns,
+                value: sample.value,
+            })
+        });
+        sources.push((BlockSeries(id), cursor));
+    }
+    blackbox_query::merge::merge(sources)
+}
