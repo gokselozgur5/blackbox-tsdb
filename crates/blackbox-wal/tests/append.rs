@@ -81,3 +81,40 @@ fn short_writes_finish_before_sync_and_acknowledgement() {
     assert_eq!(sample.value.to_bits(), SAMPLE.value.to_bits());
     assert_eq!(consumed, records.len());
 }
+
+#[test]
+fn partial_write_failure_requires_tail_repair() {
+    use blackbox_wal::plan_repair;
+
+    for (failure, kind) in [
+        (Ok(0), io::ErrorKind::WriteZero),
+        (
+            Err(io::ErrorKind::BrokenPipe.into()),
+            io::ErrorKind::BrokenPipe,
+        ),
+    ] {
+        let mut wal = MemoryWal::new();
+        wal.writes.extend([Ok(7), failure]);
+        {
+            let mut appender = WalAppender::open(&mut wal).unwrap();
+            assert_eq!(appender.append(SERIES, SAMPLE), Err(AppendError::Io(kind)));
+            assert_eq!(appender.append(SERIES, SAMPLE), Err(AppendError::Poisoned));
+        }
+        assert_eq!(wal.events, ["write", "write"]);
+        assert_eq!(wal.bytes.len(), WAL_HEADER_LEN + 7);
+        assert!(matches!(
+            WalAppender::open(&mut wal),
+            Err(AppendError::Storage(
+                blackbox_wal::StorageError::BoundsViolation { .. }
+            ))
+        ));
+        assert_eq!(
+            plan_repair(&mut wal).unwrap().apply().unwrap(),
+            HEADER.encode()
+        );
+        WalAppender::open(&mut wal)
+            .unwrap()
+            .append(SERIES, SAMPLE)
+            .unwrap();
+    }
+}
