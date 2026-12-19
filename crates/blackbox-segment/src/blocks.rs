@@ -85,8 +85,14 @@ pub struct BlockHeader {
 }
 
 impl BlockHeader {
-    /// Validate the envelope of a single block, excluding stream contents.
+    /// Validate framing, checksum, stream lengths, and padding.
     pub fn parse(block: &[u8]) -> Result<Self, BlockError> {
+        let header = Self::parse_envelope(block)?;
+        header.streams(block)?;
+        Ok(header)
+    }
+
+    fn parse_envelope(block: &[u8]) -> Result<Self, BlockError> {
         let header = block.get(..HEADER_LEN).ok_or(BlockError::InvalidLength)?;
         let [stored, id, count, bit_len] = [0, 4, 8, 12].map(|offset| read_u32(header, offset));
         let count_after_first = u64::from(count.checked_sub(1).ok_or(BlockError::EmptyBlock)?);
@@ -170,5 +176,38 @@ impl DecodedBlock {
     /// Return the inclusive minimum and maximum timestamps for the segment index.
     pub fn bounds(&self) -> Option<(i64, i64)> {
         Some((self.samples.first()?.t_ns, self.samples.last()?.t_ns))
+    }
+}
+
+impl BlockHeader {
+    fn streams(self, block: &[u8]) -> Result<[(&[u8], usize); 2], BlockError> {
+        let timestamp_bits = read_u32(block, HEADER_LEN) as usize;
+        let value_offset = payload_bits(timestamp_bits, 0)?;
+        let value_bits = self
+            .bit_len
+            .checked_sub(value_offset)
+            .ok_or(BlockError::InvalidLength)? as usize;
+        let minimum = u64::from(self.sample_count) + 63;
+        if (timestamp_bits as u64) < minimum || (value_bits as u64) < minimum {
+            return Err(BlockError::InvalidSampleCount);
+        }
+        let value_start = HEADER_LEN + value_offset as usize / 8;
+        let streams = [
+            (
+                &block[HEADER_LEN + STREAM_PREFIX_LEN..value_start],
+                timestamp_bits,
+            ),
+            (&block[value_start..], value_bits),
+        ];
+        for (bytes, valid_bits) in streams {
+            let padding = (8 - valid_bits % 8) % 8;
+            if bytes
+                .last()
+                .is_some_and(|byte| byte & ((1 << padding) - 1) != 0)
+            {
+                return Err(BlockError::NonzeroPadding);
+            }
+        }
+        Ok(streams)
     }
 }
