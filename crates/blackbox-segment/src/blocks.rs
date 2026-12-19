@@ -312,4 +312,45 @@ mod tests {
         refresh_checksum(&mut block);
         assert_eq!(decode_block(&block), Err(BlockError::InvalidSampleCount));
     }
+
+    #[test]
+    fn rejects_a_decreasing_timestamp_with_a_valid_checksum() {
+        let samples = [
+            Sample {
+                t_ns: 10,
+                value: 0.0,
+            },
+            Sample {
+                t_ns: 11,
+                value: 0.0,
+            },
+        ];
+        let mut block = encode_block(SeriesId(1), &samples).unwrap();
+        block[28] = 0x9f; // Tag 10 followed by biased delta 62, representing -1.
+        refresh_checksum(&mut block);
+        assert_eq!(
+            decode_block(&block),
+            Err(BlockError::TimestampDecode(
+                blackbox_codec::UndeltaError::OutOfOrderTimestamp,
+            ))
+        );
+    }
+
+    #[test]
+    fn rejects_streams_that_end_before_the_declared_count() {
+        let samples = [
+            Sample {
+                t_ns: 10,
+                value: 0.0,
+            },
+            Sample {
+                t_ns: 11,
+                value: f64::from_bits(u64::MAX),
+            },
+        ];
+        let mut block = encode_block(SeriesId(1), &samples).unwrap();
+        block[8..12].copy_from_slice(&3u32.to_le_bytes());
+        refresh_checksum(&mut block);
+        assert_eq!(decode_block(&block), Err(BlockError::InvalidSampleCount));
+    }
 }
