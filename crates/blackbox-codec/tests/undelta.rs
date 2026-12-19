@@ -1,4 +1,4 @@
-use blackbox_codec::{DeltaDecoder, UndeltaError};
+use blackbox_codec::{DeltaDecoder, StorageError, UndeltaError};
 
 #[test]
 fn decreasing_timestamp_leaves_record_unconsumed() {
@@ -34,4 +34,24 @@ fn decodes_negative_epoch_and_irregular_steps_followed_by_equal_deltas() {
 fn decodes_empty_block() {
     let mut decoder = DeltaDecoder::new(&[0xff], 0).unwrap();
     assert_eq!(decoder.next_timestamp(), Ok(None));
+}
+
+#[test]
+fn rejects_truncated_initial_timestamp_prefix_and_escape() {
+    let bytes = [0, 0, 0, 0, 0, 0, 0, 0, 0xf0, 0, 0, 0, 0, 0, 0, 0, 0];
+    for (valid_bits, offset, len) in [(63, 0, 64), (67, 67, 1), (131, 68, 64)] {
+        let mut decoder = DeltaDecoder::new(&bytes, valid_bits).unwrap();
+        if valid_bits >= 64 {
+            assert_eq!(decoder.next_timestamp(), Ok(Some(0)));
+        }
+        for _ in 0..2 {
+            assert_eq!(
+                decoder.next_timestamp(),
+                Err(UndeltaError::Read(StorageError::BoundsViolation {
+                    offset,
+                    len
+                }))
+            );
+        }
+    }
 }
