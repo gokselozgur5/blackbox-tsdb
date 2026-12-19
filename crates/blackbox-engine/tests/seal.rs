@@ -1,4 +1,4 @@
-use blackbox_engine::seal::{seal, Destination, FileSeal, SealStorage};
+use blackbox_engine::seal::{seal, Destination, FileSeal, SealError, SealStorage};
 use std::fs;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::PathBuf;
@@ -92,5 +92,48 @@ impl MemoryStorage {
             return Err(std::io::Error::other(name));
         }
         Ok(())
+    }
+}
+
+const BARRIERS: [&str; 4] = ["write", "file sync", "rename", "directory sync"];
+
+#[test]
+fn publishes_in_order_before_retiring_the_source() {
+    let mut storage = MemoryStorage::default();
+    let mut retired = false;
+
+    seal(&mut storage, IMAGE, || retired = true).unwrap();
+
+    assert_eq!(storage.steps, BARRIERS);
+    assert_eq!(storage.published.as_deref(), Some(IMAGE));
+    assert!(retired);
+}
+
+#[test]
+fn preserves_the_source_at_every_failed_barrier() {
+    for (index, barrier) in BARRIERS.into_iter().enumerate() {
+        let mut storage = MemoryStorage {
+            fail: Some(barrier),
+            ..MemoryStorage::default()
+        };
+        let mut wal = vec![29];
+        let mut head = vec![1.25];
+
+        let result = seal(&mut storage, IMAGE, || {
+            wal.clear();
+            head.clear();
+        });
+
+        assert!(matches!(
+            (barrier, result),
+            ("write", Err(SealError::Write(_)))
+                | ("file sync", Err(SealError::FileSync(_)))
+                | ("rename", Err(SealError::Rename(_)))
+                | ("directory sync", Err(SealError::DirectorySync(_)))
+        ));
+        assert_eq!(storage.steps, BARRIERS[..=index]);
+        assert_eq!(storage.published.as_deref(), (index == 3).then_some(IMAGE));
+        assert_eq!(wal, [29]);
+        assert_eq!(head, [1.25]);
     }
 }
