@@ -5,14 +5,15 @@ use std::io;
 use std::path::Path;
 use std::process::ExitCode;
 
-use blackbox_cli::{inspect_wal, InspectError};
+use blackbox_cli::{inspect_segment, inspect_wal, InspectError, SegmentInspectError};
 
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let [command, format, path] = args.as_slice() else {
         return usage();
     };
-    if command != OsStr::new("inspect") || format != OsStr::new("wal") {
+    let is_segment = format == OsStr::new("segment");
+    if command != OsStr::new("inspect") || !(is_segment || format == OsStr::new("wal")) {
         return usage();
     }
 
@@ -24,6 +25,9 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if is_segment {
+        return report_segment(path, &bytes);
+    }
     match inspect_wal(&bytes, io::stdout().lock()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -38,7 +42,21 @@ fn main() -> ExitCode {
     }
 }
 
+fn report_segment(path: &Path, bytes: &[u8]) -> ExitCode {
+    match inspect_segment(bytes, io::stdout().lock()) {
+        Ok(()) => return ExitCode::SUCCESS,
+        Err(SegmentInspectError::Output(error)) => {
+            eprintln!("cannot write segment report: {error}")
+        }
+        Err(SegmentInspectError::InvalidSegment(error)) => {
+            eprintln!("invalid segment {}: {error}", path.display());
+        }
+    }
+    ExitCode::FAILURE
+}
+
 fn usage() -> ExitCode {
     eprintln!("Usage: blackbox-cli inspect wal <path>");
+    eprintln!("       blackbox-cli inspect segment <path> (read-only; verifies CRC-32C)");
     ExitCode::from(2)
 }
