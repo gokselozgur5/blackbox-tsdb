@@ -1,3 +1,5 @@
+use blackbox_segment::footer::{SegmentError, SegmentView};
+
 // Use the normal polynomial and reverse each input byte for CRC-32C.
 fn checksum(bytes: &[u8]) -> u32 {
     let mut crc = u32::MAX;
@@ -56,7 +58,7 @@ fn image() -> Vec<u8> {
 #[test]
 fn opens_an_independently_framed_two_block_image() {
     let bytes = image();
-    let view = blackbox_segment::footer::SegmentView::open(&bytes).unwrap();
+    let view = SegmentView::open(&bytes).unwrap();
     assert_eq!(view.header().block_count, 2);
     assert_eq!((view.header().min_t_ns, view.header().max_t_ns), (-11, 29));
     let mut blocks = view.blocks();
@@ -67,4 +69,44 @@ fn opens_an_independently_framed_two_block_image() {
     assert_eq!(entry.series_id.0, 8);
     assert_eq!(block, &bytes[32..68]);
     assert!(blocks.next().is_none());
+}
+
+#[test]
+fn rejects_a_changed_payload() {
+    let mut bytes = image();
+    bytes[67] ^= 1;
+    assert!(matches!(
+        SegmentView::open(&bytes),
+        Err(SegmentError::Block {
+            offset: 32,
+            error: blackbox_segment::blocks::BlockError::ChecksumMismatch { .. },
+        })
+    ));
+}
+
+#[test]
+fn rejects_directory_offsets_outside_the_file_or_offset_domain() {
+    let original = image();
+    let footer = original.len() - 16;
+    for offset in [31, original.len() as u64 + 1, u64::MAX] {
+        let mut bytes = original.clone();
+        bytes[footer..footer + 8].copy_from_slice(&offset.to_le_bytes());
+        assert_eq!(
+            SegmentView::open(&bytes).unwrap_err(),
+            SegmentError::InvalidDirectoryOffset
+        );
+    }
+}
+
+#[test]
+fn rejects_truncation_and_appended_bytes() {
+    let mut bytes = image();
+    for end in 0..bytes.len() {
+        assert!(SegmentView::open(&bytes[..end]).is_err());
+    }
+    bytes.push(0);
+    assert_eq!(
+        SegmentView::open(&bytes).unwrap_err(),
+        SegmentError::InvalidFooterMagic
+    );
 }
