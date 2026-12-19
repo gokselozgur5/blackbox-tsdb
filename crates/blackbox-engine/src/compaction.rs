@@ -29,6 +29,16 @@ impl fmt::Display for CompactionError<'_> {
 
 impl std::error::Error for CompactionError<'_> {}
 
+/// Choose the earliest complete overlapping group that fits the input byte limit.
+///
+/// The caller supplies a consistent inventory of published files, including
+/// reserved files. Within the two adjacent levels, any chain of overlapping
+/// inclusive spans forms one group. A candidate must include both levels
+/// and is skipped if any member is reserved or the whole group exceeds the
+/// limit. Inputs are ordered by minimum timestamp, then by path.
+///
+/// Planning performs no I/O or reservations. Revalidate the inventory and
+/// reserve the chosen files together before acting on the plan.
 pub fn plan_compaction<'a>(
     inventory: &[LevelSegment<'a>],
     source_level: u32,
