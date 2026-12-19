@@ -38,7 +38,7 @@ pub trait BitReader<'a> {
 }
 
 /// A reader over a borrowed slice with an explicit logical end.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct SliceBitReader<'a> {
     bytes: &'a [u8],
     valid_bits: usize,
@@ -63,6 +63,12 @@ impl<'a> SliceBitReader<'a> {
             position: 0,
         })
     }
+
+    /// Return the number of unread bits within the logical input limit.
+    pub fn remaining_bits(&self) -> usize {
+        self.valid_bits - self.position
+    }
+
     /// Return the number of bits consumed, or the offset of the next bit.
     pub fn position(&self) -> usize {
         self.position
@@ -72,7 +78,7 @@ impl<'a> SliceBitReader<'a> {
 impl<'a> BitReader<'a> for SliceBitReader<'a> {
     fn read_bits(&mut self, bit_len: u8) -> Result<u64, StorageError> {
         let len = usize::from(bit_len);
-        if len > 64 || len > self.valid_bits - self.position {
+        if len > 64 || len > self.remaining_bits() {
             return Err(StorageError::BoundsViolation {
                 offset: self.position as u64,
                 len,
