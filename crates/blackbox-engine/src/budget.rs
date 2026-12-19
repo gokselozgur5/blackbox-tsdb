@@ -84,3 +84,23 @@ impl Drop for Reservation {
         self.used.fetch_sub(self.bytes, Relaxed);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reservation_sum_overflow_preserves_existing_charge() {
+        let budget = Budget::new(usize::MAX);
+        let existing = budget.reserve(usize::MAX - 1).unwrap();
+        assert!(matches!(budget.reserve(2), Err(BudgetError::SizeOverflow)));
+        assert_eq!(budget.used(), usize::MAX - 1);
+
+        let last_byte = budget.reserve(1).unwrap();
+        assert_eq!(budget.used(), usize::MAX);
+        drop(existing);
+        assert_eq!(budget.used(), 1);
+        drop(last_byte);
+        assert_eq!(budget.used(), 0);
+    }
+}
