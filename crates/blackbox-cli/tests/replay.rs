@@ -168,3 +168,26 @@ pub fn assert_replay(
     }
     Ok(())
 }
+
+pub fn generation_input(generation: i64, channels: u32) -> Vec<(SeriesId, Sample)> {
+    // Adjacent generations share an endpoint. Preserve distinct bit patterns
+    // when the same series and timestamp appear on both sides of a rotation.
+    let mut input = Vec::new();
+    for offset in 0..=1 {
+        for id in (0..channels).rev() {
+            let bits = if offset == 0 {
+                0x8000_0000_0000_0000 | u64::from(id)
+            } else {
+                0x7ff8_0000_0000_0000 | u64::from(id)
+            };
+            input.push((
+                SeriesId(id),
+                Sample {
+                    t_ns: generation + offset,
+                    value: f64::from_bits(bits),
+                },
+            ));
+        }
+    }
+    input
+}
