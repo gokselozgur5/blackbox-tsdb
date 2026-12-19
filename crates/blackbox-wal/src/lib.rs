@@ -7,7 +7,7 @@ mod identity;
 mod types;
 
 pub use crc32c::crc32c;
-pub use frame::WalFrame;
+pub use frame::{decode_sample, encode_sample, WalFrame};
 pub use header::{WalHeader, WAL_HEADER_LEN};
 pub use identity::{ChannelKey, ChannelKeyError};
 pub use types::{Sample, SeriesId, StorageError};
