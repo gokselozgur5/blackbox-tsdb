@@ -1,6 +1,7 @@
 //! Stable identifiers and posting lists for catalog tags.
 #![forbid(unsafe_code)]
 
+mod container;
 mod dictionary;
 mod format;
 mod persist;
