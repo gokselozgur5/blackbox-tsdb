@@ -65,6 +65,9 @@ impl<'a> DeltaDecoder<'a> {
                 .map_err(|_| UndeltaError::ArithmeticOverflow)?;
             let timestamp = i64::try_from(i128::from(previous) + i128::from(delta))
                 .map_err(|_| UndeltaError::ArithmeticOverflow)?;
+            if timestamp < previous {
+                return Err(UndeltaError::OutOfOrderTimestamp);
+            }
             (timestamp, delta)
         } else {
             (staged.read_bits(64)? as i64, 0)
