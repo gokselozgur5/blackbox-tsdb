@@ -97,6 +97,44 @@ fn fixtures_with_equal_timestamps_are_isolated() -> io::Result<()> {
     Ok(())
 }
 
+#[test]
+fn fixture_skips_existing_entries_without_removing_them() -> io::Result<()> {
+    let parent = Fixture::create()?;
+    let stale_directory = parent.0.join("candidate-0");
+    fs::create_dir(&stale_directory)?;
+    let sentinel = stale_directory.join("sentinel");
+    fs::write(&sentinel, b"existing directory")?;
+    let stale_file = parent.0.join("candidate-1");
+    fs::write(&stale_file, b"existing file")?;
+
+    let sequence = AtomicUsize::new(0);
+    let fixture = Fixture::create_in(&parent.0, "candidate", &sequence)?;
+    let path = fixture.0.clone();
+    assert_eq!(path, parent.0.join("candidate-2"));
+    drop(fixture);
+
+    assert!(!path.try_exists()?);
+    assert_eq!(fs::read(sentinel)?.as_slice(), b"existing directory");
+    assert_eq!(fs::read(stale_file)?.as_slice(), b"existing file");
+    Ok(())
+}
+
+#[test]
+fn fixture_reports_exhausted_directory_attempts() -> io::Result<()> {
+    let parent = Fixture::create()?;
+    for suffix in 0..64 {
+        fs::create_dir(parent.0.join(format!("candidate-{suffix}")))?;
+    }
+
+    let sequence = AtomicUsize::new(0);
+    let error = Fixture::create_in(&parent.0, "candidate", &sequence)
+        .err()
+        .expect("all permitted candidates are occupied");
+    assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+    assert_eq!(sequence.load(Ordering::Relaxed), 64);
+    Ok(())
+}
+
 impl Drop for Fixture {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
