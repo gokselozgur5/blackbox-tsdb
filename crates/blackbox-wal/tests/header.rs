@@ -1,4 +1,4 @@
-use blackbox_wal::{crc32c, WalHeader, WAL_HEADER_LEN};
+use blackbox_wal::{crc32c, StorageError, WalHeader, WAL_HEADER_LEN};
 
 const BASELINE: [u8; WAL_HEADER_LEN] = *b"BWAL\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00";
 
@@ -28,4 +28,31 @@ fn header_preserves_flags_and_negative_timestamp_before_frame_bytes() {
     assert_eq!(&bytes[8..], &[0xff; 8]);
     bytes.extend_from_slice(&[0; 18]);
     assert_eq!(WalHeader::decode(&bytes), Ok(header));
+}
+
+#[test]
+fn header_rejects_every_truncated_prefix() {
+    for len in 0..WAL_HEADER_LEN {
+        assert_eq!(
+            WalHeader::decode(&BASELINE[..len]),
+            Err(StorageError::BoundsViolation {
+                offset: 0,
+                len: WAL_HEADER_LEN,
+            }),
+            "prefix length {len}",
+        );
+    }
+}
+
+#[test]
+fn header_rejects_invalid_magic_and_unsupported_version() {
+    let mut bytes = BASELINE;
+    bytes[0] = b'X';
+    assert_eq!(WalHeader::decode(&bytes), Err(StorageError::InvalidMagic));
+    let mut bytes = BASELINE;
+    bytes[4] = 2;
+    assert_eq!(
+        WalHeader::decode(&bytes),
+        Err(StorageError::UnsupportedVersion(2)),
+    );
 }
