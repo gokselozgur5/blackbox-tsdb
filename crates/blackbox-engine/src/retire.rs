@@ -55,3 +55,20 @@ pub(crate) fn unlink_file(path: &Path) -> io::Result<()> {
     let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
     std::fs::File::open(parent)?.sync_all()
 }
+
+impl RetiredSegment {
+    pub(crate) fn reserves_alias(&self, path: &Path) -> bool {
+        same_destination(&self.path, path)
+    }
+}
+
+pub(crate) fn same_destination(left: &Path, right: &Path) -> bool {
+    left == right
+        || (left.parent() == right.parent()
+            && left
+                .file_name()
+                .zip(right.file_name())
+                .is_some_and(|(a, b)| {
+                    a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
+                }))
+}

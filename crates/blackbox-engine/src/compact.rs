@@ -41,3 +41,34 @@ impl Snapshot {
         ))
     }
 }
+
+fn fresh_destination(
+    path: &std::path::Path,
+    state: &Snapshot,
+    retired: &[crate::retire::RetiredSegment],
+) -> Result<(), Error> {
+    use crate::{retire::same_destination, seal::SealError};
+    use std::{fs, io};
+
+    for candidate in [path, &path.with_extension("seg.tmp")] {
+        if retired
+            .iter()
+            .any(|segment| segment.reserves_alias(candidate))
+            || state.sealed.iter().any(|segment| {
+                segment
+                    .path
+                    .as_deref()
+                    .or(segment.storage_path.as_deref())
+                    .is_some_and(|existing| same_destination(existing, candidate))
+            })
+        {
+            return Err(Error::Storage(SealError::Collision));
+        }
+        match fs::symlink_metadata(candidate) {
+            Ok(_) => return Err(Error::Storage(SealError::Collision)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(Error::Storage(SealError::Inspect(error))),
+        }
+    }
+    Ok(())
+}
