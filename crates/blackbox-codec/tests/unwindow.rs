@@ -1,4 +1,4 @@
-use blackbox_codec::{UnwindowError, XorDecoder};
+use blackbox_codec::{StorageError, UnwindowError, XorDecoder};
 
 fn assert_decoding(bytes: &[u8], valid_bits: usize, expected: &[u64]) {
     let mut decoder = XorDecoder::new(bytes, valid_bits).unwrap();
@@ -67,6 +67,32 @@ fn rejects_windows_that_extend_past_the_value() {
             assert_eq!(
                 decoder.next_bits(),
                 Err(UnwindowError::InvalidWindow { leading, width })
+            );
+        }
+    }
+}
+
+#[test]
+fn rejects_truncation_without_consuming_the_record() {
+    let bytes = [0, 0, 0, 0, 0, 0, 0, 0, 0xc4, 0x16, 0x90];
+    for (valid_bits, prefix, offset, len) in [
+        (63, 0, 0, 64),
+        (65, 1, 65, 1),
+        (76, 1, 71, 6),
+        (78, 1, 77, 2),
+        (83, 3, 82, 2),
+    ] {
+        let mut decoder = XorDecoder::new(&bytes, valid_bits).unwrap();
+        for bits in [0, 3 << 60, 3 << 60].into_iter().take(prefix) {
+            assert_eq!(decoder.next_bits().unwrap(), Some(bits));
+        }
+        for _ in 0..2 {
+            assert_eq!(
+                decoder.next_bits(),
+                Err(UnwindowError::Read(StorageError::BoundsViolation {
+                    offset,
+                    len
+                }))
             );
         }
     }
