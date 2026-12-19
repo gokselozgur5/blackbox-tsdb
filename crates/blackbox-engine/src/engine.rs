@@ -54,18 +54,25 @@ impl Engine {
     /// allocation as an archive outside the ingestion budget.
     pub fn seal(&self, storage: &mut impl SealStorage, image: Vec<u8>) -> Result<(), EngineError> {
         let _writer = self.writer.lock().map_err(|_| EngineError::Poisoned)?;
-        let mut next = self.snapshot()?;
-        if !next
+        let mut state = self.state.lock().map_err(|_| EngineError::Poisoned)?;
+        if !state
             .head
             .matches_segment(&image)
             .map_err(|error| EngineError::Seal(SealError::InvalidImage(error)))?
         {
             return Err(EngineError::HeadMismatch);
         }
-        let _pending = next
+        let _pending = state
             .head
             .reserve_image(image.capacity())
+            .or_else(|error| {
+                let head = Arc::get_mut(&mut state.head).ok_or(error)?;
+                head.compact();
+                head.reserve_image(image.capacity())
+            })
             .map_err(EngineError::Budget)?;
+        let mut next = state.clone();
+        drop(state);
         let image = Arc::new(image);
         Arc::make_mut(&mut next.sealed).push(Arc::clone(&image));
         next.head = Arc::new(next.head.retired());

@@ -150,6 +150,14 @@ impl Head {
         self.budget.reserve(capacity)
     }
 
+    pub(crate) fn compact(&mut self) {
+        for buffer in self.samples.values_mut() {
+            if let Some(samples) = Arc::get_mut(&mut buffer.samples) {
+                samples.compact();
+            }
+        }
+    }
+
     pub(crate) fn retired(&self) -> Self {
         let mut head = Self {
             budget: self.budget.clone(),
