@@ -56,3 +56,15 @@ fn header_rejects_invalid_magic_and_unsupported_version() {
         Err(StorageError::UnsupportedVersion(2)),
     );
 }
+
+#[test]
+fn header_encodes_asymmetric_signed_timestamp_in_little_endian_order() {
+    let header = WalHeader {
+        flags: 0,
+        created_ns: i64::MIN + 1,
+    };
+    let mut bytes = BASELINE;
+    bytes[8..].copy_from_slice(&[0x01, 0, 0, 0, 0, 0, 0, 0x80]);
+    assert_eq!(header.encode(), bytes);
+    assert_eq!(WalHeader::decode(&bytes), Ok(header));
+}
