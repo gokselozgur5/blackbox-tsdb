@@ -135,3 +135,37 @@ fn rejects_partial_headers_and_unknown_versions() {
     assert_rejected(&HEADER[..HEADER.len() - 1], CatalogError::InvalidHeader);
     assert_rejected(b"BCAT\x02\x00", CatalogError::UnsupportedVersion(2));
 }
+
+#[test]
+fn sparse_history_preserves_the_final_identifier_and_exhaustion() {
+    use blackbox_wal::CatalogError;
+
+    let fixture = Fixture::new();
+    let sparse = frame(u32::MAX - 1, b"\x01\x00a\x00\x00");
+    fs::write(fixture.0.join("catalog"), [HEADER, &sparse].concat()).unwrap();
+    {
+        let mut file = fixture.lock();
+        let mut catalog = SeriesCatalog::open(&mut file).unwrap();
+        assert_eq!(catalog.get(&key("a")), Some(SeriesId(u32::MAX - 1)));
+        assert_eq!(catalog.register(key("last")).unwrap(), SeriesId(u32::MAX));
+    }
+    let mut file = fixture.lock();
+    let mut catalog = SeriesCatalog::open(&mut file).unwrap();
+    assert_eq!(catalog.register(key("new")), Err(CatalogError::Exhausted));
+    assert_eq!(catalog.register(key("last")).unwrap(), SeriesId(u32::MAX));
+}
+
+#[test]
+fn oversized_key_does_not_consume_an_identifier_or_poison_the_session() {
+    use blackbox_wal::{CatalogError, StorageError};
+
+    let fixture = Fixture::new();
+    let mut file = fixture.lock();
+    let mut catalog = SeriesCatalog::open(&mut file).unwrap();
+    let oversized = key(&"x".repeat(usize::from(u16::MAX) - 3));
+    assert!(matches!(
+        catalog.register(oversized),
+        Err(CatalogError::Frame(StorageError::BoundsViolation { .. }))
+    ));
+    assert_eq!(catalog.register(key("valid")).unwrap(), SeriesId(0));
+}
