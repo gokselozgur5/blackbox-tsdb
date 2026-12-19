@@ -25,4 +25,4 @@ mod bitwrite;
 pub use bitwrite::{VecBitWriter, WriteError};
 
 mod bitread;
-pub use bitread::{BitReader, StorageError};
+pub use bitread::{BitReader, SliceBitReader, StorageError};

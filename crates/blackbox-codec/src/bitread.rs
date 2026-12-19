@@ -36,3 +36,50 @@ pub trait BitReader<'a> {
     /// A zero-width read returns zero. An error leaves the position unchanged.
     fn read_bits(&mut self, bit_len: u8) -> Result<u64, StorageError>;
 }
+
+/// A reader over a borrowed slice with an explicit logical end.
+#[derive(Debug)]
+pub struct SliceBitReader<'a> {
+    bytes: &'a [u8],
+    valid_bits: usize,
+    position: usize,
+}
+
+impl<'a> SliceBitReader<'a> {
+    /// Start at bit zero and expose only the first `valid_bits` bits.
+    ///
+    /// # Errors
+    /// Returns a bounds violation at offset zero if the slice is too short.
+    pub fn new(bytes: &'a [u8], valid_bits: usize) -> Result<Self, StorageError> {
+        if valid_bits.div_ceil(8) > bytes.len() {
+            return Err(StorageError::BoundsViolation {
+                offset: 0,
+                len: valid_bits,
+            });
+        }
+        Ok(Self {
+            bytes,
+            valid_bits,
+            position: 0,
+        })
+    }
+}
+
+impl<'a> BitReader<'a> for SliceBitReader<'a> {
+    fn read_bits(&mut self, bit_len: u8) -> Result<u64, StorageError> {
+        let len = usize::from(bit_len);
+        if len > 64 || len > self.valid_bits - self.position {
+            return Err(StorageError::BoundsViolation {
+                offset: self.position as u64,
+                len,
+            });
+        }
+        let end = self.position + len;
+        let mut value = 0;
+        for bit in self.position..end {
+            value = (value << 1) | u64::from((self.bytes[bit / 8] >> (7 - bit % 8)) & 1);
+        }
+        self.position = end;
+        Ok(value)
+    }
+}
