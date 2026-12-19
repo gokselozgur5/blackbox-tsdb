@@ -271,3 +271,30 @@ fn both_seal_methods_respect_managed_paths_through_parent_aliases() {
     engine.seal_file(&alias, IMAGE.to_vec()).unwrap();
     assert_eq!(fs::read(path).unwrap(), IMAGE);
 }
+
+#[test]
+fn managed_seal_rejects_a_live_generic_file_destination() {
+    use blackbox_engine::{
+        engine::{Engine, EngineError},
+        seal::{FileSeal, SealError},
+    };
+
+    let fixture = Fixture::new("generic-first");
+    let engine = Engine::new(Default::default());
+    let path = fixture.0.join("live.seg");
+    fixture.append(&engine, SAMPLE);
+    engine
+        .seal(&mut FileSeal::new(path.clone()), IMAGE.to_vec())
+        .unwrap();
+    fixture.append(&engine, SAMPLE);
+
+    assert!(matches!(
+        engine.seal_file(&path, IMAGE.to_vec()),
+        Err(EngineError::Seal(SealError::Collision))
+    ));
+    assert_eq!(fs::read(path).unwrap(), IMAGE);
+    assert_eq!(
+        engine.snapshot().unwrap().scan(SERIES, 29, 29).unwrap(),
+        [SAMPLE, SAMPLE]
+    );
+}
