@@ -128,3 +128,37 @@ fn pinned_snapshot_blocks_copy_until_released() {
         [SAMPLE, SAMPLE]
     );
 }
+
+const IMAGE: &[u8] = b"\
+    \x42\x53\x45\x47\x01\x00\x00\x00\x1d\x00\x00\x00\x00\x00\x00\x00\
+    \x1d\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x1d\x57\xda\xe6\
+    \xa1\x12\x5b\xea\x03\x00\x00\x00\x01\x00\x00\x00\xa0\x00\x00\x00\
+    \x40\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x1d\x3f\xf4\x00\x00\
+    \x00\x00\x00\x00\x03\x00\x00\x00\x01\x00\x00\x00\x1d\x00\x00\x00\
+    \x00\x00\x00\x00\x1d\x00\x00\x00\x00\x00\x00\x00\x20\x00\x00\x00\
+    \x24\x00\x00\x00\x44\x00\x00\x00\x00\x00\x00\x00\xc5\xb2\x83\x79\
+    \x47\x45\x53\x42";
+
+struct SealStorage<F>(io::Sink, F);
+
+impl<F: FnMut() -> io::Result<()>> blackbox_engine::seal::SealStorage for SealStorage<F> {
+    fn destination(&mut self, _: &[u8]) -> io::Result<blackbox_engine::seal::Destination> {
+        Ok(blackbox_engine::seal::Destination::Missing)
+    }
+
+    fn temporary(&mut self) -> io::Result<&mut dyn io::Write> {
+        Ok(&mut self.0)
+    }
+
+    fn sync_file(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn rename(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn sync_directory(&mut self) -> io::Result<()> {
+        (self.1)()
+    }
+}
