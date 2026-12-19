@@ -1,4 +1,6 @@
-use blackbox_wal::{AppendIo, RepairIo, WalGroup, WalHeader};
+use blackbox_wal::{
+    decode_sample, AppendIo, RepairIo, Sample, SeriesId, WalGroup, WalHeader, WAL_HEADER_LEN,
+};
 use std::io;
 
 struct MemoryWal {
@@ -51,4 +53,40 @@ fn empty_close_is_idempotent_and_does_not_sync() {
     assert_eq!(group.close(), Ok(()));
     drop(group);
     assert_eq!(wal.syncs, 0);
+}
+
+#[test]
+fn close_before_deadline_persists_every_acknowledged_sample() {
+    let mut wal = new_wal();
+    let mut group = open(&mut wal);
+    let series = SeriesId(7);
+    let samples = [
+        Sample {
+            t_ns: 1,
+            value: -0.0,
+        },
+        Sample {
+            t_ns: 2,
+            value: 3.0,
+        },
+    ];
+    let tickets = samples.map(|sample| group.enqueue(0, series, sample).unwrap());
+    assert!(!group.poll(9).unwrap());
+    group.close().unwrap();
+    assert!(tickets
+        .iter()
+        .all(|ticket| ticket.outcome() == Some(&Ok(()))));
+    let end = group.durable_end();
+    drop(group);
+
+    assert_eq!(wal.syncs, 1);
+    assert_eq!(open(&mut wal).durable_end(), end);
+    let mut offset = WAL_HEADER_LEN;
+    for expected in samples {
+        let (id, sample, size) = decode_sample(&wal.bytes[offset..], offset as u64).unwrap();
+        assert_eq!((id, sample.t_ns), (series, expected.t_ns));
+        assert_eq!(sample.value.to_bits(), expected.value.to_bits());
+        offset += size;
+    }
+    assert_eq!(offset, end);
 }
