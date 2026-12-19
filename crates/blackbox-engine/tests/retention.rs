@@ -1,4 +1,4 @@
-use blackbox_engine::retention::{plan_retention, RetentionPolicy, SealedSegment};
+use blackbox_engine::retention::{plan_retention, RetentionError, RetentionPolicy, SealedSegment};
 use std::path::Path;
 
 fn sealed(path: &str, max_t_ns: i64, size_bytes: u64) -> SealedSegment<'_> {
@@ -46,4 +46,48 @@ fn equal_ages_use_path_order_at_an_exact_byte_boundary() {
         assert_eq!(plan.evict, [first]);
         assert_eq!(plan.retained_bytes, 1);
     }
+}
+
+#[test]
+fn handles_full_timestamp_range_and_future_segments() {
+    let earliest = sealed("earliest.seg", i64::MIN, 1);
+    let latest = sealed("latest.seg", i64::MAX, 2);
+    for watermark in [i64::MIN, i64::MAX] {
+        let policy = RetentionPolicy {
+            max_age_ns: Some(u64::MAX),
+            max_bytes: None,
+        };
+        let plan = plan_retention(&[earliest, latest], policy, watermark).unwrap();
+        assert!(plan.evict.is_empty());
+        assert_eq!(plan.retained_bytes, 3);
+    }
+}
+
+#[test]
+fn checks_byte_totals_after_age_eviction() {
+    let oldest = sealed("oldest.seg", 0, u64::MAX);
+    let newest = sealed("newest.seg", 1, 1);
+    let inventory = [oldest, newest];
+    assert_eq!(
+        plan_retention(&inventory, RetentionPolicy::default(), 1),
+        Err(RetentionError::SizeOverflow)
+    );
+
+    let policy = RetentionPolicy {
+        max_age_ns: Some(0),
+        max_bytes: Some(0),
+    };
+    let plan = plan_retention(&inventory, policy, 1).unwrap();
+    assert_eq!(plan.evict, inventory);
+    assert_eq!(plan.retained_bytes, 0);
+}
+
+#[test]
+fn rejects_duplicate_inventory_paths() {
+    let first = sealed("same.seg", 0, 1);
+    let second = sealed("same.seg", 1, 2);
+    assert_eq!(
+        plan_retention(&[first, second], RetentionPolicy::default(), 1),
+        Err(RetentionError::DuplicatePath)
+    );
 }
