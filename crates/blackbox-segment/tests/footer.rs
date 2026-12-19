@@ -18,3 +18,53 @@ fn checksum(bytes: &[u8]) -> u32 {
 fn independent_checksum_matches_the_castagnoli_check_value() {
     assert_eq!(checksum(b"123456789"), 0xe306_9283);
 }
+
+const INDEX: usize = 104;
+
+fn image() -> Vec<u8> {
+    let mut bytes = b"BSEG\x01\0\0\0".to_vec();
+    bytes.extend((-11i64).to_le_bytes());
+    bytes.extend(29i64.to_le_bytes());
+    bytes.extend(2u32.to_le_bytes());
+    bytes.extend(checksum(&bytes).to_le_bytes());
+    let mut directory = Vec::new();
+    for (id, time) in [(8u32, -11i64), (3, 29)] {
+        let offset = bytes.len() as u32;
+        let mut body = Vec::new();
+        for field in [id, 1, 160, 64] {
+            body.extend(field.to_le_bytes());
+        }
+        body.extend(time.to_be_bytes());
+        body.extend(1.25f64.to_bits().to_be_bytes());
+        bytes.extend(checksum(&body).to_le_bytes());
+        bytes.extend(body);
+        directory.extend(id.to_le_bytes());
+        directory.extend(1u32.to_le_bytes());
+        directory.extend(time.to_le_bytes());
+        directory.extend(time.to_le_bytes());
+        directory.extend(offset.to_le_bytes());
+        directory.extend(36u32.to_le_bytes());
+    }
+    assert_eq!(bytes.len(), INDEX);
+    bytes.extend(&directory);
+    bytes.extend((INDEX as u64).to_le_bytes());
+    bytes.extend(checksum(&directory).to_le_bytes());
+    bytes.extend(b"GESB");
+    bytes
+}
+
+#[test]
+fn opens_an_independently_framed_two_block_image() {
+    let bytes = image();
+    let view = blackbox_segment::footer::SegmentView::open(&bytes).unwrap();
+    assert_eq!(view.header().block_count, 2);
+    assert_eq!((view.header().min_t_ns, view.header().max_t_ns), (-11, 29));
+    let mut blocks = view.blocks();
+    let (entry, block) = blocks.next().unwrap();
+    assert_eq!(entry.series_id.0, 3);
+    assert_eq!(block, &bytes[68..104]);
+    let (entry, block) = blocks.next().unwrap();
+    assert_eq!(entry.series_id.0, 8);
+    assert_eq!(block, &bytes[32..68]);
+    assert!(blocks.next().is_none());
+}
