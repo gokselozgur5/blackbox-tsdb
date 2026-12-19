@@ -54,6 +54,8 @@ fn repairs_every_terminal_cut_through_256_bytes() {
             .and_then(|plan| plan.apply())
             .unwrap_or_else(|err| panic!("cut {cut} bytes: repair failed: {err:?}"));
         assert_eq!(repaired, bytes[..boundary], "cut {cut} bytes");
+        drop(wal);
+        assert_stable_reopens(&file, &bytes[..boundary], cut);
     }
 }
 
@@ -122,16 +124,26 @@ fn repaired_multi_record_wal_is_stable_across_two_reopens() {
     let mut wal = file.open().unwrap();
     assert_eq!(plan_repair(&mut wal).unwrap().apply().unwrap(), expected);
     drop(wal);
+    assert_stable_reopens(&file, expected, bytes.len() - end - 19);
+}
 
+fn assert_stable_reopens(file: &TempWal, expected: &[u8], cut: usize) {
     for pass in 1..=2 {
-        let mut wal = NoWrites(file.open().unwrap());
-        let plan = plan_repair(&mut wal).unwrap();
-        assert_eq!(plan.scan().action, RecoveryAction::Keep, "reopen {pass}");
+        let context = format!("cut {cut} bytes, reopen {pass}");
+        let mut wal = NoWrites(
+            file.open()
+                .unwrap_or_else(|err| panic!("{context}: open WAL: {err}")),
+        );
+        let plan =
+            plan_repair(&mut wal).unwrap_or_else(|err| panic!("{context}: plan repair: {err:?}"));
+        assert_eq!(plan.scan().action, RecoveryAction::Keep, "{context}");
         let reopened = plan
             .apply()
-            .unwrap_or_else(|err| panic!("reopen {pass}: {err:?}"));
-        assert_eq!(reopened, expected, "reopen {pass}");
+            .unwrap_or_else(|err| panic!("{context}: {err:?}"));
+        assert_eq!(reopened, expected, "{context}");
         drop(wal);
-        assert_eq!(fs::read(&file.0).unwrap(), expected, "reopen {pass}");
+        let persisted =
+            fs::read(&file.0).unwrap_or_else(|err| panic!("{context}: read WAL: {err}"));
+        assert_eq!(persisted, expected, "{context}");
     }
 }
