@@ -155,3 +155,51 @@ fn power_loss_after_failed_sync_keeps_the_acknowledged_prefix() {
         .append(SERIES, SAMPLE)
         .unwrap();
 }
+
+#[test]
+fn reopens_an_isolated_file_with_exact_sample_bits() -> io::Result<()> {
+    use blackbox_wal::LockedWal;
+    use std::{fs, io::Write, path::PathBuf};
+
+    struct TestDir(PathBuf);
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_file(self.0.join("samples.wal"));
+            let _ = fs::remove_dir(&self.0);
+        }
+    }
+
+    let dir = std::env::temp_dir().join(format!("blackbox-wal-append-{}", std::process::id()));
+    fs::create_dir(&dir)?;
+    let dir = TestDir(dir);
+    let path = dir.0.join("samples.wal");
+    let open = || fs::OpenOptions::new().read(true).write(true).open(&path);
+
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)?;
+    file.write_all(&HEADER.encode())?;
+    drop(file);
+    let values = [-0.0, f64::from_bits(0x7ff8_0000_0000_0001)];
+    {
+        let mut wal = LockedWal::lock(open()?)?;
+        let mut appender = WalAppender::open(&mut wal).unwrap();
+        for value in values {
+            appender.append(SERIES, Sample { value, ..SAMPLE }).unwrap();
+        }
+    }
+
+    let mut wal = LockedWal::lock(open()?)?;
+    WalAppender::open(&mut wal).unwrap();
+    let bytes = wal.read_snapshot()?;
+    let mut offset = WAL_HEADER_LEN;
+    for value in values {
+        let (series, sample, consumed) = decode_sample(&bytes[offset..], offset as u64).unwrap();
+        assert_eq!((series, sample.t_ns), (SERIES, SAMPLE.t_ns));
+        assert_eq!(sample.value.to_bits(), value.to_bits());
+        offset += consumed;
+    }
+    assert_eq!(offset, bytes.len());
+    Ok(())
+}
