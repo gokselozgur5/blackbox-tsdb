@@ -128,7 +128,7 @@ impl Head {
     }
 
     /// Check that an image contains exactly the active samples, in series order.
-    pub fn matches_segment(
+    pub(crate) fn matches_segment(
         &self,
         image: &[u8],
     ) -> Result<bool, blackbox_segment::footer::SegmentError> {
