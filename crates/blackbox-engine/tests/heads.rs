@@ -133,9 +133,17 @@ fn snapshots_preserve_boundary_duplicates_across_concurrent_seal() {
         pinned
     });
 
+    let tail = Sample {
+        t_ns: 30,
+        value: -0.0,
+    };
+    engine.append(&mut wal, SERIES, tail).unwrap();
     let current = engine.snapshot().unwrap();
     assert_eq!(pinned.scan(SERIES, 28, 30).unwrap(), reference);
     assert_eq!(current.scan(SERIES, 29, 29).unwrap(), reference);
+    let mut extended = reference;
+    extended.push(tail);
+    assert_eq!(current.scan(SERIES, 28, 30).unwrap(), extended);
     assert_eq!(first.published.as_deref(), Some(IMAGE));
 }
 
