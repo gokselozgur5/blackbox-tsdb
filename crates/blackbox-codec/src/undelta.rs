@@ -1,4 +1,5 @@
 use crate::StorageError;
+use crate::{BitReader, SliceBitReader};
 
 /// An error returned when a timestamp record cannot be decoded.
 #[derive(Debug, PartialEq, Eq)]
@@ -34,4 +35,51 @@ impl std::error::Error for UndeltaError {
             _ => None,
         }
     }
+}
+
+/// A decoder for monotonic timestamps written by [`crate::DeltaEncoder`].
+#[derive(Debug)]
+pub struct DeltaDecoder<'a> {
+    reader: SliceBitReader<'a>,
+    previous: Option<(i64, i64)>,
+}
+
+impl<'a> DeltaDecoder<'a> {
+    /// Begin decoding with the specified bit count, excluding byte padding.
+    pub fn new(bytes: &'a [u8], valid_bits: usize) -> Result<Self, StorageError> {
+        Ok(Self {
+            reader: SliceBitReader::new(bytes, valid_bits)?,
+            previous: None,
+        })
+    }
+    /// Decode the next timestamp, returning `None` at the logical end.
+    /// An error preserves the cursor and reconstruction state.
+    pub fn next_timestamp(&mut self) -> Result<Option<i64>, UndeltaError> {
+        if self.reader.remaining_bits() == 0 {
+            return Ok(None);
+        }
+        let mut staged = self.reader.clone();
+        let (timestamp, delta) = if let Some((previous, previous_delta)) = self.previous {
+            let change = read_change(&mut staged)?;
+            let delta = i64::try_from(i128::from(previous_delta) + i128::from(change))
+                .map_err(|_| UndeltaError::ArithmeticOverflow)?;
+            let timestamp = i64::try_from(i128::from(previous) + i128::from(delta))
+                .map_err(|_| UndeltaError::ArithmeticOverflow)?;
+            (timestamp, delta)
+        } else {
+            (staged.read_bits(64)? as i64, 0)
+        };
+        self.reader = staged;
+        self.previous = Some((timestamp, delta));
+        Ok(Some(timestamp))
+    }
+}
+
+fn read_change(reader: &mut SliceBitReader<'_>) -> Result<i64, StorageError> {
+    for (width, bias) in [(0, 0), (7, 63), (9, 255), (12, 2047)] {
+        if !reader.read_bit()? {
+            return Ok(reader.read_bits(width)? as i64 - bias);
+        }
+    }
+    Ok(reader.read_bits(64)? as i64)
 }
