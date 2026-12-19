@@ -148,3 +148,20 @@ impl super::Engine {
         Ok(())
     }
 }
+
+impl super::Engine {
+    /// Publish the replacement to a fresh managed file in a private directory.
+    ///
+    /// The ownership and retry rules of [Self::compact_with] apply.
+    pub fn compact_file(
+        &self,
+        basis: &Snapshot,
+        plan: &CompactionPlan<'_>,
+        destination: &std::path::Path,
+        image: Vec<u8>,
+    ) -> Result<(), Error> {
+        let path = super::canonical_destination(destination)
+            .map_err(|error| Error::Storage(crate::seal::SealError::Inspect(error)))?;
+        self.compact_with(basis, plan, &mut crate::seal::FileSeal::new(path), image)
+    }
+}
