@@ -19,7 +19,7 @@ pub enum DictionaryError {
 
 #[derive(Debug, Default)]
 pub struct TagDictionary {
-    strings: Vec<String>,
+    pub(crate) strings: Vec<String>,
     ids: HashMap<String, StringId>,
 }
 
