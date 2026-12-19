@@ -158,3 +158,17 @@ pub fn encode_block(series_id: SeriesId, samples: &[Sample]) -> Result<Vec<u8>, 
     block[..4].copy_from_slice(&checksum.to_le_bytes());
     Ok(block)
 }
+
+/// Samples from one block and the corresponding stored framing fields.
+#[derive(Debug, PartialEq)]
+pub struct DecodedBlock {
+    pub header: BlockHeader,
+    pub samples: Vec<Sample>,
+}
+
+impl DecodedBlock {
+    /// Return the inclusive minimum and maximum timestamps for the segment index.
+    pub fn bounds(&self) -> Option<(i64, i64)> {
+        Some((self.samples.first()?.t_ns, self.samples.last()?.t_ns))
+    }
+}
