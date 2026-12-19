@@ -132,3 +132,49 @@ impl Fixture {
 fn replacement() -> Vec<u8> {
     image(&[&[FIRST, SECOND].concat()])
 }
+
+fn replay(snapshot: &blackbox_engine::snapshot::Snapshot) -> Vec<(i64, u64)> {
+    snapshot
+        .scan(SERIES, i64::MIN, i64::MAX)
+        .unwrap()
+        .into_iter()
+        .map(|sample| (sample.t_ns, sample.value.to_bits()))
+        .collect()
+}
+
+#[test]
+fn rewrites_unequal_blocks_in_acknowledgment_order_and_pins_old_files() {
+    let fixture = Fixture::new();
+    let engine = fixture.overlapping();
+    fixture.append(&engine, &[(3, 5.0)]);
+    let pinned = engine.snapshot().unwrap();
+    let inventory = pinned.levels().unwrap();
+    let plan = plan_compaction(&inventory, 0, u64::MAX).unwrap().unwrap();
+    assert_eq!(plan.inputs[0].sealed.path, fixture.0.join("a.seg"));
+
+    let destination = fixture.0.join("output.seg");
+    engine
+        .compact_file(&pinned, &plan, &destination, replacement())
+        .unwrap();
+    assert_eq!(replay(&pinned), replay(&engine.snapshot().unwrap()));
+
+    let persisted = fs::read(destination).unwrap();
+    let indexed = IndexedSegmentView::open(&persisted).unwrap();
+    let samples: Vec<_> = indexed
+        .scan_series(BlockSeries(SERIES.0), i64::MIN, i64::MAX)
+        .unwrap()
+        .map(|sample| {
+            let sample = sample.unwrap();
+            (sample.t_ns, sample.value.to_bits())
+        })
+        .collect();
+    assert_eq!(samples, replay(&pinned)[..4]);
+
+    engine.retry_retired().unwrap();
+    assert!(fixture.0.join("a.seg").exists());
+    assert!(fixture.0.join("z.seg").exists());
+    drop(pinned);
+    engine.retry_retired().unwrap();
+    assert!(!fixture.0.join("a.seg").exists());
+    assert!(!fixture.0.join("z.seg").exists());
+}
