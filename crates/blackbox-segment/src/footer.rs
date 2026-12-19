@@ -1,6 +1,7 @@
 //! Validation for the immutable segment layout.
 
 use crate::blocks::crc32c;
+use crate::directory::{BlockDirectory, ENTRY_LEN};
 
 const HEADER_LEN: usize = 32;
 const FOOTER_LEN: usize = 16;
@@ -135,4 +136,18 @@ impl SegmentFooter {
         }
         Ok(Self { index_offset })
     }
+}
+
+fn read_directory(image: &[u8], block_count: u32) -> Result<BlockDirectory, SegmentError> {
+    let region = HEADER_LEN as u32..SegmentFooter::parse(image)?.index_offset;
+    let bytes = &image[region.end as usize..image.len() - FOOTER_LEN];
+    if bytes.len() as u64 != u64::from(block_count) * ENTRY_LEN as u64 {
+        return Err(SegmentError::BlockCountMismatch);
+    }
+    let directory =
+        BlockDirectory::from_bytes(bytes, region.clone()).map_err(SegmentError::Directory)?;
+    if !directory.covers(region.end - region.start) {
+        return Err(SegmentError::BlockRegionHasGaps);
+    }
+    Ok(directory)
 }
