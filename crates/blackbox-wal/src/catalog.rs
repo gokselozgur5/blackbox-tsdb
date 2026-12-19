@@ -43,3 +43,17 @@ impl From<io::Error> for CatalogError {
         Self::Io(error.kind())
     }
 }
+
+fn persist(backend: &mut (impl crate::AppendIo + ?Sized), mut bytes: &[u8]) -> io::Result<()> {
+    while !bytes.is_empty() {
+        match backend.write_at_end(bytes) {
+            Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+            Ok(written) => {
+                bytes = bytes.get(written..).ok_or(io::ErrorKind::InvalidData)?;
+            }
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
+    backend.sync()
+}
