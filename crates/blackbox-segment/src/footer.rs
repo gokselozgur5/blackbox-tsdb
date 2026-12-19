@@ -138,7 +138,10 @@ impl SegmentFooter {
     }
 }
 
-fn read_directory(image: &[u8], block_count: u32) -> Result<BlockDirectory, SegmentError> {
+pub(crate) fn read_directory(
+    image: &[u8],
+    block_count: u32,
+) -> Result<BlockDirectory, SegmentError> {
     let region = HEADER_LEN as u32..SegmentFooter::parse(image)?.index_offset;
     let bytes = &image[region.end as usize..image.len() - FOOTER_LEN];
     if bytes.len() as u64 != u64::from(block_count) * ENTRY_LEN as u64 {
