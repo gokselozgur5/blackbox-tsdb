@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod append;
+mod catalog;
 mod crc32c;
 mod frame;
 mod group;
@@ -12,6 +13,7 @@ mod recovery;
 mod types;
 
 pub use append::{AppendError, WalAppender};
+pub use catalog::CatalogError;
 pub use crc32c::crc32c;
 pub use frame::{decode_sample, encode_sample, WalFrame};
 pub use group::{GroupError, GroupTicket, WalGroup};
