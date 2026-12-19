@@ -96,3 +96,37 @@ pub fn plan_compaction<'a>(
     }
     Ok(None)
 }
+
+/// A compaction could not publish a replay-equivalent replacement.
+#[derive(Debug)]
+pub enum PublishCompactionError {
+    Poisoned,
+    StaleSnapshot,
+    InvalidPlan,
+    ReplayMismatch,
+    InvalidSegment(blackbox_segment::footer::SegmentError),
+    Storage(crate::seal::SealError),
+}
+
+impl fmt::Display for PublishCompactionError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Poisoned => f.write_str("engine lock poisoned"),
+            Self::StaleSnapshot => f.write_str("sealed generation changed since planning"),
+            Self::InvalidPlan => f.write_str("plan does not match the current closed input group"),
+            Self::ReplayMismatch => f.write_str("replacement would change sample replay"),
+            Self::InvalidSegment(error) => write!(f, "invalid segment: {error}"),
+            Self::Storage(error) => write!(f, "compaction publication failed: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for PublishCompactionError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::InvalidSegment(error) => Some(error),
+            Self::Storage(error) => Some(error),
+            _ => None,
+        }
+    }
+}
