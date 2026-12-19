@@ -114,3 +114,22 @@ fn scan_across_short_blocks_allocates_nothing() {
     assert_eq!(summary.unwrap(), expected);
     assert_eq!(allocations.count_total, 0, "{allocations:?}");
 }
+
+#[test]
+fn scan_handles_a_single_block_boundary_timestamp_and_an_empty_range() {
+    let image = segment_image();
+    let view = IndexedSegmentView::open(&image).unwrap();
+    let mut cursor = view.scan_series(SERIES, 3, 3).unwrap();
+    let sample = cursor.next().unwrap().unwrap();
+    assert_eq!(sample.t_ns, 3);
+    assert_eq!(sample.value.to_bits(), 7.0_f64.to_bits());
+    assert!(cursor.next().is_none());
+
+    let cursor = view.scan_series(SERIES, LAST_TIME + 1, i64::MAX).unwrap();
+    let mut summary = Ok((0, 0));
+    let allocations = allocation_counter::measure(|| {
+        summary = summarize(cursor);
+    });
+    assert_eq!(summary.unwrap(), (0, 0));
+    assert_eq!(allocations.count_total, 0, "{allocations:?}");
+}
