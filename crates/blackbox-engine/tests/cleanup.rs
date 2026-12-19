@@ -48,3 +48,52 @@ fn identical_publication_removes_only_its_reserved_staging_file() {
     assert_eq!(fs::read(destination).unwrap(), IMAGE);
     assert!(!orphan.exists());
 }
+
+use blackbox_wal::{decode_sample, LockedWal, Sample, SeriesId, WalAppender, WalHeader};
+use std::path::Path;
+
+const SEALED: (u32, i64, u64) = (3, 29, 1.25f64.to_bits());
+const TAIL: [(u32, i64, u64); 2] = [(3, 29, (-0.0f64).to_bits()); 2];
+
+fn acknowledge(path: &Path, history: &[(u32, i64, u64)]) {
+    const HEADER: WalHeader = WalHeader {
+        flags: 0,
+        created_ns: 0,
+    };
+    fs::write(path, HEADER.encode()).unwrap();
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .unwrap();
+    let mut file = LockedWal::lock(file).unwrap();
+    let mut writer = WalAppender::open(&mut file).unwrap();
+    for &(series, t_ns, bits) in history {
+        let value = f64::from_bits(bits);
+        writer
+            .append(SeriesId(series), Sample { t_ns, value })
+            .unwrap();
+    }
+}
+
+fn read_wal(path: &Path) -> Vec<(u32, i64, u64)> {
+    let bytes = fs::read(path).unwrap();
+    WalHeader::decode(&bytes).unwrap();
+    let mut offset = blackbox_wal::WAL_HEADER_LEN;
+    let mut history = Vec::new();
+    while offset < bytes.len() {
+        let (series, sample, size) = decode_sample(&bytes[offset..], offset as u64).unwrap();
+        history.push((series.0, sample.t_ns, sample.value.to_bits()));
+        offset += size;
+    }
+    history
+}
+
+#[test]
+fn reopening_the_wal_preserves_duplicate_acknowledgements() {
+    let fixture = Fixture::new();
+    let wal = fixture.0.join("tail.wal");
+    let expected = [SEALED, TAIL[0], TAIL[1]];
+    acknowledge(&wal, &expected);
+    assert_eq!(read_wal(&wal), expected);
+}
