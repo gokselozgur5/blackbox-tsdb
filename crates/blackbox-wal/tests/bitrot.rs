@@ -87,3 +87,32 @@ fn refuses_interior_length_past_eof_before_valid_record() {
         "expected bounds violation at offset 42 with length 32794, got {result:?}"
     );
 }
+
+#[test]
+fn repairs_terminal_checksum_bit_flips() {
+    use blackbox_wal::{RecoveryAction, RecoveryScan};
+
+    let prefix = [HEADER.as_slice(), &PREFIX_FRAME].concat();
+    let original = [prefix.as_slice(), &TARGET_FRAME].concat();
+    for byte in 0..4 {
+        for bit in 0..8 {
+            let mut wal = MemoryWal(original.clone());
+            wal.0[TARGET_OFFSET + byte] ^= 1 << bit;
+            let case = format!("checksum, frame byte {byte}, bit {bit}");
+            let plan = plan_repair(&mut wal).unwrap_or_else(|error| panic!("{case}: {error:?}"));
+            assert_eq!(
+                plan.scan(),
+                RecoveryScan {
+                    valid_prefix: TARGET_OFFSET as u64,
+                    action: RecoveryAction::TruncateChecksumMismatch,
+                },
+                "{case}"
+            );
+            let recovered = plan
+                .apply()
+                .unwrap_or_else(|error| panic!("{case}: {error:?}"));
+            assert_eq!(recovered, prefix, "{case}: recovered bytes");
+            assert_eq!(wal.0, prefix, "{case}: stored bytes");
+        }
+    }
+}
