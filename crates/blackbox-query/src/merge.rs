@@ -6,6 +6,10 @@ pub type MergedSample = (SeriesId, Sample);
 
 /// Merge cursors whose samples have nondecreasing timestamps.
 ///
+/// A segment scan can be passed directly when its directory order also gives
+/// nondecreasing timestamps. Overlapping blocks can violate that requirement.
+/// The caller is responsible for supplying ordered cursors.
+///
 /// Ties are ordered by series ID and then by input position. Each cursor's
 /// order is preserved, with at most one sample per cursor in the heap.
 /// Construction reads each cursor once in input order and returns the first error.
@@ -19,6 +23,8 @@ where
 {
     let mut cursors = Vec::new();
     let mut heap = BinaryHeap::new();
+    // The payload bits preserve every measurement. Source position breaks all
+    // remaining heap ties because each source contributes at most one entry.
     let frontier = |series, source, sample: Sample| {
         Reverse((sample.t_ns, series, source, sample.value.to_bits()))
     };
