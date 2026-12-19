@@ -120,6 +120,8 @@ fn read_segment(path: &Path) -> Vec<(u32, i64, u64)> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Cut {
+    Write,
+    FileSync,
     Rename,
     DirectorySync,
 }
@@ -132,10 +134,18 @@ impl SealStorage for InterruptedSeal {
     }
 
     fn temporary(&mut self) -> io::Result<&mut dyn Write> {
-        self.0.temporary()
+        let staging = self.0.temporary()?;
+        if self.1 == Cut::Write {
+            staging.write_all(&IMAGE[..5])?;
+            return Err(io::Error::other("interrupted during staging write"));
+        }
+        Ok(staging)
     }
 
     fn sync_file(&mut self) -> io::Result<()> {
+        if self.1 == Cut::FileSync {
+            return Err(io::Error::other("interrupted before file sync"));
+        }
         self.0.sync_file()
     }
 
@@ -153,12 +163,13 @@ impl SealStorage for InterruptedSeal {
 
 #[test]
 fn restarts_after_each_seal_interruption() {
-    for cut in [Cut::Rename, Cut::DirectorySync] {
+    for cut in [Cut::Write, Cut::FileSync, Cut::Rename, Cut::DirectorySync] {
         check_restart(cut);
     }
 }
 
 fn check_restart(cut: Cut) {
+    eprintln!("seal interruption: {cut:?}");
     let fixture = Fixture::new();
     let previous = fixture.0.join("previous.seg");
     let current = fixture.0.join("current.seg");
@@ -168,6 +179,7 @@ fn check_restart(cut: Cut) {
     seal(&mut FileSeal::new(previous.clone()), IMAGE, || ()).unwrap();
     acknowledge(&source, &[SEALED]);
     acknowledge(&tail, &TAIL);
+    let staging = current.with_extension("seg.tmp");
     let result: Result<(), SealError> = seal(
         &mut InterruptedSeal(FileSeal::new(current.clone()), cut),
         IMAGE,
@@ -176,15 +188,24 @@ fn check_restart(cut: Cut) {
     assert!(
         matches!(
             (cut, &result),
-            (Cut::Rename, Err(SealError::Rename(_)))
+            (Cut::Write, Err(SealError::Write(_)))
+                | (Cut::FileSync, Err(SealError::FileSync(_)))
+                | (Cut::Rename, Err(SealError::Rename(_)))
                 | (Cut::DirectorySync, Err(SealError::DirectorySync(_)))
         ),
         "{cut:?}: {result:?}"
     );
     if cut == Cut::DirectorySync {
         assert_eq!(read_segment(&current), [SEALED]);
+        assert!(!staging.exists());
     } else {
         assert!(!current.exists());
+        let expected_staging = if cut == Cut::Write {
+            &IMAGE[..5]
+        } else {
+            IMAGE
+        };
+        assert_eq!(fs::read(&staging).unwrap(), expected_staging);
     }
     assert_eq!(read_wal(&source), [SEALED]);
 
@@ -196,6 +217,7 @@ fn check_restart(cut: Cut) {
     let expected = [SEALED, SEALED, TAIL[0], TAIL[1]];
     for reopen in 1..=2 {
         assert!(!source.exists(), "reopen {reopen}");
+        assert!(!staging.exists(), "reopen {reopen}");
         let mut actual = read_segment(&previous);
         actual.extend(read_segment(&current));
         actual.extend(read_wal(&tail));
