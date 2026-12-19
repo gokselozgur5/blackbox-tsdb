@@ -1,5 +1,6 @@
 use blackbox_segment::footer::{SegmentError, SegmentView};
 use std::io::{self, Write};
+use std::{fs, path::PathBuf};
 
 /// The result of comparing the destination with the complete expected image.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,5 +90,54 @@ impl std::error::Error for SealError {
             | Self::DirectorySync(error) => Some(error),
             Self::Collision => None,
         }
+    }
+}
+
+pub struct FileSeal {
+    destination: PathBuf,
+    staging: Option<fs::File>,
+}
+
+impl FileSeal {
+    /// Use a stable destination with a `.seg` extension.
+    pub fn new(destination: PathBuf) -> Self {
+        Self {
+            destination,
+            staging: None,
+        }
+    }
+}
+
+impl SealStorage for FileSeal {
+    fn destination(&mut self, expected: &[u8]) -> io::Result<Destination> {
+        match fs::read(&self.destination) {
+            Ok(bytes) if bytes == expected => Ok(Destination::Identical),
+            Ok(_) => Ok(Destination::Different),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Destination::Missing),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn temporary(&mut self) -> io::Result<&mut dyn Write> {
+        let path = self.destination.with_extension("seg.tmp");
+        Ok(self.staging.insert(fs::File::create_new(path)?))
+    }
+
+    fn sync_file(&mut self) -> io::Result<()> {
+        let file = self.staging.as_ref().ok_or(io::ErrorKind::NotFound)?;
+        file.sync_all()
+    }
+
+    fn rename(&mut self) -> io::Result<()> {
+        let staging = self.destination.with_extension("seg.tmp");
+        fs::rename(staging, &self.destination)
+    }
+
+    fn sync_directory(&mut self) -> io::Result<()> {
+        let parent = self
+            .destination
+            .parent()
+            .ok_or(io::ErrorKind::InvalidInput)?;
+        fs::File::open(parent)?.sync_all()
     }
 }
