@@ -65,9 +65,9 @@ impl SealStorage for MemoryStorage {
     }
 
     fn temporary(&mut self) -> std::io::Result<&mut dyn std::io::Write> {
-        self.step("write")?;
+        self.steps.push("write");
         self.staged.clear();
-        Ok(&mut self.staged)
+        Ok(self)
     }
 
     fn sync_file(&mut self) -> std::io::Result<()> {
@@ -82,6 +82,22 @@ impl SealStorage for MemoryStorage {
 
     fn sync_directory(&mut self) -> std::io::Result<()> {
         self.step("directory sync")
+    }
+}
+
+impl std::io::Write for MemoryStorage {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let count = if self.fail == Some("write") {
+            bytes.len().min(5usize.saturating_sub(self.staged.len()))
+        } else {
+            bytes.len()
+        };
+        self.staged.extend_from_slice(&bytes[..count]);
+        Ok(count)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
     }
 }
 
@@ -133,6 +149,9 @@ fn preserves_the_source_at_every_failed_barrier() {
         ));
         assert_eq!(storage.steps, BARRIERS[..=index]);
         assert_eq!(storage.published.as_deref(), (index == 3).then_some(IMAGE));
+        if barrier == "write" {
+            assert_eq!(storage.staged, IMAGE[..5]);
+        }
         assert_eq!(wal, [29]);
         assert_eq!(head, [1.25]);
     }
