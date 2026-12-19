@@ -234,3 +234,44 @@ fn interrupted_publication_preserves_inputs_and_can_retry() {
     assert_eq!(fs::read(retry).unwrap(), replacement());
     assert_eq!(replay(&engine.snapshot().unwrap()), replay(&pinned));
 }
+
+#[test]
+fn rejects_reordered_and_stale_plans() {
+    let fixture = Fixture::new();
+    let engine = fixture.overlapping();
+    let pinned = engine.snapshot().unwrap();
+    let inventory = pinned.levels().unwrap();
+    let mut plan = plan_compaction(&inventory, 0, u64::MAX).unwrap().unwrap();
+    let output = fixture.0.join("output.seg");
+    plan.inputs.reverse();
+    assert!(matches!(
+        engine.compact_file(&pinned, &plan, &output, replacement()),
+        Err(PublishCompactionError::InvalidPlan)
+    ));
+    plan.inputs.reverse();
+    fixture.seal(&engine, "new.seg", 2, &[(3, 5.0)]);
+    assert!(matches!(
+        engine.compact_file(&pinned, &plan, &output, replacement()),
+        Err(PublishCompactionError::StaleSnapshot)
+    ));
+    assert!(!output.exists());
+}
+
+#[test]
+fn rejects_replacement_across_interleaved_samples_of_the_same_series() {
+    let fixture = Fixture::new();
+    let engine = Engine::new(Default::default());
+    fixture.seal(&engine, "z.seg", 0, FIRST);
+    fixture.seal(&engine, "unrelated.seg", 2, &[(2, 8.0)]);
+    fixture.seal(&engine, "a.seg", 1, SECOND);
+    let pinned = engine.snapshot().unwrap();
+    let inventory = pinned.levels().unwrap();
+    let plan = plan_compaction(&inventory, 0, u64::MAX).unwrap().unwrap();
+    let output = fixture.0.join("output.seg");
+    assert!(matches!(
+        engine.compact_file(&pinned, &plan, &output, replacement()),
+        Err(PublishCompactionError::ReplayMismatch)
+    ));
+    assert!(!output.exists());
+    assert_eq!(replay(&engine.snapshot().unwrap()), replay(&pinned));
+}
