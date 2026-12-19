@@ -17,6 +17,7 @@ impl Engine {
         Self {
             state: Mutex::new(Snapshot {
                 head: Arc::new(head),
+                sealed: Arc::default(),
             }),
             writer: Mutex::new(()),
         }

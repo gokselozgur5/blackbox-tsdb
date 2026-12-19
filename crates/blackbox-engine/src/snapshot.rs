@@ -1,5 +1,8 @@
 use crate::head::Head;
-use blackbox_segment::{footer::SegmentError, prune::PruneError};
+use blackbox_segment::{
+    blocks::SeriesId as SegmentSeries, footer::SegmentError, prune::PruneError,
+    views::IndexedSegmentView,
+};
 use blackbox_wal::{Sample, SeriesId};
 use std::sync::Arc;
 
@@ -7,6 +10,7 @@ use std::sync::Arc;
 #[derive(Clone)]
 pub struct Snapshot {
     pub(crate) head: Arc<Head>,
+    pub(crate) sealed: Arc<Vec<Arc<[u8]>>>,
 }
 
 impl Snapshot {
@@ -26,7 +30,22 @@ impl Snapshot {
         let head = self.head.samples(series);
         let start = head.partition_point(|sample| sample.t_ns < start_ns);
         let end = head.partition_point(|sample| sample.t_ns <= end_ns);
-        Ok(head[start..end].to_vec())
+        let mut result = Vec::new();
+        for image in self.sealed.iter() {
+            let segment = IndexedSegmentView::open(image).map_err(ScanError::Segment)?;
+            let samples = segment
+                .scan_series(SegmentSeries(series.0), start_ns, end_ns)
+                .map_err(ScanError::Range)?;
+            for sample in samples {
+                let sample = sample.map_err(ScanError::Segment)?;
+                result.push(Sample {
+                    t_ns: sample.t_ns,
+                    value: sample.value,
+                });
+            }
+        }
+        result.extend_from_slice(&head[start..end]);
+        Ok(result)
     }
 }
 
