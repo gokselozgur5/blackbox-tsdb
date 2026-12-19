@@ -79,3 +79,41 @@ fn selects_at_extreme_times_and_handles_inverted_queries() {
     );
     assert_eq!(directory.select(SeriesId(1), i64::MAX, i64::MIN).count(), 0);
 }
+
+#[test]
+fn rejects_invalid_extents_and_partial_entries() {
+    use blackbox_segment::directory::DirectoryError;
+
+    let valid = entry(1, 32, 0, 0);
+    for empty in [
+        DirectoryEntry { len: 0, ..valid },
+        DirectoryEntry {
+            sample_count: 0,
+            ..valid
+        },
+    ] {
+        assert_eq!(
+            BlockDirectory::new(vec![empty], 32..40),
+            Err(DirectoryError::EmptyBlock { offset: 32 })
+        );
+    }
+    for region in [33..40, 32..39] {
+        assert_eq!(
+            BlockDirectory::new(vec![valid], region),
+            Err(DirectoryError::ExtentOutsideBlockRegion { offset: 32 })
+        );
+    }
+    let offset = u32::MAX - 7;
+    assert_eq!(
+        BlockDirectory::new(vec![entry(1, offset, 0, 0)], 32..u32::MAX),
+        Err(DirectoryError::ExtentOverflow { offset })
+    );
+    assert_eq!(
+        BlockDirectory::from_bytes(&valid.to_bytes()[..31], 32..40),
+        Err(DirectoryError::InvalidByteLength)
+    );
+    assert!(BlockDirectory::from_bytes(&[], 32..32)
+        .unwrap()
+        .entries()
+        .is_empty());
+}
