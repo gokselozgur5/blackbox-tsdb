@@ -12,6 +12,8 @@ pub enum ChannelKeyError {
 }
 
 impl ChannelKey {
+    /// Preserves exact UTF-8. Names, keys, and values may be empty.
+    /// Returns an error for repeated keys, even when their values agree.
     pub fn new(name: &str, tags: &[(&str, &str)]) -> Result<Self, ChannelKeyError> {
         let name = name.to_owned();
         let mut tags: Vec<_> = tags
@@ -23,5 +25,15 @@ impl ChannelKey {
             return Err(ChannelKeyError::DuplicateTagKey);
         }
         Ok(Self { name, tags })
+    }
+
+    /// Returns the original channel name.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Returns the original tag strings in ascending key order.
+    pub fn tags(&self) -> &[(String, String)] {
+        &self.tags
     }
 }
