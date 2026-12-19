@@ -39,3 +39,26 @@ fn check_timestamp(
     }
     Ok(())
 }
+
+/// An exclusive append session for an existing sample WAL.
+pub struct WalAppender<'a, B: ?Sized> {
+    backend: &'a mut B,
+    timestamps: HashMap<SeriesId, i64>,
+    end: Option<usize>,
+}
+
+impl<'a, B: crate::AppendIo + ?Sized> WalAppender<'a, B> {
+    /// Opens a WAL with a valid header and complete, ordered sample records.
+    ///
+    /// Recover a damaged tail with the repair API before opening a session.
+    pub fn open(backend: &'a mut B) -> Result<Self, AppendError> {
+        let bytes = backend
+            .read_snapshot()
+            .map_err(|error| AppendError::Io(error.kind()))?;
+        Ok(Self {
+            backend,
+            timestamps: scan_timestamps(&bytes)?,
+            end: Some(bytes.len()),
+        })
+    }
+}
