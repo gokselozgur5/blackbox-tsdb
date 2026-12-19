@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{btree_map::Entry, BTreeMap};
 
 use blackbox_wal::SeriesId;
 
@@ -22,6 +22,23 @@ impl PostingList {
             .entry((id.0 >> 16) as u16)
             .or_default()
             .insert(id.0 as u16)
+    }
+
+    /// Removes an identifier and returns whether it was present.
+    pub fn remove(&mut self, id: SeriesId) -> bool {
+        let Entry::Occupied(mut entry) = self.containers.entry((id.0 >> 16) as u16) else {
+            return false;
+        };
+        let removed = entry.get_mut().remove(id.0 as u16);
+        if entry.get().is_empty() {
+            entry.remove();
+        }
+        removed
+    }
+
+    /// Returns whether the posting list has no identifiers.
+    pub fn is_empty(&self) -> bool {
+        self.containers.is_empty()
     }
 
     /// Iterates over identifiers in ascending order.
