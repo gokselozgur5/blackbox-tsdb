@@ -70,32 +70,40 @@ impl<'a, B: crate::AppendIo + ?Sized> WalAppender<'a, B> {
     /// separate records. A write or sync error poisons this session. A failed
     /// append may still be present on reopen if its complete frame survived.
     pub fn append(&mut self, series: SeriesId, sample: Sample) -> Result<(), AppendError> {
-        let end = self.end.ok_or(AppendError::Poisoned)?;
-        let (bytes, next_end) = self.prepare(series, sample, end)?;
-        self.persist(&bytes, next_end)?;
+        let mut bytes = Vec::new();
+        self.stage(&mut bytes, series, sample)?;
+        self.persist(&bytes)
+    }
+
+    pub(crate) fn stage(
+        &mut self,
+        batch: &mut Vec<u8>,
+        series: SeriesId,
+        sample: Sample,
+    ) -> Result<(), AppendError> {
+        let end = self.batch_end(batch)?;
+        check_timestamp(&self.timestamps, series, sample.t_ns)?;
+        let bytes = encode_sample(series, sample, end as u64).map_err(AppendError::Storage)?;
+        Self::checked_end(end, bytes.len())?;
+        batch.extend_from_slice(&bytes);
         self.timestamps.insert(series, sample.t_ns);
         Ok(())
     }
 
-    pub(crate) fn prepare(
-        &self,
-        series: SeriesId,
-        sample: Sample,
-        end: usize,
-    ) -> Result<(Vec<u8>, usize), AppendError> {
-        check_timestamp(&self.timestamps, series, sample.t_ns)?;
-        let bytes = encode_sample(series, sample, end as u64).map_err(AppendError::Storage)?;
-        let next_end = end.checked_add(bytes.len()).ok_or(AppendError::Storage(
-            StorageError::BoundsViolation {
-                offset: end as u64,
-                len: bytes.len(),
-            },
-        ))?;
-
-        Ok((bytes, next_end))
+    fn batch_end(&self, batch: &[u8]) -> Result<usize, AppendError> {
+        Self::checked_end(self.end.ok_or(AppendError::Poisoned)?, batch.len())
     }
 
-    pub(crate) fn persist(&mut self, bytes: &[u8], next_end: usize) -> Result<(), AppendError> {
+    fn checked_end(end: usize, len: usize) -> Result<usize, AppendError> {
+        end.checked_add(len)
+            .ok_or(AppendError::Storage(StorageError::BoundsViolation {
+                offset: end as u64,
+                len,
+            }))
+    }
+
+    pub(crate) fn persist(&mut self, bytes: &[u8]) -> Result<(), AppendError> {
+        let next_end = self.batch_end(bytes)?;
         self.end = None;
         let mut remaining = bytes;
         while !remaining.is_empty() {
