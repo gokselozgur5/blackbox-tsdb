@@ -2,8 +2,8 @@ use crate::{
     budget::{Budget, BudgetError, Reservation},
     head::HeadError,
 };
-use blackbox_wal::Sample;
-use std::mem::size_of;
+use blackbox_wal::{AppendIo, Sample, SeriesId, WalAppender};
+use std::{mem::size_of, sync::Arc};
 
 #[derive(Default)]
 pub(crate) struct SeriesBuffer {
@@ -12,11 +12,29 @@ pub(crate) struct SeriesBuffer {
 }
 
 impl SeriesBuffer {
-    pub(crate) fn allocate(
+    pub(crate) fn append<B: AppendIo + ?Sized>(
+        buffer: &mut Arc<Self>,
         budget: &Budget,
         capacity: usize,
-        previous: &[Sample],
-    ) -> Result<Self, HeadError> {
+        wal: &mut WalAppender<'_, B>,
+        series: SeriesId,
+        sample: Sample,
+    ) -> Result<(), HeadError> {
+        if let Some(unique) = Arc::get_mut(buffer) {
+            if unique.samples.len() < unique.samples.capacity() {
+                wal.append(series, sample).map_err(HeadError::Wal)?;
+                unique.samples.push(sample);
+                return Ok(());
+            }
+        }
+        let mut next = Self::allocate(budget, capacity, &buffer.samples)?;
+        wal.append(series, sample).map_err(HeadError::Wal)?;
+        next.samples.push(sample);
+        *buffer = Arc::new(next);
+        Ok(())
+    }
+
+    fn allocate(budget: &Budget, capacity: usize, previous: &[Sample]) -> Result<Self, HeadError> {
         let bytes = capacity
             .checked_mul(size_of::<Sample>())
             .ok_or(HeadError::Budget(BudgetError::SizeOverflow))?;
@@ -25,6 +43,9 @@ impl SeriesBuffer {
         samples
             .try_reserve_exact(capacity)
             .map_err(|_| HeadError::AllocationFailed)?;
+        if samples.capacity() != capacity {
+            return Err(HeadError::AllocationFailed);
+        }
         samples.extend_from_slice(previous);
         Ok(Self {
             samples,
