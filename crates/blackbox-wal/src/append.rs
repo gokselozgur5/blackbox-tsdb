@@ -72,9 +72,10 @@ impl<'a, B: crate::AppendIo + ?Sized> WalAppender<'a, B> {
     /// separate records. A write or sync error poisons this session. A failed
     /// append may still be present on reopen if its complete frame survived.
     pub fn append(&mut self, series: SeriesId, sample: Sample) -> Result<(), AppendError> {
-        let mut bytes = Vec::new();
-        self.stage(&mut bytes, series, sample)?;
-        self.persist(&bytes)
+        let bytes = self.prepare_sample(&[], series, sample)?;
+        self.persist(&bytes)?;
+        self.timestamps.insert(series, sample.t_ns);
+        Ok(())
     }
 
     pub(crate) fn stage(
@@ -83,13 +84,23 @@ impl<'a, B: crate::AppendIo + ?Sized> WalAppender<'a, B> {
         series: SeriesId,
         sample: Sample,
     ) -> Result<(), AppendError> {
+        let bytes = self.prepare_sample(batch, series, sample)?;
+        batch.extend_from_slice(&bytes);
+        self.timestamps.insert(series, sample.t_ns);
+        Ok(())
+    }
+
+    fn prepare_sample(
+        &self,
+        batch: &[u8],
+        series: SeriesId,
+        sample: Sample,
+    ) -> Result<Vec<u8>, AppendError> {
         let end = self.batch_end(batch)?;
         check_timestamp(&self.timestamps, series, sample.t_ns)?;
         let bytes = encode_sample(series, sample, end as u64).map_err(AppendError::Storage)?;
         Self::checked_end(end, bytes.len())?;
-        batch.extend_from_slice(&bytes);
-        self.timestamps.insert(series, sample.t_ns);
-        Ok(())
+        Ok(bytes)
     }
 
     pub(crate) fn durable_end(&self) -> usize {
