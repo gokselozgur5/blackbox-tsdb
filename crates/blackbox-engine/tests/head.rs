@@ -48,3 +48,30 @@ fn interleaved_writes_advance_independent_frontiers() {
     assert_eq!(head.samples(A), [sample(10), sample(i64::MAX)]);
     assert_eq!(head.samples(B), [sample(i64::MIN), sample(-1), sample(-1)]);
 }
+
+#[test]
+fn reversal_is_invisible_to_head_and_wal() {
+    use blackbox_engine::head::HeadError;
+    use blackbox_wal::{encode_sample, AppendError, StorageError};
+
+    let mut expected = HEADER.encode().to_vec();
+    expected.extend(encode_sample(A, sample(10), expected.len() as u64).unwrap());
+    let mut backend = MemoryWal(HEADER.encode().to_vec());
+    let mut head = Head::new(1, 2);
+    {
+        let mut wal = WalAppender::open(&mut backend).unwrap();
+        head.append(&mut wal, A, sample(10)).unwrap();
+        assert_eq!(
+            head.append(&mut wal, A, sample(9)),
+            Err(HeadError::Wal(AppendError::Storage(
+                StorageError::OutOfOrderTimestamp {
+                    series: A,
+                    prev_ns: 10,
+                    got_ns: 9,
+                },
+            )))
+        );
+    }
+    assert_eq!(head.samples(A), [sample(10)]);
+    assert_eq!(backend.0, expected);
+}
