@@ -119,3 +119,27 @@ impl<B: ?Sized> RepairPlan<'_, B> {
         self.scan
     }
 }
+
+impl<B: crate::RepairIo + ?Sized> RepairPlan<'_, B> {
+    /// Revalidates the source, applies any truncation, and returns the recovered WAL.
+    ///
+    /// A sync or readback error can occur after truncation has taken effect.
+    pub fn apply(self) -> Result<Vec<u8>, RepairError> {
+        let current = self.backend.read_snapshot()?;
+        if current != self.snapshot {
+            return Err(RepairError::StalePlan);
+        }
+        if self.scan.action == RecoveryAction::Keep {
+            return Ok(current);
+        }
+        drop(current);
+
+        self.backend.truncate(self.scan.valid_prefix)?;
+        self.backend.sync()?;
+        let reopened = self.backend.read_snapshot()?;
+        if reopened != self.snapshot[..self.scan.valid_prefix as usize] {
+            return Err(RepairError::UnexpectedReopenedWal);
+        }
+        Ok(reopened)
+    }
+}
