@@ -3,6 +3,7 @@
 use crate::blocks::crc32c;
 
 const HEADER_LEN: usize = 32;
+const FOOTER_LEN: usize = 16;
 /// The checksum-verified metadata at the start of a segment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SegmentHeader {
@@ -17,6 +18,9 @@ pub struct SegmentHeader {
 pub enum SegmentError {
     InvalidLength,
     InvalidHeaderMagic,
+    InvalidFooterMagic,
+    InvalidDirectoryOffset,
+    DirectoryChecksumMismatch,
     UnsupportedVersion(u16),
     HeaderChecksumMismatch,
     InvertedTimeBounds,
@@ -27,6 +31,9 @@ impl std::fmt::Display for SegmentError {
         match self {
             Self::InvalidLength => f.write_str("invalid segment length"),
             Self::InvalidHeaderMagic => f.write_str("invalid segment header magic"),
+            Self::InvalidFooterMagic => f.write_str("invalid segment footer magic"),
+            Self::InvalidDirectoryOffset => f.write_str("invalid segment directory offset"),
+            Self::DirectoryChecksumMismatch => f.write_str("segment directory CRC mismatch"),
             Self::UnsupportedVersion(version) => write!(f, "unsupported segment version {version}"),
             Self::HeaderChecksumMismatch => f.write_str("segment header CRC mismatch"),
             Self::InvertedTimeBounds => f.write_str("inverted segment time bounds"),
@@ -62,5 +69,38 @@ impl SegmentHeader {
             max_t_ns,
             block_count: u32::from_le_bytes(bytes[24..28].try_into().unwrap()),
         })
+    }
+}
+
+/// The checked directory location stored at the end of a segment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SegmentFooter {
+    pub index_offset: u32,
+}
+
+impl SegmentFooter {
+    /// Validate the footer and the CRC-32C of the directory bytes it identifies.
+    pub fn parse(image: &[u8]) -> Result<Self, SegmentError> {
+        let footer_start = image
+            .len()
+            .checked_sub(FOOTER_LEN)
+            .filter(|&start| start >= HEADER_LEN)
+            .ok_or(SegmentError::InvalidLength)?;
+        let bytes = &image[footer_start..];
+        if &bytes[12..] != b"GESB" {
+            return Err(SegmentError::InvalidFooterMagic);
+        }
+        let offset = u64::from_le_bytes(bytes[..8].try_into().unwrap());
+        let index_offset =
+            u32::try_from(offset).map_err(|_| SegmentError::InvalidDirectoryOffset)?;
+        let start = index_offset as usize;
+        if !(HEADER_LEN..=footer_start).contains(&start) {
+            return Err(SegmentError::InvalidDirectoryOffset);
+        }
+        let stored = u32::from_le_bytes(bytes[8..12].try_into().unwrap());
+        if crc32c(&image[start..footer_start]) != stored {
+            return Err(SegmentError::DirectoryChecksumMismatch);
+        }
+        Ok(Self { index_offset })
     }
 }
