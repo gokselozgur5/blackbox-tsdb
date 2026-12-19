@@ -1,11 +1,13 @@
 use blackbox_wal::{
-    decode_sample, AppendIo, RepairIo, Sample, SeriesId, WalGroup, WalHeader, WAL_HEADER_LEN,
+    decode_sample, AppendError, AppendIo, GroupError, RepairIo, Sample, SeriesId, WalGroup,
+    WalHeader, WAL_HEADER_LEN,
 };
 use std::io;
 
 struct MemoryWal {
     bytes: Vec<u8>,
     syncs: usize,
+    fail_sync_at: Option<usize>,
 }
 
 impl RepairIo for MemoryWal {
@@ -20,6 +22,9 @@ impl RepairIo for MemoryWal {
 
     fn sync(&mut self) -> io::Result<()> {
         self.syncs += 1;
+        if self.fail_sync_at == Some(self.syncs) {
+            return Err(io::ErrorKind::Other.into());
+        }
         Ok(())
     }
 }
@@ -38,7 +43,11 @@ fn new_wal() -> MemoryWal {
     }
     .encode()
     .to_vec();
-    MemoryWal { bytes, syncs: 0 }
+    MemoryWal {
+        bytes,
+        syncs: 0,
+        fail_sync_at: None,
+    }
 }
 
 fn open(wal: &mut MemoryWal) -> WalGroup<'_, MemoryWal> {
@@ -89,4 +98,38 @@ fn close_before_deadline_persists_every_acknowledged_sample() {
         offset += size;
     }
     assert_eq!(offset, end);
+}
+
+#[test]
+fn close_reports_final_and_prior_sync_failures_and_seals_the_writer() {
+    let series = SeriesId(7);
+    let sample = Sample {
+        t_ns: 1,
+        value: 2.0,
+    };
+    let failure = GroupError::Append(AppendError::Io(io::ErrorKind::Other).into());
+    for fail_before_close in [false, true] {
+        let mut wal = new_wal();
+        let prefix = wal.bytes.clone();
+        wal.fail_sync_at = Some(1);
+        let mut group = open(&mut wal);
+        let first = group.enqueue(1, series, sample).unwrap();
+        let second = group.enqueue(1, series, sample).unwrap();
+        if fail_before_close {
+            assert_eq!(group.flush(), Err(failure.clone()));
+        }
+        assert_eq!(group.close(), Err(failure.clone()));
+        assert_eq!(group.close(), Err(failure.clone()));
+        assert_eq!(first.outcome(), Some(&Err(failure.clone())));
+        assert_eq!(second.outcome(), Some(&Err(failure.clone())));
+        assert_eq!(group.durable_end(), prefix.len());
+        assert_eq!(group.deadline(), None);
+        assert_eq!(
+            group.enqueue(0, series, sample).unwrap_err(),
+            GroupError::Closed
+        );
+        drop(group);
+        assert_eq!(wal.syncs, 1);
+        assert!(wal.bytes.starts_with(&prefix));
+    }
 }
