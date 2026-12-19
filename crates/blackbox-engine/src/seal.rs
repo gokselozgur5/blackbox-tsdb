@@ -116,6 +116,14 @@ impl FileSeal {
             staging: None,
         }
     }
+
+    fn discard_staging(&mut self) -> io::Result<()> {
+        self.staging = None;
+        match fs::remove_file(self.destination.with_extension("seg.tmp")) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            result => result,
+        }
+    }
 }
 
 impl SealStorage for FileSeal {
@@ -129,6 +137,8 @@ impl SealStorage for FileSeal {
         match fs::symlink_metadata(&self.destination) {
             Ok(metadata) if metadata.is_file() && metadata.len() == expected.len() as u64 => {
                 if fs::read(&self.destination)? == expected {
+                    // A complete published image makes its reserved staging file redundant.
+                    self.discard_staging()?;
                     Ok(Destination::Identical)
                 } else {
                     Ok(Destination::Different)
@@ -142,12 +152,7 @@ impl SealStorage for FileSeal {
 
     fn temporary(&mut self) -> io::Result<&mut dyn Write> {
         let path = self.destination.with_extension("seg.tmp");
-        self.staging = None;
-        match fs::remove_file(&path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error),
-        }
+        self.discard_staging()?;
         Ok(self.staging.insert(fs::File::create_new(path)?))
     }
 
