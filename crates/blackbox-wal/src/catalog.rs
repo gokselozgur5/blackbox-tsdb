@@ -63,6 +63,7 @@ pub struct SeriesCatalog<'a, B: ?Sized> {
     backend: &'a mut B,
     registry: crate::SeriesRegistry,
     end: u64,
+    poisoned: bool,
 }
 
 impl<'a, B: crate::AppendIo + ?Sized> SeriesCatalog<'a, B> {
@@ -88,11 +89,47 @@ impl<'a, B: crate::AppendIo + ?Sized> SeriesCatalog<'a, B> {
             backend,
             registry,
             end: end as u64,
+            poisoned: false,
         })
     }
 
     /// Looks up a registration already made durable.
     pub fn get(&self, key: &crate::ChannelKey) -> Option<SeriesId> {
         self.registry.get(key)
+    }
+
+    /// Registers a key and returns its ID after the new record has synced.
+    ///
+    /// A failed write or sync blocks further registration until reopen. A
+    /// complete record may be recovered even when its registration returned
+    /// an error. Previously committed mappings remain available through lookup.
+    pub fn register(&mut self, key: crate::ChannelKey) -> Result<SeriesId, CatalogError> {
+        if self.poisoned {
+            return Err(CatalogError::Poisoned);
+        }
+        if let Some(id) = self.get(&key) {
+            return Ok(id);
+        }
+        let id = self
+            .registry
+            .next_id()
+            .map_err(|_| CatalogError::Exhausted)?;
+        let bytes = crate::catalog_record::encode(id, &key, self.end)?;
+        let end = self
+            .end
+            .checked_add(bytes.len() as u64)
+            .ok_or(CatalogError::Frame(StorageError::BoundsViolation {
+                offset: self.end,
+                len: bytes.len(),
+            }))?;
+
+        if let Err(error) = persist(self.backend, &bytes) {
+            self.poisoned = true;
+            return Err(error.into());
+        }
+        self.end = end;
+        self.registry
+            .register(key)
+            .map_err(|_| CatalogError::Exhausted)
     }
 }
