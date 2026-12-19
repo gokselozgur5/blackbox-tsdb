@@ -48,6 +48,18 @@ fn proposes_truncation_for_a_terminal_checksum_mismatch() {
 }
 
 #[test]
+fn distinguishes_incomplete_and_checksum_damaged_final_frames() {
+    let mut bytes = [HEADER.as_slice(), &A, &B].concat();
+    let incomplete = scan_recovery(&bytes[..67]).unwrap();
+    bytes[67] ^= 1;
+    let damaged = scan_recovery(&bytes).unwrap();
+
+    assert_eq!(incomplete.valid_prefix, 42);
+    assert_eq!(damaged.valid_prefix, 42);
+    assert_ne!(incomplete.action, damaged.action);
+}
+
+#[test]
 fn refuses_checksum_damage_before_verified_downstream_data() {
     let mut bytes = [HEADER.as_slice(), &A, &B].concat();
     bytes[41] ^= 1;
