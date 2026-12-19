@@ -59,8 +59,8 @@ pub enum ScanError {
 impl std::fmt::Display for ScanError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Range(error) => error.fmt(f),
-            Self::Segment(error) => error.fmt(f),
+            Self::Range(error) => std::fmt::Display::fmt(error, f),
+            Self::Segment(error) => std::fmt::Display::fmt(error, f),
         }
     }
 }
