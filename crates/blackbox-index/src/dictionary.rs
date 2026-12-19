@@ -1,6 +1,7 @@
 use blackbox_wal::ChannelKey;
 use std::collections::{HashMap, HashSet};
 
+/// A zero-based identifier scoped to a single dictionary and its saved images.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct StringId(pub u32);
 
@@ -20,6 +21,7 @@ pub enum DictionaryError {
     DuplicateTagKey(StringId),
 }
 
+/// An append-only mapping from exact UTF-8 strings to stable identifiers.
 #[derive(Debug, Default)]
 pub struct TagDictionary {
     pub(crate) strings: Vec<String>,

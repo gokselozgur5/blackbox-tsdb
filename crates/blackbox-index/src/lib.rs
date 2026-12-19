@@ -2,12 +2,9 @@
 #![forbid(unsafe_code)]
 
 mod dictionary;
-pub use dictionary::{DictionaryError, StringId, TagDictionary, TagRef};
-
 mod format;
-
-pub use format::FormatError;
-
 mod persist;
 
+pub use dictionary::{DictionaryError, StringId, TagDictionary, TagRef};
+pub use format::FormatError;
 pub use persist::PersistenceError;
