@@ -1,4 +1,4 @@
-use crate::StorageError;
+use crate::{BitReader, SliceBitReader, StorageError};
 
 /// An error returned when a Gorilla XOR record cannot be decoded.
 #[derive(Debug, PartialEq, Eq)]
@@ -44,9 +44,9 @@ impl std::error::Error for UnwindowError {
 /// A decoder for raw binary64 bits written by [`crate::XorEncoder`].
 #[derive(Debug)]
 pub struct XorDecoder<'a> {
-    reader: crate::SliceBitReader<'a>,
+    reader: SliceBitReader<'a>,
     previous: Option<u64>,
-    window: Option<(u8, u8)>,
+    window: Option<(u8, u8)>, // Payload width and trailing zero count.
 }
 
 impl<'a> XorDecoder<'a> {
@@ -56,9 +56,51 @@ impl<'a> XorDecoder<'a> {
     /// Returns a bounds error if the slice cannot hold the specified bits.
     pub fn new(bytes: &'a [u8], valid_bits: usize) -> Result<Self, StorageError> {
         Ok(Self {
-            reader: crate::SliceBitReader::new(bytes, valid_bits)?,
+            reader: SliceBitReader::new(bytes, valid_bits)?,
             previous: None,
             window: None,
         })
+    }
+
+    /// Decode the next raw value, returning `None` at the logical end.
+    ///
+    /// # Errors
+    /// A truncated record, undefined reused window, or invalid window width
+    /// returns an error and preserves the decoder state.
+    pub fn next_bits(&mut self) -> Result<Option<u64>, UnwindowError> {
+        if self.reader.remaining_bits() == 0 {
+            return Ok(None);
+        }
+
+        let mut reader = self.reader.clone();
+        let mut window = self.window;
+        let bits = match self.previous {
+            None => reader.read_bits(64)?,
+            Some(previous) if !reader.read_bit()? => previous,
+            Some(previous) => {
+                let (width, trailing) = if reader.read_bit()? {
+                    let leading = reader.read_bits(5)? as u8;
+                    let encoded_width = reader.read_bits(6)? as u8;
+                    let width = if encoded_width == 0 {
+                        64
+                    } else {
+                        encoded_width
+                    };
+                    let trailing = 64u8
+                        .checked_sub(leading + width)
+                        .ok_or(UnwindowError::InvalidWindow { leading, width })?;
+                    window = Some((width, trailing));
+                    (width, trailing)
+                } else {
+                    window.ok_or(UnwindowError::MissingWindow)?
+                };
+                previous ^ (reader.read_bits(width)? << trailing)
+            }
+        };
+
+        self.reader = reader;
+        self.previous = Some(bits);
+        self.window = window;
+        Ok(Some(bits))
     }
 }
