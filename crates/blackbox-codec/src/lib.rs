@@ -35,3 +35,6 @@ pub use window::XorEncoder;
 
 mod undelta;
 pub use undelta::{DeltaDecoder, UndeltaError};
+
+mod unwindow;
+pub use unwindow::UnwindowError;
