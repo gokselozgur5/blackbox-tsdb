@@ -237,3 +237,29 @@ fn rejects_regression_without_io_before_and_after_reopen() {
     assert_eq!(wal.bytes, prefix);
     assert!(wal.events.is_empty());
 }
+
+#[test]
+fn open_rejects_a_wal_with_a_historical_timestamp_regression() {
+    use blackbox_wal::{encode_sample, StorageError};
+
+    let mut wal = MemoryWal::new();
+    let earlier = Sample {
+        t_ns: SAMPLE.t_ns - 1,
+        ..SAMPLE
+    };
+    for sample in [SAMPLE, earlier] {
+        let frame = encode_sample(SERIES, sample, wal.bytes.len() as u64).unwrap();
+        wal.bytes.extend_from_slice(&frame);
+    }
+    let original = wal.bytes.clone();
+    assert!(matches!(
+        WalAppender::open(&mut wal),
+        Err(AppendError::Storage(StorageError::OutOfOrderTimestamp {
+            series: SERIES,
+            prev_ns: 42,
+            got_ns: 41,
+        }))
+    ));
+    assert_eq!(wal.bytes, original);
+    assert!(wal.events.is_empty());
+}
