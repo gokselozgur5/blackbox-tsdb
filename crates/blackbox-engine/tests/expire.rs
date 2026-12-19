@@ -71,3 +71,36 @@ impl Fixture {
             .unwrap();
     }
 }
+
+#[test]
+fn publishes_reduced_view_while_an_older_snapshot_pins_the_file() {
+    use blackbox_engine::{engine::Engine, retention::RetentionPolicy};
+
+    let fixture = Fixture::new("pinned");
+    let engine = Engine::new(Default::default());
+    let path = fixture.0.join("old.seg");
+    fixture.append(&engine, SAMPLE);
+    engine.seal_file(&path, IMAGE.to_vec()).unwrap();
+    let tail = Sample { t_ns: 30, ..SAMPLE };
+    fixture.append(&engine, tail);
+    let pinned = engine.snapshot().unwrap();
+    let age = RetentionPolicy {
+        max_age_ns: Some(1),
+        max_bytes: None,
+    };
+
+    assert_eq!(engine.expire(age, 30).unwrap(), 0);
+    assert_eq!(engine.expire(age, 31).unwrap(), 1);
+    assert_eq!(pinned.scan(SERIES, 29, 30).unwrap(), [SAMPLE, tail]);
+    assert_eq!(
+        engine.snapshot().unwrap().scan(SERIES, 29, 30).unwrap(),
+        [tail]
+    );
+    assert_eq!(engine.expire(age, 31).unwrap(), 0);
+    engine.retry_retired().unwrap();
+    assert_eq!(fs::read(&path).unwrap(), IMAGE);
+
+    drop(pinned);
+    engine.retry_retired().unwrap();
+    assert!(!path.exists());
+}
