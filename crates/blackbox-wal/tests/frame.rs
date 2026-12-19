@@ -1,4 +1,4 @@
-use blackbox_wal::{decode_sample, encode_sample, Sample, SeriesId};
+use blackbox_wal::{decode_sample, encode_sample, Sample, SeriesId, StorageError, WalFrame};
 
 const FRAME_A: [u8; 26] = [
     0x78, 0x00, 0x67, 0x9b, 0x08, 0x00, 0x07, 0x00, 0x00, 0x00, 0x2a, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -38,4 +38,42 @@ fn sample_round_trip_preserves_distinct_nan_bits() {
         let (_, decoded, _) = decode_sample(&bytes, 16).unwrap();
         assert_eq!(decoded.value.to_bits(), bits);
     }
+}
+
+#[test]
+fn truncated_frames_report_the_required_range() {
+    for len in 0..FRAME_A.len() {
+        let required = if len < 18 { 18 } else { 26 };
+        assert_eq!(
+            WalFrame::decode(&FRAME_A[..len], 42),
+            Err(StorageError::BoundsViolation {
+                offset: 42,
+                len: required,
+            }),
+        );
+    }
+}
+
+#[test]
+fn raw_payload_length_is_bounded_by_u16() {
+    let max = usize::from(u16::MAX);
+    let payload = vec![0xab; max + 1];
+    let frame = WalFrame {
+        series: SeriesId(7),
+        t_ns: -42,
+        payload: &payload,
+    };
+    assert_eq!(
+        frame.encode(42),
+        Err(StorageError::BoundsViolation {
+            offset: 42,
+            len: max + 1
+        }),
+    );
+    let frame = WalFrame {
+        payload: &payload[..max],
+        ..frame
+    };
+    let bytes = frame.encode(42).unwrap();
+    assert_eq!(WalFrame::decode(&bytes, 42), Ok((frame, 18 + max)));
 }
