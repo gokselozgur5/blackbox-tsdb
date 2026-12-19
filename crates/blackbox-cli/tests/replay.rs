@@ -191,3 +191,44 @@ pub fn generation_input(generation: i64, channels: u32) -> Vec<(SeriesId, Sample
     }
     input
 }
+
+#[test]
+fn replay_is_stable_across_rotation_and_expiry() -> Result<(), Box<dyn Error>> {
+    use blackbox_engine::retention::RetentionPolicy;
+
+    let fixture = Fixture::create()?;
+    let engine = Engine::new(Default::default());
+    let channels = 4;
+    let oldest = generation_input(0, channels);
+    let newer = generation_input(1, channels);
+    let tail = generation_input(2, channels);
+    let old_path = fixture.0.join("old.seg");
+    fixture.ingest(&engine, 0, &oldest)?;
+    let before_rotation = engine.snapshot()?;
+    engine.seal_file(&old_path, segment_image(&oldest)?)?;
+    assert_replay(&before_rotation, channels, &oldest, "pinned head")?;
+    assert_replay(&engine.snapshot()?, channels, &oldest, "published head")?;
+
+    fixture.ingest(&engine, 1, &newer)?;
+    engine.seal_file(&fixture.0.join("new.seg"), segment_image(&newer)?)?;
+    fixture.ingest(&engine, 2, &tail)?;
+    let before_expiry = engine.snapshot()?;
+    let retained = [newer, tail].concat();
+    let all = [oldest, retained.clone()].concat();
+    let policy = RetentionPolicy {
+        max_age_ns: Some(1),
+        max_bytes: None,
+    };
+    assert_eq!(engine.expire(policy, 2)?, 0, "inclusive age boundary");
+    assert_replay(&before_expiry, channels, &all, "before expiry")?;
+    assert_eq!(engine.expire(policy, 3)?, 1);
+    assert_replay(&engine.snapshot()?, channels, &retained, "after expiry")?;
+    engine.retry_retired()?;
+    assert!(old_path.try_exists()?);
+    assert_replay(&before_expiry, channels, &all, "pinned before expiry")?;
+    drop(before_expiry);
+    engine.retry_retired()?;
+    assert!(!old_path.try_exists()?);
+    assert_replay(&engine.snapshot()?, channels, &retained, "after unlink")?;
+    Ok(())
+}
