@@ -51,3 +51,13 @@ fn empty_and_non_normalized_strings_are_preserved() {
     assert_eq!(composed.tags()[0].1, " Ω\0 ");
     assert_ne!(composed, decomposed);
 }
+
+#[test]
+fn rejects_nonadjacent_repeated_keys() {
+    let tags = [("a", "first"), ("b", "middle"), ("a", "last")];
+
+    assert_eq!(
+        ChannelKey::new("imu", &tags),
+        Err(ChannelKeyError::DuplicateTagKey)
+    );
+}
