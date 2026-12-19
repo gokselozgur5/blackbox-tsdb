@@ -213,6 +213,7 @@ fn stalled_publication_keeps_the_source_reserved_until_readers_release_it() {
     let capacity = size_of::<Sample>();
     let limit = capacity + IMAGE.len();
     let mut contender = Head::with_buffer_limit(1, 1, limit);
+    let observer = contender.clone();
     let engine = Engine::new(contender.clone());
     let series = SeriesId(3);
     let mut source = MemoryWal::default();
@@ -225,14 +226,21 @@ fn stalled_publication_keeps_the_source_reserved_until_readers_release_it() {
     let mut pinned = None;
     let mut fail = true;
     let sync = || {
-        pinned = Some(engine.snapshot().unwrap());
-        for _ in 0..2 {
-            assert_eq!(
-                contender.append(&mut wal, series, SAMPLE),
-                Err(HeadError::Budget(BudgetError::LimitExceeded))
-            );
-            assert_eq!(contender.reserved_buffer_bytes(), limit);
-        }
+        std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    pinned = Some(engine.snapshot().unwrap());
+                    for _ in 0..2 {
+                        assert_eq!(
+                            contender.append(&mut wal, series, SAMPLE),
+                            Err(HeadError::Budget(BudgetError::LimitExceeded))
+                        );
+                        assert_eq!(contender.reserved_buffer_bytes(), limit);
+                    }
+                })
+                .join()
+                .unwrap();
+        });
         if std::mem::take(&mut fail) {
             return Err(io::Error::other("directory sync failed"));
         }
@@ -243,7 +251,7 @@ fn stalled_publication_keeps_the_source_reserved_until_readers_release_it() {
         engine.seal(&mut storage, IMAGE.to_vec()),
         Err(EngineError::Seal(SealError::DirectorySync(_)))
     ));
-    assert_eq!(contender.reserved_buffer_bytes(), capacity);
+    assert_eq!(observer.reserved_buffer_bytes(), capacity);
     assert_eq!(
         engine.snapshot().unwrap().scan(series, 29, 29).unwrap(),
         [SAMPLE]
@@ -251,6 +259,10 @@ fn stalled_publication_keeps_the_source_reserved_until_readers_release_it() {
     engine.seal(&mut storage, IMAGE.to_vec()).unwrap();
 
     assert_eq!(storage.2, 2);
+    assert_eq!(
+        engine.snapshot().unwrap().scan(series, 29, 29).unwrap(),
+        [SAMPLE]
+    );
     let pinned = pinned.unwrap();
     assert_eq!(pinned.scan(series, 29, 29).unwrap(), [SAMPLE]);
     assert_eq!(contender.reserved_buffer_bytes(), capacity);
