@@ -100,3 +100,51 @@ fn replace_segments(
     snapshot.sealed = Arc::new(retained);
     (snapshot, retired)
 }
+
+impl super::Engine {
+    /// Publish a caller-encoded replacement for a plan from the pinned snapshot.
+    ///
+    /// The storage must exclusively own its stable filesystem destination and
+    /// staging path under the same rules as [Self::seal_file]. Both paths must
+    /// start absent. After an interruption leaves either path present, retry
+    /// with a fresh destination. Inputs remain readable until publication and
+    /// stay on disk until all older snapshots release them and cleanup runs.
+    pub fn compact_with(
+        &self,
+        basis: &Snapshot,
+        plan: &CompactionPlan<'_>,
+        storage: &mut impl crate::seal::SealStorage,
+        image: Vec<u8>,
+    ) -> Result<(), Error> {
+        use crate::{
+            seal::{seal, SealError},
+            snapshot::PublishedSegment,
+        };
+        use std::{io::ErrorKind, sync::Arc};
+
+        let mut pending = self.writer.lock().map_err(|_| Error::Poisoned)?;
+        let current = self.snapshot().map_err(|_| Error::Poisoned)?;
+        if !Arc::ptr_eq(&basis.sealed, &current.sealed) {
+            return Err(Error::StaleSnapshot);
+        }
+        let (slot, selected) = current.compaction_slot(plan, &image)?;
+        let path = storage
+            .destination_path()
+            .filter(|path| path.extension().is_some_and(|ext| ext == "seg"))
+            .ok_or_else(|| Error::Storage(SealError::Inspect(ErrorKind::InvalidInput.into())))?;
+        let path = super::canonical_destination(path)
+            .map_err(|error| Error::Storage(SealError::Inspect(error)))?;
+        fresh_destination(&path, &current, &pending)?;
+        let output = Arc::new(PublishedSegment {
+            level: plan.destination_level,
+            image,
+            path: Some(path),
+            storage_path: None,
+        });
+        let (next, retired) = replace_segments(current, slot, selected, Arc::clone(&output));
+        seal(storage, &output.image, || ()).map_err(Error::Storage)?;
+        *self.state.lock().map_err(|_| Error::Poisoned)? = next;
+        pending.extend(retired);
+        Ok(())
+    }
+}
