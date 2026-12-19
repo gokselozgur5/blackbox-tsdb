@@ -1,7 +1,7 @@
 //! Validation for the immutable segment layout.
 
 use crate::blocks::{crc32c, validate_block};
-use crate::directory::{BlockDirectory, ENTRY_LEN};
+use crate::directory::{BlockDirectory, DirectoryEntry, ENTRY_LEN};
 
 const HEADER_LEN: usize = 32;
 const FOOTER_LEN: usize = 16;
@@ -190,6 +190,19 @@ impl<'a> SegmentView<'a> {
             image,
             header,
             directory,
+        })
+    }
+
+    /// Validated segment metadata.
+    pub fn header(&self) -> SegmentHeader {
+        self.header
+    }
+
+    /// Borrow the checked block bytes in directory order.
+    pub fn blocks(&self) -> impl Iterator<Item = (&DirectoryEntry, &'a [u8])> {
+        self.directory.entries().iter().map(|entry| {
+            let start = entry.offset as usize;
+            (entry, &self.image[start..start + entry.len as usize])
         })
     }
 
