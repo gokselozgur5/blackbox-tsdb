@@ -63,3 +63,31 @@ pub fn seal<T>(
     storage.sync_directory().map_err(SealError::DirectorySync)?;
     Ok(retire_source())
 }
+
+impl std::fmt::Display for SealError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidImage(error) => write!(f, "invalid segment image: {error}"),
+            Self::Inspect(error) => write!(f, "inspect segment destination: {error}"),
+            Self::Collision => f.write_str("segment destination contains different bytes"),
+            Self::Write(error) => write!(f, "write temporary segment: {error}"),
+            Self::FileSync(error) => write!(f, "sync temporary segment: {error}"),
+            Self::Rename(error) => write!(f, "rename temporary segment: {error}"),
+            Self::DirectorySync(error) => write!(f, "sync segment directory: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for SealError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::InvalidImage(error) => Some(error),
+            Self::Inspect(error)
+            | Self::Write(error)
+            | Self::FileSync(error)
+            | Self::Rename(error)
+            | Self::DirectorySync(error) => Some(error),
+            Self::Collision => None,
+        }
+    }
+}
