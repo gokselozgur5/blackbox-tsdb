@@ -61,3 +61,53 @@ impl std::error::Error for BlockError {
         }
     }
 }
+
+const HEADER_LEN: usize = 16;
+const STREAM_PREFIX_LEN: usize = 4;
+fn crc32c(bytes: &[u8]) -> u32 {
+    let mut crc = u32::MAX;
+    for &byte in bytes {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            crc = (crc >> 1) ^ (0x82f6_3b78 & 0u32.wrapping_sub(crc & 1));
+        }
+    }
+    !crc
+}
+
+/// The framing fields of a complete, checksum-verified block.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BlockHeader {
+    pub series_id: SeriesId,
+    pub sample_count: u32,
+    pub bit_len: u32,
+}
+
+impl BlockHeader {
+    /// Validate the envelope of a single block, excluding stream contents.
+    pub fn parse(block: &[u8]) -> Result<Self, BlockError> {
+        let header = block.get(..HEADER_LEN).ok_or(BlockError::InvalidLength)?;
+        let [stored, id, count, bit_len] = [0, 4, 8, 12].map(|offset| read_u32(header, offset));
+        let count_after_first = u64::from(count.checked_sub(1).ok_or(BlockError::EmptyBlock)?);
+        let fixed_bits = (STREAM_PREFIX_LEN as u64 + 16) * 8;
+        if block.len() != HEADER_LEN + (bit_len as usize).div_ceil(8)
+            || u64::from(bit_len) < fixed_bits + count_after_first * 2
+            || u64::from(bit_len) > fixed_bits + count_after_first * 145 + 7
+        {
+            return Err(BlockError::InvalidLength);
+        }
+        let computed = crc32c(&block[4..]);
+        if stored != computed {
+            return Err(BlockError::ChecksumMismatch { stored, computed });
+        }
+        Ok(Self {
+            series_id: SeriesId(id),
+            sample_count: count,
+            bit_len,
+        })
+    }
+}
+
+fn read_u32(bytes: &[u8], offset: usize) -> u32 {
+    u32::from_le_bytes(*bytes[offset..].first_chunk().unwrap())
+}
