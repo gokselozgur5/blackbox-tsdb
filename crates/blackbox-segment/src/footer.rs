@@ -1,6 +1,6 @@
 //! Validation for the immutable segment layout.
 
-use crate::blocks::crc32c;
+use crate::blocks::{crc32c, validate_block};
 use crate::directory::{BlockDirectory, ENTRY_LEN};
 
 const HEADER_LEN: usize = 32;
@@ -150,4 +150,51 @@ fn read_directory(image: &[u8], block_count: u32) -> Result<BlockDirectory, Segm
         return Err(SegmentError::BlockRegionHasGaps);
     }
     Ok(directory)
+}
+
+/// A checked index and header for a borrowed immutable segment.
+#[derive(Debug)]
+pub struct SegmentView<'a> {
+    image: &'a [u8],
+    header: SegmentHeader,
+    directory: BlockDirectory,
+}
+
+impl<'a> SegmentView<'a> {
+    /// Validate the complete image before exposing its contents.
+    pub fn open(image: &'a [u8]) -> Result<Self, SegmentError> {
+        let header = SegmentHeader::parse(image)?;
+        let directory = read_directory(image, header.block_count)?;
+        let mut bounds = (i64::MAX, i64::MIN);
+        for entry in directory.entries() {
+            let start = entry.offset as usize;
+            let (block, times) = validate_block(&image[start..start + entry.len as usize])
+                .map_err(|error| SegmentError::Block {
+                    offset: entry.offset,
+                    error,
+                })?;
+            if block.series_id != entry.series_id
+                || block.sample_count != entry.sample_count
+                || times != (entry.min_t_ns, entry.max_t_ns)
+            {
+                return Err(SegmentError::BlockMetadataMismatch {
+                    offset: entry.offset,
+                });
+            }
+            bounds = (bounds.0.min(times.0), bounds.1.max(times.1));
+        }
+        if header.block_count != 0 && bounds != (header.min_t_ns, header.max_t_ns) {
+            return Err(SegmentError::SegmentTimeBoundsMismatch);
+        }
+        Ok(Self {
+            image,
+            header,
+            directory,
+        })
+    }
+
+    /// Validated sparse index.
+    pub fn directory(&self) -> &BlockDirectory {
+        &self.directory
+    }
 }
