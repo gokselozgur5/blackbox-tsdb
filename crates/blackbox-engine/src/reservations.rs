@@ -28,9 +28,10 @@ impl SeriesBuffer {
             }
         }
         let mut next = Self::allocate(budget, capacity, &buffer.samples)?;
-        wal.append(series, sample).map_err(HeadError::Wal)?;
         next.samples.push(sample);
-        *buffer = Arc::new(next);
+        let next = Arc::new(next);
+        wal.append(series, sample).map_err(HeadError::Wal)?;
+        *buffer = next;
         Ok(())
     }
 
