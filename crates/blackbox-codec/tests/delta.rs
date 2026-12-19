@@ -62,3 +62,27 @@ fn rejects_invalid_timestamps_without_changing_bytes_or_state() {
         }
     }
 }
+
+#[test]
+fn encodes_extreme_deltas_and_equal_timestamps() {
+    let mut encoder = DeltaEncoder::default();
+    for timestamp in [i64::MIN, -1, -1] {
+        encoder.push(timestamp).unwrap();
+    }
+
+    let mut expected = i64::MIN.to_be_bytes().to_vec();
+    expected.extend_from_slice(&[
+        0xf7, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x01,
+    ]);
+    assert_eq!(encoder.finish(), expected);
+}
+
+#[test]
+fn finishes_empty_and_single_timestamp_streams() {
+    assert!(DeltaEncoder::default().finish().is_empty());
+
+    let mut encoder = DeltaEncoder::default();
+    encoder.push(i64::MAX).unwrap();
+    assert_eq!(encoder.finish(), i64::MAX.to_be_bytes());
+}
