@@ -28,6 +28,11 @@ pub struct VecBitWriter {
 }
 
 impl VecBitWriter {
+    /// Return the number of bits written, excluding byte padding.
+    pub fn bit_len(&self) -> usize {
+        self.cursor
+    }
+
     /// Append the low `bit_len` bits, most significant bit first.
     ///
     /// # Errors

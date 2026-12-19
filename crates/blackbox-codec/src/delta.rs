@@ -89,8 +89,16 @@ impl DeltaEncoder {
         Ok(())
     }
 
+    /// Return the number of encoded bits, excluding byte padding.
+    pub fn bit_len(&self) -> usize {
+        self.writer.bit_len()
+    }
+
     /// Consume the encoder, padding any partial last byte with zero bits.
     /// An empty encoder produces an empty vector.
+    ///
+    /// Call [`Self::bit_len`] before consuming the encoder to obtain the
+    /// valid bit count for [`crate::SliceBitReader`].
     pub fn finish(self) -> Vec<u8> {
         self.writer.finish()
     }
