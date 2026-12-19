@@ -4,3 +4,4 @@
 pub mod blocks;
 pub mod directory;
 pub mod footer;
+pub mod views;
