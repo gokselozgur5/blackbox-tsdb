@@ -104,3 +104,53 @@ fn publishes_reduced_view_while_an_older_snapshot_pins_the_file() {
     engine.retry_retired().unwrap();
     assert!(!path.exists());
 }
+
+#[test]
+fn failed_unlink_cannot_target_a_newer_publication() {
+    use blackbox_engine::{
+        engine::{Engine, EngineError},
+        expire::ExpireError,
+        retention::RetentionPolicy,
+        seal::SealError,
+    };
+
+    let fixture = Fixture::new("retry");
+    let engine = Engine::new(Default::default());
+    let old = fixture.0.join("old.seg");
+    let newer = fixture.0.join("newer.seg");
+    fixture.append(&engine, SAMPLE);
+    engine.seal_file(&old, IMAGE.to_vec()).unwrap();
+    let policy = RetentionPolicy {
+        max_bytes: Some(0),
+        max_age_ns: None,
+    };
+    assert_eq!(engine.expire(policy, 29).unwrap(), 1);
+    let result = engine.retry_retired_with(|path| {
+        assert_eq!(path, old.canonicalize().unwrap());
+        Err(std::io::ErrorKind::PermissionDenied.into())
+    });
+    assert!(matches!(result, Err(ExpireError::Unlink { source, .. })
+        if source.kind() == std::io::ErrorKind::PermissionDenied));
+    assert_eq!(fs::read(&old).unwrap(), IMAGE);
+
+    fixture.append(&engine, SAMPLE);
+    assert!(matches!(
+        engine.seal_file(&old, IMAGE.to_vec()),
+        Err(EngineError::Seal(SealError::Collision))
+    ));
+    engine.seal_file(&newer, IMAGE.to_vec()).unwrap();
+    engine.retry_retired().unwrap();
+    assert!(!old.exists());
+
+    fixture.append(&engine, SAMPLE);
+    engine.seal_file(&old, IMAGE.to_vec()).unwrap();
+    engine
+        .retry_retired_with(|_| panic!("completed retirement retried"))
+        .unwrap();
+    assert_eq!(fs::read(&old).unwrap(), IMAGE);
+    assert_eq!(fs::read(&newer).unwrap(), IMAGE);
+    assert_eq!(
+        engine.snapshot().unwrap().scan(SERIES, 29, 29).unwrap(),
+        [SAMPLE, SAMPLE]
+    );
+}
