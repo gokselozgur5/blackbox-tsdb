@@ -1,3 +1,4 @@
+use crate::budget::{Budget, BudgetError, DEFAULT_BUFFER_BYTES};
 use blackbox_wal::{AppendError, AppendIo, Sample, SeriesId, StorageError, WalAppender};
 use std::collections::HashMap;
 
@@ -7,6 +8,7 @@ pub enum HeadError {
     SeriesFull,
     TooManySeries,
     AllocationFailed,
+    Budget(BudgetError),
     Wal(AppendError),
 }
 
@@ -16,6 +18,7 @@ pub enum HeadError {
 /// across WAL rotation. The WAL appender also checks ordering within its WAL.
 #[derive(Clone)]
 pub struct Head {
+    budget: Budget,
     samples: HashMap<SeriesId, SeriesHead>,
     max_series: usize,
     samples_per_series: usize,
@@ -39,11 +42,26 @@ impl Head {
     ///
     /// A zero limit disables admission.
     pub fn new(max_series: usize, samples_per_series: usize) -> Self {
+        Self::with_buffer_limit(max_series, samples_per_series, DEFAULT_BUFFER_BYTES)
+    }
+
+    /// Creates an empty head with a shared byte ceiling for its sample buffers.
+    pub fn with_buffer_limit(
+        max_series: usize,
+        samples_per_series: usize,
+        buffer_bytes: usize,
+    ) -> Self {
         Self {
+            budget: Budget::new(buffer_bytes),
             samples: HashMap::new(),
             max_series,
             samples_per_series,
         }
+    }
+
+    /// Returns reserved sample bytes across this head and its live clones.
+    pub fn reserved_buffer_bytes(&self) -> usize {
+        self.budget.used()
     }
 
     /// Returns the samples acknowledged for this series in append order.
@@ -115,7 +133,12 @@ impl Head {
 
 impl Head {
     pub(crate) fn retired(&self) -> Self {
-        let mut head = Self::new(self.max_series, self.samples_per_series);
+        let mut head = Self {
+            budget: self.budget.clone(),
+            samples: HashMap::new(),
+            max_series: self.max_series,
+            samples_per_series: self.samples_per_series,
+        };
         head.samples
             .extend(self.samples.iter().map(|(&series, head)| {
                 (
