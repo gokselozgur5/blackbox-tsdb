@@ -1,10 +1,13 @@
-use crate::head::{Head, HeadError};
+use crate::{
+    head::{Head, HeadError},
+    snapshot::Snapshot,
+};
 use blackbox_wal::{AppendIo, Sample, SeriesId, WalAppender};
 use std::sync::{Arc, Mutex};
 
 /// In-process coordination for WAL-backed ingestion and point-in-time reads.
 pub struct Engine {
-    pub(crate) state: Mutex<Arc<Head>>,
+    state: Mutex<Arc<Head>>,
 }
 
 impl Engine {
@@ -13,6 +16,14 @@ impl Engine {
         Self {
             state: Mutex::new(Arc::new(head)),
         }
+    }
+
+    /// Pin the current view so later writes cannot change it.
+    pub fn snapshot(&self) -> Result<Snapshot, EngineError> {
+        let head = self.state.lock().map_err(|_| EngineError::Poisoned)?;
+        Ok(Snapshot {
+            head: Arc::clone(&head),
+        })
     }
 
     /// Durably append a sample before making it visible to subsequent snapshots.
