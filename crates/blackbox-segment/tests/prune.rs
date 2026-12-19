@@ -48,3 +48,25 @@ fn matches_linear_overlap_oracle_in_physical_order() {
         assert_eq!(actual, expected, "{series:?} {start}..={end}");
     }
 }
+
+#[test]
+fn disjoint_queries_select_no_blocks_and_reversed_bounds_are_rejected() {
+    let directory =
+        BlockDirectory::new(vec![entry(1, 0, 10, 20), entry(1, 1, 30, 40)], 0..2).unwrap();
+    for (series, start, end) in [(1, 0, 9), (1, 21, 29), (1, 41, 50), (2, 10, 40)] {
+        assert!(prune(&directory, SeriesId(series), start, end)
+            .unwrap()
+            .is_empty());
+    }
+    assert_eq!(
+        prune(&directory, SeriesId(1), i64::MAX, i64::MIN),
+        Err(PruneError::ReversedBounds {
+            start_ns: i64::MAX,
+            end_ns: i64::MIN,
+        })
+    );
+    let empty = BlockDirectory::new(Vec::new(), 0..0).unwrap();
+    assert!(prune(&empty, SeriesId(1), i64::MIN, i64::MAX)
+        .unwrap()
+        .is_empty());
+}
