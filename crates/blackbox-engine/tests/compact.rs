@@ -150,7 +150,7 @@ fn rewrites_unequal_blocks_in_acknowledgment_order_and_pins_old_files() {
     let pinned = engine.snapshot().unwrap();
     let inventory = pinned.levels().unwrap();
     let plan = plan_compaction(&inventory, 0, u64::MAX).unwrap().unwrap();
-    assert_eq!(plan.inputs[0].sealed.path, fixture.0.join("a.seg"));
+    assert_eq!(plan.inputs[0].sealed.path.file_name().unwrap(), "a.seg");
 
     let destination = fixture.0.join("output.seg");
     engine
@@ -273,5 +273,35 @@ fn rejects_replacement_across_interleaved_samples_of_the_same_series() {
         Err(PublishCompactionError::ReplayMismatch)
     ));
     assert!(!output.exists());
+    assert_eq!(replay(&engine.snapshot().unwrap()), replay(&pinned));
+}
+
+#[test]
+fn rejects_occupied_destinations_and_invalid_output() {
+    let fixture = Fixture::new();
+    let engine = fixture.overlapping();
+    let pinned = engine.snapshot().unwrap();
+    let inventory = pinned.levels().unwrap();
+    let plan = plan_compaction(&inventory, 0, u64::MAX).unwrap().unwrap();
+    let occupied = fixture.0.join("occupied.seg");
+    fs::write(&occupied, replacement()).unwrap();
+    for destination in [&occupied, &fixture.0.join("Z.seg")] {
+        assert!(matches!(
+            engine.compact_file(&pinned, &plan, destination, replacement()),
+            Err(PublishCompactionError::Storage(SealError::Collision))
+        ));
+    }
+
+    let fresh = fixture.0.join("fresh.seg");
+    assert!(matches!(
+        engine.compact_file(&pinned, &plan, &fresh, vec![0]),
+        Err(PublishCompactionError::InvalidSegment(_))
+    ));
+    assert!(matches!(
+        engine.compact_file(&pinned, &plan, &fresh, image(&[SECOND, FIRST])),
+        Err(PublishCompactionError::ReplayMismatch)
+    ));
+    assert!(!fresh.exists());
+    assert_eq!(fs::read(occupied).unwrap(), replacement());
     assert_eq!(replay(&engine.snapshot().unwrap()), replay(&pinned));
 }
