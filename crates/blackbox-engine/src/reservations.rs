@@ -8,10 +8,18 @@ use std::{mem::size_of, sync::Arc};
 #[derive(Default)]
 pub(crate) struct SeriesBuffer {
     pub(crate) samples: Vec<Sample>,
-    _reservation: Option<Reservation>,
+    reservation: Option<Reservation>,
 }
 
 impl SeriesBuffer {
+    pub(crate) fn compact(&mut self) {
+        if let Some(reservation) = &mut self.reservation {
+            let capacity = self.samples.capacity();
+            self.samples.shrink_to_fit();
+            reservation.release((capacity - self.samples.capacity()) * size_of::<Sample>());
+        }
+    }
+
     pub(crate) fn append<B: AppendIo + ?Sized>(
         buffer: &mut Arc<Self>,
         budget: &Budget,
@@ -50,7 +58,7 @@ impl SeriesBuffer {
         samples.extend_from_slice(previous);
         Ok(Self {
             samples,
-            _reservation: Some(reservation),
+            reservation: Some(reservation),
         })
     }
 }
