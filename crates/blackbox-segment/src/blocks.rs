@@ -255,16 +255,24 @@ pub fn validate_block(block: &[u8]) -> Result<(BlockHeader, (i64, i64)), BlockEr
     Ok((header, (first.ok_or(BlockError::EmptyBlock)?, last)))
 }
 
+fn sample_decoders(
+    header: BlockHeader,
+    block: &[u8],
+) -> Result<(DeltaDecoder<'_>, XorDecoder<'_>), BlockError> {
+    let [(timestamp_bytes, timestamp_bits), (value_bytes, value_bits)] = header.streams(block)?;
+    let timestamps = DeltaDecoder::new(timestamp_bytes, timestamp_bits)
+        .map_err(|error| BlockError::TimestampDecode(error.into()))?;
+    let values = XorDecoder::new(value_bytes, value_bits)
+        .map_err(|error| BlockError::ValueDecode(error.into()))?;
+    Ok((timestamps, values))
+}
+
 fn visit_samples(
     block: &[u8],
     mut visit: impl FnMut(Sample) -> Result<(), BlockError>,
 ) -> Result<BlockHeader, BlockError> {
     let header = BlockHeader::parse_envelope(block)?;
-    let [(timestamp_bytes, timestamp_bits), (value_bytes, value_bits)] = header.streams(block)?;
-    let mut timestamps = DeltaDecoder::new(timestamp_bytes, timestamp_bits)
-        .map_err(|error| BlockError::TimestampDecode(error.into()))?;
-    let mut values = XorDecoder::new(value_bytes, value_bits)
-        .map_err(|error| BlockError::ValueDecode(error.into()))?;
+    let (mut timestamps, mut values) = sample_decoders(header, block)?;
     for _ in 0..header.sample_count {
         let t_ns = timestamps
             .next_timestamp()
