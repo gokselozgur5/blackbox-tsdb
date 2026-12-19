@@ -32,3 +32,29 @@ impl std::error::Error for ExpireError {
         }
     }
 }
+
+pub(crate) fn expired_paths(
+    snapshot: &crate::snapshot::Snapshot,
+    policy: crate::retention::RetentionPolicy,
+    watermark_ns: i64,
+) -> Result<std::collections::HashSet<&std::path::Path>, ExpireError> {
+    use crate::retention::{plan_retention, SealedSegment};
+    use blackbox_segment::footer::SegmentHeader;
+
+    let inventory = snapshot
+        .sealed
+        .iter()
+        .filter_map(|segment| {
+            let path = segment.path.as_deref()?;
+            let header = SegmentHeader::parse(&segment.image);
+            Some(header.map(|header| SealedSegment {
+                path,
+                max_t_ns: header.max_t_ns,
+                size_bytes: segment.image.len() as u64,
+            }))
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(ExpireError::InvalidSegment)?;
+    let plan = plan_retention(&inventory, policy, watermark_ns).map_err(ExpireError::Plan)?;
+    Ok(plan.evict.into_iter().map(|segment| segment.path).collect())
+}
