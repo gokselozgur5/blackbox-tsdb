@@ -38,3 +38,6 @@ pub use undelta::{DeltaDecoder, UndeltaError};
 
 mod unwindow;
 pub use unwindow::{UnwindowError, XorDecoder};
+
+mod chunks;
+pub use chunks::ChunkError;
