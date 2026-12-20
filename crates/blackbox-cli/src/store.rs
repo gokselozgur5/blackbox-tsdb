@@ -1,15 +1,45 @@
 use crate::frame::IngestSample;
 use blackbox_engine::{engine::Engine, head::Head};
-use blackbox_wal::{decode_sample, plan_repair, LockedWal, WalAppender, WalHeader, WAL_HEADER_LEN};
+use blackbox_wal::{
+    decode_sample, plan_repair, AppendIo, LockedWal, RepairIo, WalAppender, WalHeader, WAL_HEADER_LEN,
+};
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Write},
     path::Path,
 };
 
+struct SyncWal {
+    inner: LockedWal,
+}
+
+impl RepairIo for SyncWal {
+    fn read_snapshot(&mut self) -> io::Result<Vec<u8>> {
+        self.inner.read_snapshot()
+    }
+
+    fn truncate(&mut self, len: u64) -> io::Result<()> {
+        self.inner.truncate(len)
+    }
+
+    fn sync(&mut self) -> io::Result<()> {
+        self.inner.sync()
+    }
+
+    fn repair_sync_required(&self) -> bool {
+        self.inner.repair_sync_required()
+    }
+}
+
+impl AppendIo for SyncWal {
+    fn write_at_end(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.inner.write_at_end(bytes)
+    }
+}
+
 /// Durable local ingest store backed by one WAL.
 pub struct IngestStore {
-    wal_file: LockedWal,
+    wal_file: SyncWal,
     accepted: Vec<IngestSample>,
     engine: Engine,
 }
@@ -30,7 +60,9 @@ impl IngestStore {
             file.sync_all()?;
         }
         let file = OpenOptions::new().read(true).append(true).open(&path)?;
-        let mut wal_file = LockedWal::lock(file)?;
+        let mut wal_file = SyncWal {
+            inner: LockedWal::lock(file)?,
+        };
         let recovered = plan_repair(&mut wal_file)
             .and_then(|plan| plan.apply())
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}")))?;
