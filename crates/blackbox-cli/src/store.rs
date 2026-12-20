@@ -184,6 +184,12 @@ impl IngestStore {
     }
 
     pub fn append_buffered(&mut self, record: IngestSample) -> io::Result<()> {
+        if self.buffered_wal.is_some() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "cannot append while buffered ingest session is open",
+            ));
+        }
         self.wal_file.defer = true;
         let appended = (|| {
             let mut wal = WalAppender::open(&mut self.wal_file).map_err(|error| {
@@ -210,6 +216,9 @@ impl IngestStore {
         records: &[IngestSample],
         max_batch: usize,
     ) -> io::Result<()> {
+        if self.buffered_wal.is_some() {
+            return self.append_buffered_session_chunks(records, max_batch);
+        }
         let chunk = max_batch.max(1);
         self.wal_file.defer = true;
         let appended: io::Result<()> = (|| {
@@ -235,6 +244,7 @@ impl IngestStore {
     }
 
     pub fn barrier(&mut self) -> io::Result<()> {
+        self.end_buffered_session()?;
         self.sync.wait_until_open();
         if self.sync.take_fail() {
             self.sync_failed = true;
