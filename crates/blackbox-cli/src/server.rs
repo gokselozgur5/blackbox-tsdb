@@ -1,8 +1,8 @@
 use crate::{
     frame::{IngestSample, SAMPLE_FRAME_LEN},
     queue::{FrameQueue, IngestGate},
-    reader::read_sample,
-    staging::StagingBudget,
+    reader::read_sample_staged,
+    staging::{ClientStaging, StagingBudget},
     store::IngestStore,
 };
 use std::{
@@ -55,11 +55,24 @@ pub fn serve_client(
     store: &Mutex<IngestStore>,
     gate: &IngestGate,
 ) -> io::Result<()> {
+    let budget = StagingBudget::unbounded();
+    serve_staged(stream, queue, store, gate, budget.client())
+}
+
+fn serve_staged(
+    mut stream: TcpStream,
+    queue: &Arc<FrameQueue>,
+    store: &Mutex<IngestStore>,
+    gate: &IngestGate,
+    staging: ClientStaging,
+) -> io::Result<()> {
     let mut reader = stream.try_clone()?;
     let reader_queue = Arc::clone(queue);
+    let staging = Arc::new(staging);
+    let reader_staging = Arc::clone(&staging);
     let reader = thread::spawn(move || {
         let mut buf = Vec::new();
-        while let Ok(Some(sample)) = read_sample(&mut reader, &mut buf) {
+        while let Ok(Some(sample)) = read_sample_staged(&mut reader, &mut buf, &reader_staging) {
             if !reader_queue.push(sample) {
                 break;
             }
@@ -70,6 +83,7 @@ pub fn serve_client(
     while let Some(sample) = queue.pop() {
         gate.wait_until_open();
         store.lock().expect("ingest store").append(sample)?;
+        staging.release(SAMPLE_FRAME_LEN);
         seq += 1;
         stream.write_all(&seq.to_le_bytes())?;
     }
