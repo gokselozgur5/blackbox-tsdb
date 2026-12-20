@@ -64,6 +64,39 @@ pub fn serve_client(
     Ok(())
 }
 
+impl IngestServer {
+    pub fn start(dir: &Path, config: IngestConfig) -> io::Result<Self> {
+        let store = Arc::new(Mutex::new(IngestStore::open(dir)?));
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let addr = listener.local_addr()?;
+        let stop = Arc::new(AtomicBool::new(false));
+        let live = Arc::new(LiveQueue {
+            queue: Mutex::new(None),
+            ready: Condvar::new(),
+        });
+        let worker = spawn_worker(
+            listener,
+            Arc::clone(&stop),
+            Arc::clone(&live),
+            Arc::clone(&store),
+            config.gate.clone(),
+            config.buffer_frames.max(1),
+        );
+        Ok(Self {
+            addr,
+            stop,
+            live,
+            store,
+            gate: config.gate,
+            worker: Some(worker),
+        })
+    }
+
+    pub fn addr(&self) -> SocketAddr {
+        self.addr
+    }
+}
+
 fn spawn_worker(
     listener: TcpListener,
     stop: Arc<AtomicBool>,
