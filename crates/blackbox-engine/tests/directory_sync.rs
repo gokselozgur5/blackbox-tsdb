@@ -1,4 +1,5 @@
 #![cfg(unix)]
+use blackbox_segment::{blocks::decode_block, footer::SegmentView};
 use blackbox_wal::{decode_sample, LockedWal, Sample, SeriesId, WalAppender, WalHeader};
 use std::collections::BTreeMap;
 use std::fs;
@@ -59,6 +60,39 @@ fn read_wal(bytes: &[u8]) -> Vec<(u32, i64, u64)> {
         offset += size;
     }
     history
+}
+
+fn read_segment(bytes: &[u8]) -> Vec<(u32, i64, u64)> {
+    let view = SegmentView::open(bytes).unwrap();
+    let mut history = Vec::new();
+    for (entry, block) in view.blocks() {
+        let decoded = decode_block(block).unwrap();
+        history.extend(
+            decoded
+                .samples
+                .into_iter()
+                .map(|sample| (entry.series_id.0, sample.t_ns, sample.value.to_bits())),
+        );
+    }
+    history
+}
+
+fn recover(root: &Path) -> Vec<(u32, i64, u64)> {
+    let wal = root.join("head.wal");
+    let segment = root.join("7.seg");
+    let from_wal = wal.exists().then(|| read_wal(&fs::read(&wal).unwrap()));
+    let from_seg = segment
+        .exists()
+        .then(|| read_segment(&fs::read(&segment).unwrap()));
+    match (from_wal, from_seg) {
+        (Some(wal), Some(seg)) => {
+            assert_eq!(wal, seg);
+            wal
+        }
+        (Some(wal), None) => wal,
+        (None, Some(seg)) => seg,
+        (None, None) => Vec::new(),
+    }
 }
 
 #[derive(Clone)]
