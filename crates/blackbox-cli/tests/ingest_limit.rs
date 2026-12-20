@@ -6,7 +6,7 @@ use std::{
     fs,
     io::{Read, Write},
     net::TcpStream,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicUsize, Ordering},
 };
 
@@ -28,7 +28,7 @@ fn sample(t_ns: i64) -> Sample {
     }
 }
 
-fn start(dir: &PathBuf, gate: IngestGate) -> IngestServer {
+fn start(dir: &Path, gate: IngestGate) -> IngestServer {
     IngestServer::start_with_staging(
         dir,
         IngestConfig {
