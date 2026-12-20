@@ -177,6 +177,10 @@ impl IngestServer {
     pub fn wait_for_staging(&self, target: usize) {
         self.staging.wait_for_used(target);
     }
+
+    pub fn wait_for_staging_at_most(&self, target: usize) {
+        self.staging.wait_until_at_most(target);
+    }
 }
 
 fn spawn_worker(

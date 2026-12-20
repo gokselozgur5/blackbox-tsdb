@@ -58,6 +58,13 @@ impl StagingBudget {
         }
     }
 
+    pub fn wait_until_at_most(&self, target: usize) {
+        let mut used = self.inner.used.lock().expect("staging budget");
+        while *used > target {
+            used = self.inner.changed.wait(used).expect("staging budget");
+        }
+    }
+
     pub fn close(&self) {
         *self.inner.closed.lock().expect("staging budget") = true;
         self.inner.changed.notify_all();
