@@ -37,7 +37,7 @@ pub enum CsvInError {
     Write { row: usize },
 }
 
-fn parse_records(input: &str) -> Result<Vec<Vec<String>>, CsvInError> {
+fn parse_records(input: &str) -> (Vec<Vec<String>>, Option<CsvInError>) {
     let mut records = Vec::new();
     let mut fields = Vec::new();
     let mut field = String::new();
@@ -60,18 +60,18 @@ fn parse_records(input: &str) -> Result<Vec<Vec<String>>, CsvInError> {
                 row += 1;
             }
             (false, '\r') if chars.peek() == Some(&'\n') => {}
-            (false, '"') => return Err(CsvInError::Malformed { row }),
+            (false, '"') => return (records, Some(CsvInError::Malformed { row })),
             (false, other) => field.push(other),
         }
     }
     if quoted {
-        return Err(CsvInError::Malformed { row });
+        return (records, Some(CsvInError::Malformed { row }));
     }
     if !field.is_empty() || !fields.is_empty() {
         fields.push(field);
         records.push(fields);
     }
-    Ok(records)
+    (records, None)
 }
 
 fn decode_row(
@@ -106,7 +106,8 @@ pub fn import_csv<R: Read, B: AppendIo + ?Sized>(
 ) -> Result<usize, CsvInError> {
     let mut text = String::new();
     input.read_to_string(&mut text).map_err(|_| CsvInError::Io)?;
-    let mut records = parse_records(&text)?.into_iter();
+    let (records, parse_error) = parse_records(&text);
+    let mut records = records.into_iter();
     let header = records.next().ok_or(CsvInError::Header)?;
     if header.as_slice() != ["channel", "t_ns", "value"] {
         return Err(CsvInError::Header);
@@ -120,5 +121,8 @@ pub fn import_csv<R: Read, B: AppendIo + ?Sized>(
             .map_err(|_| CsvInError::Write { row })?;
         accepted += 1;
     }
-    Ok(accepted)
+    match parse_error {
+        Some(error) => Err(error),
+        None => Ok(accepted),
+    }
 }
