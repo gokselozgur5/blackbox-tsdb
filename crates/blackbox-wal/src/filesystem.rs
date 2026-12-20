@@ -1,6 +1,6 @@
 //! Record and replay WAL storage calls by operation index.
 
-use crate::RepairIo;
+use crate::{AppendIo, RepairIo};
 use std::{collections::BTreeMap, io, io::ErrorKind};
 
 /// One storage operation issued against a WAL backend.
@@ -166,6 +166,34 @@ impl<B: RepairIo> RepairIo for RecordingIo<B> {
             Ok(()) => {
                 self.sequence.push(call, CallResult::Ok);
                 Ok(())
+            }
+            Err(error) => {
+                self.sequence.push(call, CallResult::Failed(error.kind()));
+                Err(error)
+            }
+        }
+    }
+}
+
+impl<B: AppendIo> AppendIo for RecordingIo<B> {
+    fn write_at_end(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let call = StorageCall::WriteAtEnd {
+            bytes: bytes.to_vec(),
+        };
+        let payload = match self.fault_at() {
+            Some(InjectedFault::Fail { kind }) => {
+                self.sequence.push(call, CallResult::Failed(kind));
+                return Err(kind.into());
+            }
+            Some(InjectedFault::ShortWrite { written }) if written < bytes.len() => {
+                &bytes[..written]
+            }
+            _ => bytes,
+        };
+        match self.inner.write_at_end(payload) {
+            Ok(wrote) => {
+                self.sequence.push(call, CallResult::Wrote(wrote));
+                Ok(wrote)
             }
             Err(error) => {
                 self.sequence.push(call, CallResult::Failed(error.kind()));
