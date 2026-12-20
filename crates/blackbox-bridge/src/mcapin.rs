@@ -1,5 +1,6 @@
 //! MCAP import into catalog registrations and engine writes.
 
+use blackbox_wal::ChannelKey;
 use std::collections::HashMap;
 
 /// An MCAP import could not finish.
@@ -302,4 +303,28 @@ fn parse_recording(bytes: &[u8]) -> Result<Recording, McapInError> {
         }
     }
     Ok(Recording { channels, messages })
+}
+
+fn channel_key(channel: &Channel) -> Result<ChannelKey, McapInError> {
+    let tags: Vec<(&str, &str)> = channel
+        .metadata
+        .iter()
+        .map(|(key, value)| (key.as_str(), value.as_str()))
+        .collect();
+    ChannelKey::new(&channel.topic, &tags).map_err(|_| McapInError::DuplicateMetadata)
+}
+
+fn sample_from_message(message: &Message) -> Result<blackbox_wal::Sample, McapInError> {
+    let t_ns = i64::try_from(message.log_time).map_err(|_| McapInError::TimestampOverflow {
+        log_time: message.log_time,
+    })?;
+    let raw: [u8; 8] = message
+        .data
+        .as_slice()
+        .try_into()
+        .map_err(|_| McapInError::InvalidPayload)?;
+    Ok(blackbox_wal::Sample {
+        t_ns,
+        value: f64::from_le_bytes(raw),
+    })
 }
