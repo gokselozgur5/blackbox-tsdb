@@ -80,10 +80,6 @@ impl Container {
         }
     }
 
-    pub(crate) fn iter(&self) -> impl Iterator<Item = u16> + '_ {
-        self.iter_from(0)
-    }
-
     pub(crate) fn iter_from(&self, start: u16) -> impl Iterator<Item = u16> + '_ {
         let sparse_start = match self {
             Self::Sparse(ids) => ids.partition_point(|&id| id < start),
