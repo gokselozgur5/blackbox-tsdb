@@ -256,7 +256,8 @@ fn selected_samples(stream: &Stream, selected: &[PathBuf], series: SeriesId) -> 
 
 fn compact(fixture: &Fixture, engine: &Engine, stream: &mut Stream, source: u32, dest: &str) {
     let pinned = engine.snapshot().unwrap();
-    let plan = plan_compaction(&pinned.levels().unwrap(), source, u64::MAX)
+    let inventory = pinned.levels().unwrap();
+    let plan = plan_compaction(&inventory, source, u64::MAX)
         .unwrap()
         .unwrap();
     let selected: Vec<_> = plan
