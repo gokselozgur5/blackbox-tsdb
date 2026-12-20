@@ -225,7 +225,10 @@ fn synced_file_survives_when_a_volatile_rename_is_discarded() {
     model.materialize(&fixture.0);
     assert!(!fixture.0.join("7.seg").exists());
     let recovered = fs::read(fixture.0.join("7.seg.tmp")).unwrap();
-    assert_eq!(recovered, original, "original={original:?} recovered={recovered:?}");
+    assert_eq!(
+        recovered, original,
+        "original={original:?} recovered={recovered:?}"
+    );
     assert_eq!(model.bytes("7.seg.tmp"), Some(original.as_slice()));
 }
 
