@@ -242,5 +242,9 @@ impl Drop for IngestServer {
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
+        let mut active = self.live.active.lock().expect("ingest client");
+        while *active > 0 {
+            active = self.live.ready.wait(active).expect("ingest client");
+        }
     }
 }
