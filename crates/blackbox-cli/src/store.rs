@@ -9,20 +9,22 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{self, Write},
     path::Path,
+    sync::Mutex,
 };
 
 struct SyncWal {
     inner: LockedWal,
     defer: bool,
-    pending: Vec<u8>,
+    pending: Mutex<Vec<u8>>,
 }
 
 impl SyncWal {
     fn flush_pending(&mut self) -> io::Result<()> {
-        if self.pending.is_empty() {
+        let mut pending = self.pending.lock().expect("ingest wal buffer");
+        if pending.is_empty() {
             return Ok(());
         }
-        let mut remaining = self.pending.as_slice();
+        let mut remaining = pending.as_slice();
         while !remaining.is_empty() {
             match self.inner.write_at_end(remaining) {
                 Ok(0) => return Err(io::Error::from(io::ErrorKind::WriteZero)),
@@ -31,7 +33,7 @@ impl SyncWal {
                 Err(error) => return Err(error),
             }
         }
-        self.pending.clear();
+        pending.clear();
         Ok(())
     }
 }
@@ -63,7 +65,10 @@ impl RepairIo for SyncWal {
 impl AppendIo for SyncWal {
     fn write_at_end(&mut self, bytes: &[u8]) -> io::Result<usize> {
         if self.defer {
-            self.pending.extend_from_slice(bytes);
+            self.pending
+                .lock()
+                .expect("ingest wal buffer")
+                .extend_from_slice(bytes);
             return Ok(bytes.len());
         }
         self.flush_pending()?;
@@ -105,7 +110,7 @@ impl IngestStore {
         let mut wal_file = SyncWal {
             inner: LockedWal::lock(file)?,
             defer: false,
-            pending: Vec::new(),
+            pending: Mutex::new(Vec::new()),
         };
         let recovered = plan_repair(&mut wal_file)
             .and_then(|plan| plan.apply())
