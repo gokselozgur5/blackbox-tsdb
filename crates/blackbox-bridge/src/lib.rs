@@ -3,3 +3,4 @@
 
 pub mod csvin;
 pub mod mcapin;
+pub mod mcapout;
