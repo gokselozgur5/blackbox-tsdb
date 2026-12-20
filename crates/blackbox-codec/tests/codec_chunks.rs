@@ -46,4 +46,15 @@ fn reconstructs_unequal_chunk_sizes_bit_for_bit() {
     assert_eq!(values, expected_values);
     assert_eq!(timestamps, samples.map(|(timestamp, _)| timestamp));
     assert_eq!(values, samples.map(|(_, bits)| bits));
+    decode_chunks(
+        &timestamp_bytes,
+        timestamp_bits,
+        &value_bytes,
+        value_bits,
+        &mut timestamps,
+        &mut values,
+    )
+    .unwrap();
+    assert_eq!(timestamps, expected_timestamps);
+    assert_eq!(values, expected_values);
 }
