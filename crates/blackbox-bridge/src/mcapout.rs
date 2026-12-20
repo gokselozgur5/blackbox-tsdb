@@ -82,9 +82,8 @@ fn channel_body(id: u16, key: &ChannelKey) -> Vec<u8> {
 }
 
 fn message_body(channel_id: u16, sample: Sample) -> Result<Vec<u8>, McapOutError> {
-    let log_time = u64::try_from(sample.t_ns).map_err(|_| McapOutError::TimestampOverflow {
-        t_ns: sample.t_ns,
-    })?;
+    let log_time = u64::try_from(sample.t_ns)
+        .map_err(|_| McapOutError::TimestampOverflow { t_ns: sample.t_ns })?;
     let mut body = Vec::new();
     put_u16(&mut body, channel_id);
     put_u32(&mut body, 0);
@@ -116,4 +115,35 @@ fn collect_messages(
         .into_iter()
         .map(|(_, _, channel_id, sample)| (channel_id, sample))
         .collect())
+}
+
+const MAGIC: &[u8] = b"\x89MCAP0\r\n";
+
+/// Write MCAP records for the given snapshot and channel associations.
+///
+/// Messages are ordered by timestamp and series identifier.
+/// Payload bytes are little-endian IEEE-754 binary64 values.
+/// Source timestamps are stored as both log_time and publish_time.
+pub fn export_mcap<W: Write>(
+    mut output: W,
+    snapshot: &Snapshot,
+    channels: &[McapChannel],
+) -> Result<usize, McapOutError> {
+    let messages = collect_messages(snapshot, channels)?;
+    write_all(&mut output, MAGIC)?;
+    write_record(&mut output, 0x01, &header_body())?;
+    if !channels.is_empty() {
+        write_record(&mut output, 0x03, &schema_body())?;
+        for (index, channel) in channels.iter().enumerate() {
+            let id = (index as u16) + 1;
+            write_record(&mut output, 0x04, &channel_body(id, &channel.key))?;
+        }
+    }
+    for (channel_id, sample) in &messages {
+        write_record(&mut output, 0x05, &message_body(*channel_id, *sample)?)?;
+    }
+    write_record(&mut output, 0x0f, &0u32.to_le_bytes())?;
+    write_record(&mut output, 0x02, &[0u8; 20])?;
+    write_all(&mut output, MAGIC)?;
+    Ok(messages.len())
 }
