@@ -405,18 +405,49 @@ fn spawn_apply(
     thread::spawn(move || {
         let _ = store.with_apply_session(|session| {
             let mut live_clients = Vec::new();
-            while let Ok(client) = clients.recv() {
-                live_clients.push(client);
-                if stop.load(Ordering::SeqCst) {
+            let mut failed = None;
+            loop {
+                if live_clients.is_empty() {
+                    match clients.recv() {
+                        Ok(client) => live_clients.push(client),
+                        Err(_) => break,
+                    }
+                }
+                while let Ok(client) = clients.try_recv() {
+                    live_clients.push(client);
+                }
+                gate.wait_until_open();
+                let sync = session.sync_gate();
+                let mut index = 0;
+                while index < live_clients.len() {
+                    match apply_client(session, &mut live_clients[index], &sync) {
+                        Ok(done) => {
+                            progress.publish(session);
+                            if done {
+                                finish_client(&live, live_clients.swap_remove(index));
+                            } else {
+                                index += 1;
+                            }
+                        }
+                        Err(error) => {
+                            progress.publish(session);
+                            finish_client(&live, live_clients.swap_remove(index));
+                            failed = Some(error);
+                            break;
+                        }
+                    }
+                }
+                if failed.is_some() || (stop.load(Ordering::SeqCst) && live_clients.is_empty()) {
                     break;
                 }
             }
-            for mut client in live_clients.drain(..) {
-                let _ = apply_client(session, &mut client, &session.sync_gate());
+            for client in live_clients.drain(..) {
                 finish_client(&live, client);
             }
-            let _ = (progress, gate);
-            Ok(())
+            match failed {
+                Some(error) => Err(error),
+                None => Ok(()),
+            }
         });
     })
 }
