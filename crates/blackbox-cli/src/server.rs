@@ -95,7 +95,7 @@ pub fn serve_client(
     gate: &IngestGate,
 ) -> io::Result<()> {
     let budget = StagingBudget::unbounded();
-    serve_staged(stream, queue, store, gate, Arc::new(budget.client()))
+    serve_staged(stream, queue, store, gate, Arc::new(budget.client()), true)
 }
 
 fn serve_staged(
@@ -104,20 +104,25 @@ fn serve_staged(
     store: &Mutex<IngestStore>,
     gate: &IngestGate,
     staging: Arc<ClientStaging>,
+    start_reader: bool,
 ) -> io::Result<()> {
-    let mut reader = stream.try_clone()?;
-    let reader_queue = Arc::clone(queue);
-    let reader_staging = Arc::clone(&staging);
-    let reader = thread::spawn(move || {
-        let mut buf = Vec::new();
-        while let Ok(Some(sample)) = read_sample_staged(&mut reader, &mut buf, &reader_staging) {
-            if !reader_queue.push(sample) {
-                break;
+    let reader = if start_reader {
+        let mut reader = stream.try_clone()?;
+        let reader_queue = Arc::clone(queue);
+        let reader_staging = Arc::clone(&staging);
+        Some(thread::spawn(move || {
+            let mut buf = Vec::new();
+            while let Ok(Some(sample)) = read_sample_staged(&mut reader, &mut buf, &reader_staging) {
+                if !reader_queue.push(sample) {
+                    break;
+                }
             }
-        }
-        reader_staging.release(reader_staging.held());
-        reader_queue.close();
-    });
+            reader_staging.release(reader_staging.held());
+            reader_queue.close();
+        }))
+    } else {
+        None
+    };
     let mut seq = 0u64;
     let mut pending = Vec::new();
     let mut staged = Vec::new();
@@ -164,7 +169,9 @@ fn serve_staged(
     flush_staged_records(store, &mut staged)?;
     confirm_pending(&mut stream, store, &mut pending)?;
     store.lock().expect("ingest store").end_buffered_session()?;
-    let _ = reader.join();
+    if let Some(reader) = reader {
+        let _ = reader.join();
+    }
     Ok(())
 }
 
@@ -487,6 +494,7 @@ fn dispatch_clients(
                         &store,
                         &gate,
                         Arc::clone(&client.staging),
+                        true,
                     );
                 }
                 finish_client(&live_client, client);
