@@ -129,3 +129,24 @@ fn disposable_fixture_starts_empty_and_is_removed() {
     };
     assert!(!path.exists());
 }
+
+#[test]
+fn synced_file_survives_when_a_volatile_rename_is_discarded() {
+    let fixture = Fixture::new();
+    let original = IMAGE.to_vec();
+    let mut model = DirectoryModel::default();
+    model.write("7.seg.tmp", IMAGE);
+    model.sync_file("7.seg.tmp");
+    model.sync_directory();
+    model.rename("7.seg.tmp", "7.seg");
+    model.materialize(&fixture.0);
+    assert_eq!(fs::read(fixture.0.join("7.seg")).unwrap(), original);
+    assert!(!fixture.0.join("7.seg.tmp").exists());
+
+    model.crash(false);
+    model.materialize(&fixture.0);
+    assert!(!fixture.0.join("7.seg").exists());
+    let recovered = fs::read(fixture.0.join("7.seg.tmp")).unwrap();
+    assert_eq!(recovered, original, "original={original:?} recovered={recovered:?}");
+    assert_eq!(model.bytes("7.seg.tmp"), Some(original.as_slice()));
+}
