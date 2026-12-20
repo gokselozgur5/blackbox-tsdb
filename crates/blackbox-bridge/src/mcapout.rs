@@ -45,3 +45,37 @@ fn write_record<W: Write>(out: &mut W, opcode: u8, body: &[u8]) -> Result<(), Mc
     write_all(out, &(body.len() as u64).to_le_bytes())?;
     write_all(out, body)
 }
+
+const SCHEMA_ID: u16 = 1;
+
+fn header_body() -> Vec<u8> {
+    let mut body = Vec::new();
+    put_str(&mut body, "");
+    put_str(&mut body, "blackbox-mcapout");
+    body
+}
+
+fn schema_body() -> Vec<u8> {
+    let mut body = Vec::new();
+    put_u16(&mut body, SCHEMA_ID);
+    put_str(&mut body, "f64");
+    put_str(&mut body, "");
+    put_u32(&mut body, 0);
+    body
+}
+
+fn channel_body(id: u16, key: &ChannelKey) -> Vec<u8> {
+    let mut body = Vec::new();
+    put_u16(&mut body, id);
+    put_u16(&mut body, SCHEMA_ID);
+    put_str(&mut body, key.name());
+    put_str(&mut body, "raw");
+    let mut meta = Vec::new();
+    for (name, value) in key.tags() {
+        put_str(&mut meta, name);
+        put_str(&mut meta, value);
+    }
+    put_u32(&mut body, meta.len() as u32);
+    body.extend(meta);
+    body
+}
