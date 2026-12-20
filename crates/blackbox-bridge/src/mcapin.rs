@@ -425,9 +425,9 @@ fn inspected_schema(
     ))
 }
 
-pub(crate) fn inspect_mcap(
-    bytes: &[u8],
-) -> Result<(Vec<InspectedChannel>, Vec<(u16, Sample)>), McapInError> {
+pub(crate) type InspectedMcap = (Vec<InspectedChannel>, Vec<(u16, Sample)>);
+
+pub(crate) fn inspect_mcap(bytes: &[u8]) -> Result<InspectedMcap, McapInError> {
     let recording = parse_recording(bytes)?;
     let mut ids: Vec<u16> = recording.channels.keys().copied().collect();
     ids.sort_unstable();
