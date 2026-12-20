@@ -22,3 +22,28 @@ impl AppendIo for MemoryWal {
         Ok(bytes.len())
     }
 }
+
+fn put_str(out: &mut Vec<u8>, text: &str) {
+    out.extend_from_slice(&(text.len() as u32).to_le_bytes());
+    out.extend_from_slice(text.as_bytes());
+}
+
+fn record(opcode: u8, body: &[u8]) -> Vec<u8> {
+    let mut out = vec![opcode];
+    out.extend_from_slice(&(body.len() as u64).to_le_bytes());
+    out.extend_from_slice(body);
+    out
+}
+
+fn finish(data: Vec<u8>) -> Vec<u8> {
+    let mut header = Vec::new();
+    put_str(&mut header, "");
+    put_str(&mut header, "mcap-time-test");
+    let mut out = b"\x89MCAP0\r\n".to_vec();
+    out.extend(record(0x01, &header));
+    out.extend(data);
+    out.extend(record(0x0f, &0u32.to_le_bytes()));
+    out.extend(record(0x02, &[0u8; 20]));
+    out.extend_from_slice(b"\x89MCAP0\r\n");
+    out
+}
