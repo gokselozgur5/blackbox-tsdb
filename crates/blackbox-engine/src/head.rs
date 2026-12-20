@@ -79,6 +79,16 @@ impl Head {
             .map_or(&[], |head| head.samples.samples.as_slice())
     }
 
+    pub(crate) fn has_timestamp_in(&self, start_ns: i64, end_ns: i64) -> bool {
+        self.samples.values().any(|series| {
+            series
+                .samples
+                .samples
+                .iter()
+                .any(|sample| start_ns <= sample.t_ns && sample.t_ns <= end_ns)
+        })
+    }
+
     /// Reserves head capacity, appends and syncs through the WAL, then publishes.
     ///
     /// A head can continue with a rotated WAL. Callers must preserve the
