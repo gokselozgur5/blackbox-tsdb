@@ -42,3 +42,33 @@ fn start(dir: &PathBuf, gate: IngestGate) -> IngestServer {
     )
     .unwrap()
 }
+
+#[test]
+fn stalled_partial_batch_does_not_block_other_producers() {
+    let dir = fixture();
+    let server = start(&dir, IngestGate::open());
+    let mut stalled = TcpStream::connect(server.addr()).unwrap();
+    let partial = encode_frame(SeriesId(1), sample(1));
+    stalled.write_all(&partial[..7]).unwrap();
+    server.wait_for_staging(7);
+
+    let mut first = TcpStream::connect(server.addr()).unwrap();
+    first
+        .write_all(&encode_frame(SeriesId(2), sample(2)))
+        .unwrap();
+    let mut second = TcpStream::connect(server.addr()).unwrap();
+    second
+        .write_all(&encode_frame(SeriesId(3), sample(3)))
+        .unwrap();
+    let mut ack = [0; 8];
+    first.read_exact(&mut ack).unwrap();
+    second.read_exact(&mut ack).unwrap();
+    assert_eq!(server.accepted().len(), 2);
+    assert!(server.staging_used() >= 7);
+    assert!(server.staging_used() <= 4 * SAMPLE_FRAME_LEN);
+    drop(stalled);
+    drop(first);
+    drop(second);
+    drop(server);
+    fs::remove_dir_all(dir).unwrap();
+}
