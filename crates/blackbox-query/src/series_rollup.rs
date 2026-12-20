@@ -15,6 +15,7 @@ pub type SeriesRollup = (SeriesId, WindowAggregate);
 /// Other series may be interleaved. Each series is aggregated on the same
 /// epoch-aligned window grid as [`aggregate`]. Empty input returns no rows.
 /// Windows with no samples for a series are omitted for that series.
+/// Rows are ordered by ascending series identifier, then by window.
 ///
 /// # Errors
 ///
