@@ -80,3 +80,23 @@ fn captures_writes_flushes_and_partial_failures_against_a_disposable_filesystem(
     drop(replay);
     assert_eq!(replay_fixture.bytes(), original);
 }
+
+#[test]
+fn detects_a_changed_operation_order_instead_of_injecting_an_unrelated_fault() {
+    let fixture = Fixture::new();
+    let mut wal = RecordingIo::new(fixture.lock());
+    wal.inject(1, InjectedFault::Fail { kind: ErrorKind::Other });
+    assert_eq!(wal.write_at_end(b"aa").unwrap(), 2);
+    assert_eq!(wal.sync().unwrap_err().kind(), ErrorKind::Other);
+    let sequence = wal.sequence().clone();
+    drop(wal);
+
+    let replay_fixture = Fixture::new();
+    let mut replay = ReplayIo::new(replay_fixture.lock(), sequence);
+    assert_eq!(replay.write_at_end(b"aa").unwrap(), 2);
+    let error = replay.write_at_end(b"bb").unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidInput);
+    assert_eq!(replay.index(), 1);
+    drop(replay);
+    assert_eq!(replay_fixture.bytes(), b"aa");
+}
