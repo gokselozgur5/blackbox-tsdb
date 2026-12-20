@@ -1,8 +1,11 @@
+use blackbox_engine::engine::Engine;
 use blackbox_segment::{
     blocks::{encode_block, Sample as BlockSample, SeriesId as BlockSeries},
     directory::DirectoryEntry,
 };
-use blackbox_wal::crc32c;
+use blackbox_wal::{crc32c, LockedWal, Sample, SeriesId, WalAppender, WalHeader};
+
+const SERIES: SeriesId = SeriesId(3);
 use std::{
     fs,
     path::PathBuf,
@@ -10,7 +13,7 @@ use std::{
 };
 
 fn encode_entry(block: &[(i64, f64)], offset: u32) -> (DirectoryEntry, Vec<u8>) {
-    let series_id = BlockSeries(3);
+    let series_id = BlockSeries(SERIES.0);
     let samples: Vec<_> = block
         .iter()
         .map(|&(t_ns, value)| BlockSample { t_ns, value })
@@ -67,6 +70,36 @@ impl Fixture {
         fs::create_dir(&path).unwrap();
         Self(path)
     }
+
+    fn seal(&self, engine: &Engine, name: &str, level: u32, samples: &[(i64, f64)]) {
+        let path = self.0.join("head.wal");
+        if !path.exists() {
+            fs::write(
+                &path,
+                WalHeader {
+                    flags: 0,
+                    created_ns: 0,
+                }
+                .encode(),
+            )
+            .unwrap();
+        }
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)
+            .unwrap();
+        let mut backend = LockedWal::lock(file).unwrap();
+        let mut wal = WalAppender::open(&mut backend).unwrap();
+        for &(t_ns, value) in samples {
+            engine
+                .append(&mut wal, SERIES, Sample { t_ns, value })
+                .unwrap();
+        }
+        engine
+            .seal_file_at_level(&self.0.join(name), image(&[samples]), level)
+            .unwrap();
+    }
 }
 
 impl Drop for Fixture {
@@ -91,5 +124,8 @@ fn reports_target_and_build_flags() {
     let _ = encode_entry(&[(1, 1.0)], 32);
     assert!(image(&[&[(1, 1.0)]]).starts_with(b"BSEG"));
     assert!(Fixture::new().0.is_dir());
+    let fixture = Fixture::new();
+    let engine = Engine::new(Default::default());
+    fixture.seal(&engine, "a.seg", 0, &[(1, 1.0), (2, 2.0)]);
     report_header();
 }
