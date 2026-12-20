@@ -4,6 +4,7 @@ use crate::{
     reader::read_sample_staged,
     staging::{ClientStaging, StagingBudget},
     store::IngestStore,
+    sync::SyncGate,
 };
 use std::{
     io::{self, Write},
@@ -45,6 +46,7 @@ pub struct IngestServer {
     live: Arc<LiveQueue>,
     store: Arc<Mutex<IngestStore>>,
     gate: IngestGate,
+    sync: SyncGate,
     staging: StagingBudget,
     worker: Option<JoinHandle<()>>,
 }
@@ -112,7 +114,8 @@ impl IngestServer {
         config: IngestConfig,
         limit: StagingLimit,
     ) -> io::Result<Self> {
-        let store = Arc::new(Mutex::new(IngestStore::open(dir)?));
+        let sync = SyncGate::open();
+        let store = Arc::new(Mutex::new(IngestStore::open_with_sync(dir, sync.clone())?));
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let addr = listener.local_addr()?;
         let stop = Arc::new(AtomicBool::new(false));
@@ -138,6 +141,7 @@ impl IngestServer {
             live,
             store,
             gate: config.gate,
+            sync,
             staging,
             worker: Some(worker),
         })
@@ -237,6 +241,7 @@ impl Drop for IngestServer {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
         self.gate.resume();
+        self.sync.resume();
         self.staging.close();
         for queue in self.live.queues.lock().expect("ingest queue").iter() {
             queue.close();
