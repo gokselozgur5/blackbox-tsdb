@@ -57,6 +57,7 @@ fn imports_quoted_channels_epochs_and_exact_values() {
     let ay = snap.scan(SeriesId(2), i64::MIN, i64::MAX).unwrap();
     assert_eq!(ax[0].t_ns, 1_700_000_000_000_000_000);
     assert_eq!(ax[0].value.to_bits(), 1.25f64.to_bits());
+    assert_eq!(ay[0].t_ns, 1_700_000_000_000_000_001);
     assert_eq!(ay[0].value.to_bits(), (-0.0f64).to_bits());
 }
 
