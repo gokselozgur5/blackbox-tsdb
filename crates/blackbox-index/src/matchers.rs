@@ -235,7 +235,9 @@ fn evaluate_one(
     predicate: &TagPredicate,
 ) -> BTreeSet<SeriesId> {
     match predicate {
-        TagPredicate::Equal { key, value } => ids_for(postings, ids, key, value),
+        TagPredicate::Equal { key, value } => {
+            ids_for(postings, ids, key, value).into_iter().collect()
+        }
         TagPredicate::AnyOf { key, values } => {
             let mut set = BTreeSet::new();
             for value in values {
@@ -251,8 +253,11 @@ fn ids_for(
     ids: &HashMap<String, StringId>,
     key: &str,
     value: &str,
-) -> BTreeSet<SeriesId> {
-    posting_list(postings, ids, key, value)
-        .map(|list| list.iter().collect())
-        .unwrap_or_default()
+) -> Vec<SeriesId> {
+    let Some(list) = posting_list(postings, ids, key, value) else {
+        return Vec::new();
+    };
+    let mut matched = Vec::with_capacity(list.len());
+    matched.extend(list.iter());
+    matched
 }
