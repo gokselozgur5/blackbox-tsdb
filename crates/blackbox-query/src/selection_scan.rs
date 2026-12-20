@@ -3,7 +3,7 @@
 use blackbox_segment::{
     blocks::{Sample, SeriesId},
     prune::PruneError,
-    views::SegmentError,
+    views::{IndexedSegmentView, SegmentError},
 };
 
 /// One selected series sample.
@@ -52,6 +52,51 @@ impl Iterator for SelectionScan<'_> {
 
     fn next(&mut self) -> Option<Self::Item> {
         self.pending.next()
+    }
+}
+
+impl SelectionScan<'_> {
+    fn load_next_batch(&mut self) -> bool {
+        while self.segment < self.images.len() {
+            if self.series_index >= self.series.len() {
+                self.segment += 1;
+                self.series_index = 0;
+                continue;
+            }
+            let series = self.series[self.series_index];
+            self.series_index += 1;
+            let view = match IndexedSegmentView::open(self.images[self.segment]) {
+                Ok(view) => view,
+                Err(error) => {
+                    self.fail(SelectionScanError::Segment(error));
+                    return true;
+                }
+            };
+            let scan = match view.scan_series(series, self.start_ns, self.end_ns) {
+                Ok(scan) => scan,
+                Err(error) => {
+                    self.fail(SelectionScanError::Range(error));
+                    return true;
+                }
+            };
+            let batch: Vec<_> = scan
+                .map(|item| {
+                    item.map(|sample| (series, sample))
+                        .map_err(SelectionScanError::Segment)
+                })
+                .collect();
+            if batch.is_empty() {
+                continue;
+            }
+            self.pending = batch.into_iter();
+            return true;
+        }
+        false
+    }
+
+    fn fail(&mut self, error: SelectionScanError) {
+        self.pending = vec![Err(error)].into_iter();
+        self.segment = self.images.len();
     }
 }
 
