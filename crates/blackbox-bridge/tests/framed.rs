@@ -1,4 +1,4 @@
-use blackbox_bridge::framed::{ingest_framed, FrameDecoder};
+use blackbox_bridge::framed::{ingest_framed, FrameDecoder, FrameError, MAX_FRAME_LEN};
 use blackbox_engine::{engine::Engine, head::Head};
 use blackbox_wal::{AppendIo, RepairIo, Sample, SeriesId, WalAppender, WalHeader};
 use std::io;
@@ -91,4 +91,47 @@ fn recovers_framed_batches_across_stream_splits() {
     let ax = snap.scan(SeriesId(1), i64::MIN, i64::MAX).unwrap();
     assert_eq!(ax[0].value.to_bits(), 1.25f64.to_bits());
     assert_eq!(ax[1].t_ns, 102);
+}
+
+#[test]
+fn rejects_oversized_lengths_and_truncated_final_messages() {
+    let oversized = (MAX_FRAME_LEN + 1).to_le_bytes();
+    let mut decoder = FrameDecoder::new();
+    assert_eq!(
+        decoder.push(&oversized).unwrap_err(),
+        FrameError::Oversized {
+            len: MAX_FRAME_LEN + 1
+        }
+    );
+
+    let (mut backend, engine) = open();
+    let mut bytes = frame(&sample_bytes(1, 100, 1.25));
+    bytes.extend_from_slice(&(MAX_FRAME_LEN + 20).to_le_bytes());
+    let err = {
+        let mut wal = WalAppender::open(&mut backend).unwrap();
+        ingest_framed(bytes.as_slice(), &engine, &mut wal).unwrap_err()
+    };
+    assert_eq!(
+        err,
+        FrameError::Oversized {
+            len: MAX_FRAME_LEN + 20
+        }
+    );
+    let snap = engine.snapshot().unwrap();
+    let kept = snap.scan(SeriesId(1), i64::MIN, i64::MAX).unwrap();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].t_ns, 100);
+
+    let (mut backend, engine) = open();
+    let mut truncated = frame(&sample_bytes(1, 100, 1.25));
+    truncated.extend_from_slice(&frame(&sample_bytes(1, 101, 2.5))[..7]);
+    let err = {
+        let mut wal = WalAppender::open(&mut backend).unwrap();
+        ingest_framed(truncated.as_slice(), &engine, &mut wal).unwrap_err()
+    };
+    assert_eq!(err, FrameError::Truncated);
+    let snap = engine.snapshot().unwrap();
+    let kept = snap.scan(SeriesId(1), i64::MIN, i64::MAX).unwrap();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].value.to_bits(), 1.25f64.to_bits());
 }
