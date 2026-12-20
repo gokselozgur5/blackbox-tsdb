@@ -1,4 +1,6 @@
-use blackbox_cli::{encode_frame, IngestConfig, IngestGate, IngestSample, IngestServer, IngestStore};
+use blackbox_cli::{
+    encode_frame, IngestConfig, IngestGate, IngestSample, IngestServer, IngestStore,
+};
 use blackbox_wal::{Sample, SeriesId};
 use std::{
     fs,
