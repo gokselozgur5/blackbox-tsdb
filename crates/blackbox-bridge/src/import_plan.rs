@@ -1,7 +1,9 @@
 //! Read-only preview of recording metadata before import writes.
 
-use crate::mcapin::McapInError;
-use blackbox_wal::{ChannelKey, SeriesId};
+use crate::mcapin::{inspect_mcap, InspectedChannel, McapInError};
+use blackbox_wal::{AppendIo, ChannelKey, Sample, SeriesCatalog, SeriesId};
+use std::collections::BTreeMap;
+use std::io::Read;
 
 /// One channel identity observed in a recording.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -24,4 +26,28 @@ pub struct ImportPlan {
 pub enum ImportPlanError {
     Recording(McapInError),
     SchemaConflict { key: ChannelKey },
+}
+
+fn schema_tuple(channel: &InspectedChannel) -> (u16, &str, &str, &[u8]) {
+    (
+        channel.schema_id,
+        channel.schema_name.as_str(),
+        channel.schema_encoding.as_str(),
+        channel.schema_data.as_slice(),
+    )
+}
+
+fn bounds(samples: &[(u16, Sample)], channel_id: u16) -> (Option<i64>, Option<i64>, usize) {
+    let mut min_t_ns = None;
+    let mut max_t_ns = None;
+    let mut count = 0usize;
+    for (id, sample) in samples {
+        if *id != channel_id {
+            continue;
+        }
+        count += 1;
+        min_t_ns = Some(min_t_ns.map_or(sample.t_ns, |prev: i64| prev.min(sample.t_ns)));
+        max_t_ns = Some(max_t_ns.map_or(sample.t_ns, |prev: i64| prev.max(sample.t_ns)));
+    }
+    (min_t_ns, max_t_ns, count)
 }
