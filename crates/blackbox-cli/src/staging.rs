@@ -107,6 +107,9 @@ impl ClientStaging {
                 let take = want.min(room);
                 *held += take;
                 *used += take;
+                drop(held);
+                drop(used);
+                inner.changed.notify_all();
                 return take;
             }
             drop(held);
