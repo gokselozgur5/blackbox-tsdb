@@ -113,6 +113,29 @@ impl Fixture {
             .seal_file_at_level(&self.0.join(name), image(&[samples]), level)
             .unwrap();
     }
+
+    fn overlapping(&self) -> Engine {
+        let engine = Engine::new(Default::default());
+        self.seal(&engine, "z.seg", 0, FIRST);
+        self.seal(&engine, "a.seg", 1, SECOND);
+        engine
+    }
+}
+
+const FIRST: &[(i64, f64)] = &[(2, 1.0), (2, -0.0), (2, 3.0)];
+const SECOND: &[(i64, f64)] = &[(2, 4.0)];
+
+fn replacement() -> Vec<u8> {
+    image(&[&[FIRST, SECOND].concat()])
+}
+
+fn replay(snapshot: &blackbox_engine::snapshot::Snapshot) -> Vec<(i64, u64)> {
+    snapshot
+        .scan(SERIES, i64::MIN, i64::MAX)
+        .unwrap()
+        .into_iter()
+        .map(|sample| (sample.t_ns, sample.value.to_bits()))
+        .collect()
 }
 
 #[test]
@@ -123,4 +146,8 @@ fn encodes_revalidate_fixture_blocks() {
     let engine = Engine::new(Default::default());
     fixture.seal(&engine, "one.seg", 0, &[(2, 1.0)]);
     assert!(fixture.0.join("one.seg").is_file());
+    let overlapping = Fixture::new();
+    let engine = overlapping.overlapping();
+    assert_eq!(replay(&engine.snapshot().unwrap()).len(), 4);
+    assert_eq!(replacement(), image(&[&[FIRST, SECOND].concat()]));
 }
