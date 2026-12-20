@@ -1,4 +1,5 @@
 use blackbox_bridge::mcapin::import_mcap;
+use blackbox_bridge::mcapout::{export_mcap, McapChannel};
 use blackbox_engine::{engine::Engine, head::Head};
 use blackbox_wal::{
     AppendIo, ChannelKey, RepairIo, SeriesCatalog, SeriesId, WalAppender, WalHeader,
@@ -199,4 +200,37 @@ fn exported_topics(bytes: &[u8]) -> Vec<(u16, String)> {
             (id, String::from_utf8(body[8..8 + n].to_vec()).unwrap())
         })
         .collect()
+}
+
+#[test]
+fn exported_channels_remain_distinguishable_after_reused_ids() {
+    let (mut catalog_io, mut wal_io, engine) = open();
+    import_one(&imu_recording(), &mut catalog_io, &mut wal_io, &engine);
+    import_one(&gps_recording(), &mut catalog_io, &mut wal_io, &engine);
+    let imu = ChannelKey::new("/imu", &[("axis", "x")]).unwrap();
+    let gps = ChannelKey::new("/gps", &[("fix", "3d")]).unwrap();
+    let channels = [
+        McapChannel {
+            key: imu.clone(),
+            series: SeriesId(0),
+        },
+        McapChannel {
+            key: gps.clone(),
+            series: SeriesId(1),
+        },
+    ];
+    let mut recording = Vec::new();
+    export_mcap(&mut recording, &engine.snapshot().unwrap(), &channels).unwrap();
+    let topics = exported_topics(&recording);
+    assert_eq!(topics.len(), 2);
+    assert_ne!(topics[0].1, topics[1].1);
+    assert_eq!(topics[0].1, "/imu");
+    assert_eq!(topics[1].1, "/gps");
+    let (mut catalog_io, mut wal_io, imported) = open();
+    import_one(&recording, &mut catalog_io, &mut wal_io, &imported);
+    let catalog = SeriesCatalog::open(&mut catalog_io).unwrap();
+    assert_eq!(catalog.get(&imu), Some(SeriesId(0)));
+    assert_eq!(catalog.get(&gps), Some(SeriesId(1)));
+    assert_eq!(scan_bits(&imported, SeriesId(0)), expected_imu());
+    assert_eq!(scan_bits(&imported, SeriesId(1)), expected_gps());
 }
