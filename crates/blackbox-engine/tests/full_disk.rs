@@ -1,8 +1,13 @@
 #![cfg(unix)]
 
+use blackbox_wal::{LockedWal, Sample, SeriesId, WalAppender, WalHeader};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
-use std::{fs, os::unix::fs::DirBuilderExt, path::PathBuf};
+use std::{
+    fs,
+    os::unix::fs::DirBuilderExt,
+    path::{Path, PathBuf},
+};
 
 // One sample for series 3 at timestamp 29, with value 1.25.
 const IMAGE: &[u8] = b"\
@@ -14,6 +19,8 @@ const IMAGE: &[u8] = b"\
     \x00\x00\x00\x00\x1d\x00\x00\x00\x00\x00\x00\x00\x20\x00\x00\x00\
     \x24\x00\x00\x00\x44\x00\x00\x00\x00\x00\x00\x00\xc5\xb2\x83\x79\
     \x47\x45\x53\x42";
+
+const EXPECTED: [(u32, i64, u64); 1] = [(3, 29, 1.25f64.to_bits())];
 
 struct Fixture(PathBuf);
 
@@ -38,10 +45,47 @@ impl Drop for Fixture {
     }
 }
 
+fn acknowledge(path: &Path) {
+    fs::write(
+        path,
+        WalHeader {
+            flags: 0,
+            created_ns: 0,
+        }
+        .encode(),
+    )
+    .unwrap();
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .unwrap();
+    let mut file = LockedWal::lock(file).unwrap();
+    WalAppender::open(&mut file)
+        .unwrap()
+        .append(
+            SeriesId(EXPECTED[0].0),
+            Sample {
+                t_ns: EXPECTED[0].1,
+                value: f64::from_bits(EXPECTED[0].2),
+            },
+        )
+        .unwrap();
+}
+
 #[test]
 fn disposable_fixture_keeps_the_original_image_bytes() {
     let fixture = Fixture::new();
     let path = fixture.0.join("original.seg");
     fs::write(&path, IMAGE).unwrap();
     assert_eq!(fs::read(&path).unwrap(), IMAGE);
+}
+
+#[test]
+fn retains_the_original_log_bytes() {
+    let fixture = Fixture::new();
+    let wal = fixture.0.join("head.wal");
+    acknowledge(&wal);
+    let original = fs::read(&wal).unwrap();
+    assert_eq!(fs::read(&wal).unwrap(), original);
 }
