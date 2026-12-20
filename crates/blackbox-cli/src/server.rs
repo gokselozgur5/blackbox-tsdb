@@ -595,14 +595,7 @@ fn spawn_worker(
                 Err(_) => continue,
             };
             thread::spawn(move || {
-                let mut buf = Vec::new();
-                while let Ok(Some(sample)) =
-                    read_sample_staged(&mut reader, &mut buf, &reader_staging)
-                {
-                    if !reader_queue.push(sample) {
-                        break;
-                    }
-                }
+                read_staged_client(&mut reader, &reader_queue, &reader_staging);
                 reader_staging.release(reader_staging.held());
                 reader_queue.close();
             });
