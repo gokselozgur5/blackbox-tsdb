@@ -221,3 +221,17 @@ fn closed_output_pipe_exits_cleanly() {
     assert_eq!(output.status.code(), Some(0));
     assert!(output.stderr.is_empty());
 }
+
+#[test]
+fn streams_two_segments_in_timestamp_order_when_names_sort_against_time() {
+    let fixture = Fixture::create();
+    write_segment(&fixture.0.join("a.seg"), &[(SeriesId(3), sample(20, 2.0))]);
+    write_segment(&fixture.0.join("z.seg"), &[(SeriesId(3), sample(10, 1.0))]);
+    let mut expected = Vec::new();
+    expected.extend(row(3, 10, 1.0));
+    expected.extend(row(3, 20, 2.0));
+    let output = run_range(&fixture.0, "10", "20", &["3"]);
+    assert_eq!(output.status.code(), Some(0));
+    assert!(output.stderr.is_empty());
+    assert_eq!(output.stdout, expected);
+}
