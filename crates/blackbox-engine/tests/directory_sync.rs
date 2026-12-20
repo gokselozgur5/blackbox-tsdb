@@ -1,9 +1,43 @@
 #![cfg(unix)]
+use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+#[derive(Clone)]
+struct Inode {
+    live: Vec<u8>,
+    durable: Option<Vec<u8>>,
+}
+
+#[derive(Clone, Default)]
+struct DirectoryModel {
+    next_inode: u32,
+    inodes: BTreeMap<u32, Inode>,
+    live: BTreeMap<String, u32>,
+    durable_names: BTreeMap<String, u32>,
+}
+
+impl DirectoryModel {
+    fn write(&mut self, name: &str, bytes: &[u8]) {
+        if let Some(&id) = self.live.get(name) {
+            self.inodes.get_mut(&id).unwrap().live = bytes.to_vec();
+            return;
+        }
+        let id = self.next_inode;
+        self.next_inode += 1;
+        self.inodes.insert(
+            id,
+            Inode {
+                live: bytes.to_vec(),
+                durable: None,
+            },
+        );
+        self.live.insert(name.to_string(), id);
+    }
+}
 
 struct Fixture(PathBuf);
 
