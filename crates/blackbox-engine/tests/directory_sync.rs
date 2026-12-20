@@ -37,6 +37,21 @@ impl DirectoryModel {
         );
         self.live.insert(name.to_string(), id);
     }
+
+    fn sync_file(&mut self, name: &str) {
+        let id = self.live[name];
+        let inode = self.inodes.get_mut(&id).unwrap();
+        inode.durable = Some(inode.live.clone());
+    }
+
+    fn rename(&mut self, from: &str, to: &str) {
+        let id = self.live.remove(from).expect("rename source");
+        self.live.insert(to.to_string(), id);
+    }
+
+    fn sync_directory(&mut self) {
+        self.durable_names = self.live.clone();
+    }
 }
 
 struct Fixture(PathBuf);
