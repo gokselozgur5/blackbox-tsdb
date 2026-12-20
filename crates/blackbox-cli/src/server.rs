@@ -79,12 +79,12 @@ pub struct IngestServer {
     addr: SocketAddr,
     stop: Arc<AtomicBool>,
     live: Arc<LiveQueue>,
-    store: Arc<Mutex<IngestStore>>,
     progress: Arc<SharedProgress>,
     gate: IngestGate,
     sync: SyncGate,
     staging: StagingBudget,
     worker: Option<JoinHandle<()>>,
+    apply: Option<JoinHandle<()>>,
 }
 
 /// Apply complete frames from one loopback client with ordered acknowledgments.
@@ -230,8 +230,8 @@ impl IngestServer {
         limit: StagingLimit,
     ) -> io::Result<Self> {
         let sync = SyncGate::open();
-        let store = Arc::new(Mutex::new(IngestStore::open_with_sync(dir, sync.clone())?));
-        let recovered = store.lock().expect("ingest store").accepted().to_vec();
+        let store = IngestStore::open_with_sync(dir, sync.clone())?;
+        let recovered = store.accepted().to_vec();
         let recovered_seq = recovered.len() as u64;
         let progress = Arc::new(SharedProgress {
             accepted: Mutex::new(recovered),
@@ -250,10 +250,12 @@ impl IngestServer {
         });
         let staging = StagingBudget::new(limit.total_bytes, limit.client_bytes);
         let (client_tx, client_rx) = mpsc::channel();
-        let _dispatch = dispatch_clients(
-            Arc::clone(&store),
+        let apply = spawn_apply(
+            store,
             client_rx,
+            Arc::clone(&stop),
             Arc::clone(&live),
+            Arc::clone(&progress),
             config.gate.clone(),
         );
         let worker = spawn_worker(
@@ -268,12 +270,12 @@ impl IngestServer {
             addr,
             stop,
             live,
-            store,
             progress,
             gate: config.gate,
             sync,
             staging,
             worker: Some(worker),
+            apply: Some(apply),
         })
     }
 
@@ -302,7 +304,11 @@ impl IngestServer {
     }
 
     pub fn accepted(&self) -> Vec<IngestSample> {
-        self.store.lock().expect("ingest store").accepted().to_vec()
+        self.progress
+            .accepted
+            .lock()
+            .expect("ingest progress")
+            .clone()
     }
 
     pub fn staging_used(&self) -> usize {
@@ -330,15 +336,15 @@ impl IngestServer {
     }
 
     pub fn accepted_seq(&self) -> u64 {
-        self.store.lock().expect("ingest store").accepted_seq()
+        self.progress.accepted_seq.load(Ordering::SeqCst)
     }
 
     pub fn confirmed_seq(&self) -> u64 {
-        self.store.lock().expect("ingest store").confirmed_seq()
+        self.progress.confirmed_seq.load(Ordering::SeqCst)
     }
 
     pub fn sync_failed(&self) -> bool {
-        self.store.lock().expect("ingest store").sync_failed()
+        self.progress.sync_failed.load(Ordering::SeqCst)
     }
 
     pub fn wait_for_accepted(&self, target: u64) {
@@ -419,7 +425,7 @@ fn apply_client(
 fn spawn_apply(
     mut store: IngestStore,
     clients: mpsc::Receiver<ApplyClient>,
-    stop: Arc<AtomicBool>,
+    _stop: Arc<AtomicBool>,
     live: Arc<LiveQueue>,
     progress: Arc<SharedProgress>,
     gate: IngestGate,
@@ -432,7 +438,12 @@ fn spawn_apply(
                 if live_clients.is_empty() {
                     match clients.recv() {
                         Ok(client) => live_clients.push(client),
-                        Err(_) => break,
+                        Err(_) => {
+                            while let Ok(client) = clients.try_recv() {
+                                live_clients.push(client);
+                            }
+                            break;
+                        }
                     }
                 }
                 while let Ok(client) = clients.try_recv() {
@@ -459,7 +470,7 @@ fn spawn_apply(
                         }
                     }
                 }
-                if failed.is_some() || (stop.load(Ordering::SeqCst) && live_clients.is_empty()) {
+                if failed.is_some() {
                     break;
                 }
             }
@@ -578,6 +589,9 @@ impl Drop for IngestServer {
         let _ = TcpStream::connect(self.addr);
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
+        }
+        if let Some(apply) = self.apply.take() {
+            let _ = apply.join();
         }
         let mut active = self.live.active.lock().expect("ingest client");
         while *active > 0 {
