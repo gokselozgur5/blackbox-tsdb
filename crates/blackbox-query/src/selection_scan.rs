@@ -38,8 +38,13 @@ impl std::error::Error for SelectionScanError {
 
 /// Iterator over samples from a resolved series selection.
 pub struct SelectionScan<'a> {
+    images: Vec<&'a [u8]>,
+    series: Vec<SeriesId>,
+    start_ns: i64,
+    end_ns: i64,
+    segment: usize,
+    series_index: usize,
     pending: std::vec::IntoIter<Result<SelectedSample, SelectionScanError>>,
-    _marker: std::marker::PhantomData<&'a [u8]>,
 }
 
 impl Iterator for SelectionScan<'_> {
@@ -52,8 +57,8 @@ impl Iterator for SelectionScan<'_> {
 
 /// Scan an inclusive timestamp range over a resolved series selection.
 pub fn scan_selection<'a>(
-    _segments: &[&'a [u8]],
-    _selection: &[SeriesId],
+    segments: &[&'a [u8]],
+    selection: &[SeriesId],
     start_ns: i64,
     end_ns: i64,
 ) -> Result<SelectionScan<'a>, SelectionScanError> {
@@ -63,8 +68,21 @@ pub fn scan_selection<'a>(
             end_ns,
         }));
     }
+    let mut series = selection.to_vec();
+    series.sort_unstable();
+    series.dedup();
+    let images = if series.is_empty() {
+        Vec::new()
+    } else {
+        segments.to_vec()
+    };
     Ok(SelectionScan {
+        images,
+        series,
+        start_ns,
+        end_ns,
+        segment: 0,
+        series_index: 0,
         pending: Vec::new().into_iter(),
-        _marker: std::marker::PhantomData,
     })
 }
