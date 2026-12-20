@@ -160,3 +160,16 @@ fn reused_channel_ids_keep_distinct_topics_after_sequential_import() {
     assert_eq!(scan_bits(&engine, SeriesId(1)), expected_gps());
     assert_eq!(scan_bits(&engine, SeriesId(0))[0], (100, 1.25f64.to_bits()));
 }
+
+#[test]
+fn identical_named_channels_resolve_to_the_same_series() {
+    let (mut catalog_io, mut wal_io, engine) = open();
+    import_one(&imu_recording(), &mut catalog_io, &mut wal_io, &engine);
+    let imu = ChannelKey::new("/imu", &[("axis", "x")]).unwrap();
+    let first = SeriesCatalog::open(&mut catalog_io).unwrap().get(&imu);
+    import_one(&gps_recording(), &mut catalog_io, &mut wal_io, &engine);
+    let catalog = SeriesCatalog::open(&mut catalog_io).unwrap();
+    assert_eq!(first, Some(SeriesId(0)));
+    assert_eq!(catalog.get(&imu), first);
+    assert_eq!(scan_bits(&engine, SeriesId(0)), expected_imu());
+}
