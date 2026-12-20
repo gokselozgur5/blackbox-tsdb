@@ -108,6 +108,11 @@ impl SelectionScan<'_> {
 }
 
 /// Scan an inclusive timestamp range over a resolved series selection.
+///
+/// `selection` is the series set already resolved by the engine. Unrelated
+/// series are skipped. An empty selection yields an empty iterator without
+/// opening segment data blocks. Segments are visited in caller order, and
+/// selected series are visited in ascending identifier order.
 pub fn scan_selection<'a>(
     segments: &[&'a [u8]],
     selection: &[SeriesId],
