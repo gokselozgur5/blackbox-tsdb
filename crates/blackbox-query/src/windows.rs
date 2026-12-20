@@ -30,3 +30,26 @@ impl std::fmt::Display for WindowError {
 }
 
 impl std::error::Error for WindowError {}
+
+/// Map one timestamp onto the epoch-aligned window of the given width.
+///
+/// Windows use floor division, so timestamps before the epoch keep a left
+/// edge at or below the sample. The returned interval is half-open.
+///
+/// # Errors
+///
+/// Returns [`WindowError::NonPositiveWidth`] when `width` is zero or negative.
+/// Returns [`WindowError::Overflow`] when either edge does not fit in `i64`.
+pub fn window(t_ns: i64, width: i64) -> Result<Window, WindowError> {
+    if width <= 0 {
+        return Err(WindowError::NonPositiveWidth { width });
+    }
+    let left_ns = t_ns
+        .div_euclid(width)
+        .checked_mul(width)
+        .ok_or(WindowError::Overflow { t_ns, width })?;
+    let right_ns = left_ns
+        .checked_add(width)
+        .ok_or(WindowError::Overflow { t_ns, width })?;
+    Ok(Window { left_ns, right_ns })
+}
