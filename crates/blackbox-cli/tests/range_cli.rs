@@ -6,6 +6,7 @@ use blackbox_wal::{crc32c, encode_sample, Sample, SeriesId, WalHeader};
 use std::{
     fs,
     path::{Path, PathBuf},
+    process::{Command, Output},
     sync::atomic::{AtomicUsize, Ordering},
 };
 
@@ -81,4 +82,19 @@ fn write_segment(path: &Path, input: &[(SeriesId, Sample)]) {
     image.extend(crc32c(&directory).to_le_bytes());
     image.extend(b"GESB");
     fs::write(path, image).unwrap();
+}
+
+fn row(series: u32, timestamp: i64, value: f64) -> [u8; 20] {
+    let mut bytes = [0; 20];
+    bytes[..4].copy_from_slice(&series.to_le_bytes());
+    bytes[4..12].copy_from_slice(&timestamp.to_le_bytes());
+    bytes[12..].copy_from_slice(&value.to_bits().to_le_bytes());
+    bytes
+}
+
+fn run_range(dir: &Path, start: &str, end: &str, series: &[&str]) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_blackbox-cli"));
+    command.args(["range", dir.to_str().unwrap(), start, end]);
+    command.args(series);
+    command.output().unwrap()
 }
