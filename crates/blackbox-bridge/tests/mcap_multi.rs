@@ -1,5 +1,8 @@
+use blackbox_bridge::mcapin::import_mcap;
 use blackbox_engine::{engine::Engine, head::Head};
-use blackbox_wal::{AppendIo, RepairIo, WalHeader};
+use blackbox_wal::{
+    AppendIo, ChannelKey, RepairIo, SeriesCatalog, SeriesId, WalAppender, WalHeader,
+};
 use std::io;
 
 struct MemoryWal(Vec<u8>);
@@ -113,4 +116,26 @@ fn expected_imu() -> Vec<(i64, u64)> {
 
 fn expected_gps() -> Vec<(i64, u64)> {
     vec![(200, 9.5f64.to_bits())]
+}
+
+fn import_one(
+    recording: &[u8],
+    catalog_io: &mut MemoryWal,
+    wal_io: &mut MemoryWal,
+    engine: &Engine,
+) -> usize {
+    let mut catalog = SeriesCatalog::open(catalog_io).unwrap();
+    let mut wal = WalAppender::open(wal_io).unwrap();
+    import_mcap(recording, &mut catalog, engine, &mut wal).unwrap()
+}
+
+fn scan_bits(engine: &Engine, series: SeriesId) -> Vec<(i64, u64)> {
+    engine
+        .snapshot()
+        .unwrap()
+        .scan(series, i64::MIN, i64::MAX)
+        .unwrap()
+        .into_iter()
+        .map(|sample| (sample.t_ns, sample.value.to_bits()))
+        .collect()
 }
