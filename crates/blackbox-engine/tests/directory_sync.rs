@@ -228,3 +228,47 @@ fn synced_file_survives_when_a_volatile_rename_is_discarded() {
     assert_eq!(recovered, original, "original={original:?} recovered={recovered:?}");
     assert_eq!(model.bytes("7.seg.tmp"), Some(original.as_slice()));
 }
+
+fn publish_until_rename(root: &Path) -> (DirectoryModel, Vec<u8>, Vec<u8>) {
+    let wal_bytes = acknowledge(&root.join("head.wal"));
+    let mut model = DirectoryModel::default();
+    model.write("head.wal", &wal_bytes);
+    model.sync_file("head.wal");
+    model.write("7.seg.tmp", IMAGE);
+    model.sync_file("7.seg.tmp");
+    model.sync_directory();
+    model.rename("7.seg.tmp", "7.seg");
+    (model, wal_bytes, IMAGE.to_vec())
+}
+
+#[test]
+fn recovered_acknowledgements_match_before_and_after_the_directory_barrier() {
+    let expected = [ACKED];
+    for persist in [true, false] {
+        let fixture = Fixture::new();
+        let (mut model, wal_bytes, image) = publish_until_rename(&fixture.0);
+        model.crash(persist);
+        model.materialize(&fixture.0);
+        assert_eq!(fs::read(fixture.0.join("head.wal")).unwrap(), wal_bytes);
+        if persist {
+            assert_eq!(fs::read(fixture.0.join("7.seg")).unwrap(), image);
+        } else {
+            assert!(!fixture.0.join("7.seg").exists());
+            assert_eq!(fs::read(fixture.0.join("7.seg.tmp")).unwrap(), image);
+        }
+        assert_eq!(recover(&fixture.0), expected);
+    }
+
+    let fixture = Fixture::new();
+    let (mut model, wal_bytes, image) = publish_until_rename(&fixture.0);
+    model.sync_directory();
+    for persist in [true, false] {
+        let mut crashed = model.clone();
+        crashed.crash(persist);
+        crashed.materialize(&fixture.0);
+        assert_eq!(fs::read(fixture.0.join("head.wal")).unwrap(), wal_bytes);
+        assert_eq!(fs::read(fixture.0.join("7.seg")).unwrap(), image);
+        assert!(!fixture.0.join("7.seg.tmp").exists());
+        assert_eq!(recover(&fixture.0), expected);
+    }
+}
