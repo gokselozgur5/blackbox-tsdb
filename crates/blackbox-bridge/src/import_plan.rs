@@ -51,3 +51,18 @@ fn bounds(samples: &[(u16, Sample)], channel_id: u16) -> (Option<i64>, Option<i6
     }
     (min_t_ns, max_t_ns, count)
 }
+
+fn merge_bounds(
+    left: (Option<i64>, Option<i64>, usize),
+    right: (Option<i64>, Option<i64>, usize),
+) -> (Option<i64>, Option<i64>, usize) {
+    let min_t_ns = match (left.0, right.0) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    };
+    let max_t_ns = match (left.1, right.1) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (a, b) => a.or(b),
+    };
+    (min_t_ns, max_t_ns, left.2 + right.2)
+}
