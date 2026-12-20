@@ -96,7 +96,7 @@ pub fn aggregate(
         return Ok(Vec::new());
     }
     let mut rows = Vec::new();
-    let mut current = None;
+    let mut current: Option<WindowAggregate> = None;
     for (&t_ns, &value) in timestamps.iter().zip(values) {
         let window = crate::windows::window(t_ns, width)?;
         match current.as_mut() {
