@@ -225,3 +225,15 @@ fn interrupted_repair_matches_uninterrupted_recovery() {
         assert_confirmed(&samples, &original);
     }
 }
+
+#[test]
+fn failed_sync_keeps_truncated_wal_on_the_same_fixture() {
+    let fixture = Fixture::new();
+    let path = fixture.0.join("tail.wal");
+    let original = original_image();
+    fs::write(&path, &original).unwrap();
+    interrupt_repair(&path, &original, false, true, None);
+    let leftover = fs::read(&path).unwrap();
+    assert_eq!(leftover, confirmed_prefix(), "original {original:?}");
+    assert_eq!(decode_samples(&recover(&path)), EXPECTED);
+}
