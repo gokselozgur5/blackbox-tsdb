@@ -1,4 +1,6 @@
-use blackbox_codec::{decode_chunks, DeltaDecoder, DeltaEncoder, XorDecoder, XorEncoder};
+use blackbox_codec::{
+    decode_chunks, ChunkError, DeltaDecoder, DeltaEncoder, XorDecoder, XorEncoder,
+};
 
 #[test]
 fn reconstructs_unequal_chunk_sizes_bit_for_bit() {
@@ -57,4 +59,40 @@ fn reconstructs_unequal_chunk_sizes_bit_for_bit() {
     .unwrap();
     assert_eq!(timestamps, expected_timestamps);
     assert_eq!(values, expected_values);
+}
+
+#[test]
+fn rejects_unequal_column_counts_without_publishing() {
+    let mut timestamp_encoder = DeltaEncoder::default();
+    for timestamp in [1, 2, 3] {
+        timestamp_encoder.push(timestamp).unwrap();
+    }
+    let mut value_encoder = XorEncoder::default();
+    for bits in [1.0f64.to_bits(), 2.0f64.to_bits()] {
+        value_encoder.push(bits).unwrap();
+    }
+    let timestamp_bits = timestamp_encoder.bit_len();
+    let value_bits = value_encoder.bit_len();
+    let timestamp_bytes = timestamp_encoder.finish();
+    let value_bytes = value_encoder.finish();
+    let mut timestamps = vec![7];
+    let mut values = vec![8];
+    let error = decode_chunks(
+        &timestamp_bytes,
+        timestamp_bits,
+        &value_bytes,
+        value_bits,
+        &mut timestamps,
+        &mut values,
+    )
+    .unwrap_err();
+    assert_eq!(
+        error,
+        ChunkError::CountMismatch {
+            timestamps: 3,
+            values: 2
+        }
+    );
+    assert_eq!(timestamps, vec![7]);
+    assert_eq!(values, vec![8]);
 }
