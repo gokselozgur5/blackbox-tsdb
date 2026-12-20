@@ -1,5 +1,6 @@
+use blackbox_bridge::framed::{ingest_framed, FrameDecoder};
 use blackbox_engine::{engine::Engine, head::Head};
-use blackbox_wal::{AppendIo, RepairIo, WalHeader};
+use blackbox_wal::{AppendIo, RepairIo, Sample, SeriesId, WalAppender, WalHeader};
 use std::io;
 
 struct MemoryWal(Vec<u8>);
@@ -47,4 +48,47 @@ fn frame(payload: &[u8]) -> Vec<u8> {
     let mut out = (payload.len() as u32).to_le_bytes().to_vec();
     out.extend_from_slice(payload);
     out
+}
+
+fn two_batches() -> Vec<u8> {
+    let mut first = sample_bytes(1, 100, 1.25).to_vec();
+    first.extend_from_slice(&sample_bytes(2, 101, -0.0));
+    let mut bytes = frame(&first);
+    bytes.extend(frame(&sample_bytes(1, 102, 2.5)));
+    bytes
+}
+
+#[test]
+fn recovers_framed_batches_across_stream_splits() {
+    let bytes = two_batches();
+    let mut decoder = FrameDecoder::new();
+    let mut decoded = Vec::new();
+    for chunk in bytes.chunks(1) {
+        decoded.extend(decoder.push(chunk).unwrap());
+    }
+    decoder.finish().unwrap();
+    assert_eq!(decoded.len(), 3);
+    assert_eq!(decoded[0].series, SeriesId(1));
+    assert_eq!(decoded[0].sample.t_ns, 100);
+    assert_eq!(decoded[0].sample.value.to_bits(), 1.25f64.to_bits());
+    assert_eq!(decoded[1].series, SeriesId(2));
+    assert_eq!(decoded[1].sample.value.to_bits(), (-0.0f64).to_bits());
+    assert_eq!(
+        decoded[2].sample,
+        Sample {
+            t_ns: 102,
+            value: 2.5
+        }
+    );
+
+    let (mut backend, engine) = open();
+    let n = {
+        let mut wal = WalAppender::open(&mut backend).unwrap();
+        ingest_framed(bytes.as_slice(), &engine, &mut wal).unwrap()
+    };
+    assert_eq!(n, 3);
+    let snap = engine.snapshot().unwrap();
+    let ax = snap.scan(SeriesId(1), i64::MIN, i64::MAX).unwrap();
+    assert_eq!(ax[0].value.to_bits(), 1.25f64.to_bits());
+    assert_eq!(ax[1].t_ns, 102);
 }
