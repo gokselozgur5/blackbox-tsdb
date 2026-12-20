@@ -1,9 +1,37 @@
+use blackbox_wal::{decode_sample, WalHeader, WAL_HEADER_LEN};
 use std::fs;
 #[cfg(unix)]
 use std::os::unix::fs::DirBuilderExt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+const HEADER: [u8; 16] = *b"BWAL\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00";
+const CONFIRMED: [u8; 26] = [
+    0x78, 0x00, 0x67, 0x9b, 8, 0, 7, 0, 0, 0, 42, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x80,
+];
+const TORN: [u8; 10] = [0xad, 0xae, 0xe3, 0x5c, 8, 0, 7, 0, 0, 0];
+const EXPECTED: [(u32, i64, u64); 1] = [(7, 42, (-0.0f64).to_bits())];
+
+fn original_image() -> Vec<u8> {
+    [HEADER.as_slice(), CONFIRMED.as_slice(), TORN.as_slice()].concat()
+}
+
+fn confirmed_prefix() -> Vec<u8> {
+    [HEADER.as_slice(), CONFIRMED.as_slice()].concat()
+}
+
+fn decode_samples(bytes: &[u8]) -> Vec<(u32, i64, u64)> {
+    WalHeader::decode(bytes).unwrap();
+    let mut offset = WAL_HEADER_LEN;
+    let mut samples = Vec::new();
+    while offset < bytes.len() {
+        let (series, sample, consumed) = decode_sample(&bytes[offset..], offset as u64).unwrap();
+        samples.push((series.0, sample.t_ns, sample.value.to_bits()));
+        offset += consumed;
+    }
+    samples
+}
 
 struct Fixture(PathBuf);
 
@@ -44,4 +72,16 @@ fn disposable_fixture_starts_empty_and_is_removed() {
         fixture.0.clone()
     };
     assert!(!path.exists());
+}
+
+#[test]
+fn original_image_keeps_one_confirmed_sample() {
+    let fixture = Fixture::new();
+    let path = fixture.0.join("tail.wal");
+    let original = original_image();
+    fs::write(&path, &original).unwrap();
+    let retained = fs::read(&path).unwrap();
+    assert_eq!(retained, original);
+    assert_eq!(decode_samples(&confirmed_prefix()), EXPECTED);
+    assert_eq!(retained, original_image());
 }
