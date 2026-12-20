@@ -98,12 +98,15 @@ impl IngestStore {
 
     pub fn append_buffered(&mut self, record: IngestSample) -> io::Result<()> {
         self.wal_file.defer = true;
-        let mut wal = WalAppender::open(&mut self.wal_file)
-            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}")))?;
-        self.engine
-            .append(&mut wal, record.series, record.sample)
-            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}")))?;
+        let appended = (|| {
+            let mut wal = WalAppender::open(&mut self.wal_file)
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}")))?;
+            self.engine
+                .append(&mut wal, record.series, record.sample)
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}")))
+        })();
         self.wal_file.defer = false;
+        appended?;
         self.accepted.push(record);
         Ok(())
     }
