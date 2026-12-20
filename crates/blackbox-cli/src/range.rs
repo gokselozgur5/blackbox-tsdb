@@ -2,8 +2,10 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
 
+use blackbox_segment::blocks::{Sample as BlockSample, SeriesId as BlockSeries};
 use blackbox_segment::footer::SegmentError;
 use blackbox_segment::prune::PruneError;
+use blackbox_segment::views::IndexedSegmentView;
 use blackbox_wal::{decode_sample, Sample, SeriesId, StorageError, WalHeader, WAL_HEADER_LEN};
 
 /// A range stream could not be read or written.
@@ -82,4 +84,32 @@ fn load_segments(dir: &Path) -> Result<Vec<Vec<u8>>, RangeError> {
         images.push(fs::read(path).map_err(RangeError::Io)?);
     }
     Ok(images)
+}
+
+fn channel_samples(
+    series: SeriesId,
+    segments: &[Vec<u8>],
+    head: &[(SeriesId, Sample)],
+    start_ns: i64,
+    end_ns: i64,
+) -> Result<Vec<BlockSample>, RangeError> {
+    let mut samples = Vec::new();
+    for image in segments {
+        let view = IndexedSegmentView::open(image).map_err(RangeError::InvalidSegment)?;
+        let scan = view
+            .scan_series(BlockSeries(series.0), start_ns, end_ns)
+            .map_err(RangeError::Range)?;
+        for sample in scan {
+            samples.push(sample.map_err(RangeError::InvalidSegment)?);
+        }
+    }
+    for &(id, sample) in head {
+        if id == series && sample.t_ns >= start_ns && sample.t_ns <= end_ns {
+            samples.push(BlockSample {
+                t_ns: sample.t_ns,
+                value: sample.value,
+            });
+        }
+    }
+    Ok(samples)
 }
