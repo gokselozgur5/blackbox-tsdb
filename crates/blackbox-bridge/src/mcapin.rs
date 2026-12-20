@@ -1,6 +1,7 @@
 //! MCAP import into catalog registrations and engine writes.
 
-use blackbox_wal::{ChannelKey, Sample};
+use blackbox_engine::engine::Engine;
+use blackbox_wal::{AppendIo, ChannelKey, Sample, SeriesCatalog, WalAppender};
 use std::collections::HashMap;
 use std::io::Read;
 
@@ -334,10 +335,21 @@ fn sample_from_message(message: &Message) -> Result<Sample, McapInError> {
 ///
 /// The recording is fully validated before any catalog or sample write.
 /// Channel identity is the topic plus metadata tags.
-pub fn import_mcap<R: Read>(mut input: R) -> Result<usize, McapInError> {
+pub fn import_mcap<R, C, B>(
+    mut input: R,
+    catalog: &mut SeriesCatalog<'_, C>,
+    engine: &Engine,
+    wal: &mut WalAppender<'_, B>,
+) -> Result<usize, McapInError>
+where
+    R: Read,
+    C: AppendIo + ?Sized,
+    B: AppendIo + ?Sized,
+{
     let mut bytes = Vec::new();
     input.read_to_end(&mut bytes).map_err(|_| McapInError::Io)?;
     let recording = parse_recording(&bytes)?;
+    let mut planned = Vec::new();
     let mut channel_ids: Vec<u16> = recording.channels.keys().copied().collect();
     channel_ids.sort_unstable();
     for channel_id in channel_ids {
@@ -345,10 +357,22 @@ pub fn import_mcap<R: Read>(mut input: R) -> Result<usize, McapInError> {
             .channels
             .get(&channel_id)
             .ok_or(McapInError::Malformed)?;
-        channel_key(channel)?;
+        planned.push((channel.id, channel_key(channel)?));
     }
+    let mut samples = Vec::new();
     for message in &recording.messages {
-        sample_from_message(message)?;
+        samples.push((message.channel_id, sample_from_message(message)?));
+    }
+    let mut ids = HashMap::new();
+    for (channel_id, key) in planned {
+        let id = catalog.register(key).map_err(|_| McapInError::Catalog)?;
+        ids.insert(channel_id, id);
+    }
+    for (channel_id, sample) in samples {
+        let series = *ids.get(&channel_id).ok_or(McapInError::Malformed)?;
+        engine
+            .append(wal, series, sample)
+            .map_err(|_| McapInError::Write)?;
     }
     Ok(recording.messages.len())
 }
