@@ -11,11 +11,30 @@ pub fn read_sample(input: &mut impl Read, buf: &mut Vec<u8>) -> io::Result<Optio
 
 /// Reads one sample while charging received bytes to a client reservation.
 pub(crate) fn read_sample_staged(
-    input: &mut impl Read,
+    input: &mut TcpStream,
     buf: &mut Vec<u8>,
     staging: &ClientStaging,
 ) -> io::Result<Option<IngestSample>> {
-    read_sample_with(input, buf, Some(staging))
+    loop {
+        if buf.len() >= 4 {
+            let len = u32::from_le_bytes(buf[..4].try_into().expect("length prefix"));
+            if len != SAMPLE_PAYLOAD_LEN {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "ingest frame length is not a sample payload",
+                ));
+            }
+            let total = 4 + len as usize;
+            if buf.len() >= total {
+                let sample = decode_payload(&buf[4..total]).expect("checked sample payload");
+                buf.drain(..total);
+                return Ok(Some(sample));
+            }
+        }
+        if fill_staged(input, buf, staging)? == 0 {
+            return Ok(None);
+        }
+    }
 }
 
 fn read_sample_with(
