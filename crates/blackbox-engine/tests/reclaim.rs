@@ -300,3 +300,35 @@ fn check_pin(step: usize, op: &str, held: &Pin) {
         );
     }
 }
+
+#[test]
+fn cycles_inserts_removals_compactions_and_snapshot_release() {
+    let fixture = Fixture::new();
+    let engine = Engine::new(Default::default());
+    let mut store = Store::default();
+    let mut step = 0;
+    let mut tick = |op: &str, store: &Store, pin: Option<&Pin>| {
+        step += 1;
+        check_scan(step, op, &engine, store);
+        check_files(step, op, store);
+        if let Some(held) = pin {
+            check_pin(step, op, held);
+        }
+    };
+
+    insert(&fixture, &engine, &mut store, &[(1, 1.0), (2, 2.0)]);
+    seal(&fixture, &engine, &mut store, "a.seg", 1);
+    tick("seal-a", &store, None);
+    insert(&fixture, &engine, &mut store, &[(2, 3.0), (3, 4.0)]);
+    seal(&fixture, &engine, &mut store, "b.seg", 0);
+    tick("seal-b", &store, None);
+    let held = pin(&engine, &store);
+    tick("pin", &store, Some(&held));
+    remove(&engine, &mut store, 2, 2);
+    tick("delete-2", &store, Some(&held));
+    assert!(compact(&fixture, &engine, &mut store, "out0.seg"));
+    tick("compact-0", &store, Some(&held));
+    drop(held);
+    engine.retry_retired().unwrap();
+    tick("release", &store, None);
+}
