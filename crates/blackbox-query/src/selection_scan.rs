@@ -51,7 +51,14 @@ impl Iterator for SelectionScan<'_> {
     type Item = Result<SelectedSample, SelectionScanError>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        self.pending.next()
+        loop {
+            if let Some(item) = self.pending.next() {
+                return Some(item);
+            }
+            if !self.load_next_batch() {
+                return None;
+            }
+        }
     }
 }
 
