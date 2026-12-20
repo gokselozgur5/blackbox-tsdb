@@ -50,3 +50,20 @@ pub enum CsvSchemaError {
     Catalog,
     Write { row: usize },
 }
+
+fn find_column(header: &[String], name: &str) -> Result<usize, CsvSchemaError> {
+    let mut found = None;
+    for (index, column) in header.iter().enumerate() {
+        if column == name {
+            if found.is_some() {
+                return Err(CsvSchemaError::AmbiguousColumn {
+                    column: name.to_owned(),
+                });
+            }
+            found = Some(index);
+        }
+    }
+    found.ok_or_else(|| CsvSchemaError::MissingColumn {
+        column: name.to_owned(),
+    })
+}
