@@ -120,6 +120,27 @@ pub fn plan_compaction<'a>(
     Ok(None)
 }
 
+/// Plan a rewrite only when the replacement fits the temporary output budget.
+///
+/// Input selection reuses [plan_compaction] with no extra input-byte cap.
+/// `output_bytes` is the caller-known replacement length. When that length
+/// exceeds `max_output_bytes`, or no complete group exists, the result is a
+/// deferral and the inventory is left unchanged.
+pub fn plan_compaction_output<'a>(
+    inventory: &[LevelSegment<'a>],
+    source_level: u32,
+    output_bytes: u64,
+    max_output_bytes: u64,
+) -> Result<OutputCompaction<'a>, CompactionError<'a>> {
+    let Some(plan) = plan_compaction(inventory, source_level, u64::MAX)? else {
+        return Ok(OutputCompaction::Deferred(CompactionDeferral::NoCandidate));
+    };
+    if output_bytes > max_output_bytes {
+        return Ok(OutputCompaction::Deferred(CompactionDeferral::OutputBudget));
+    }
+    Ok(OutputCompaction::Rewrite(plan))
+}
+
 /// A compaction could not publish a replay-equivalent replacement.
 #[derive(Debug)]
 pub enum PublishCompactionError {
