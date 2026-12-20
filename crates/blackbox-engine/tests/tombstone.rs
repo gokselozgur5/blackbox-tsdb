@@ -3,6 +3,11 @@ use blackbox_segment::{
     directory::DirectoryEntry,
 };
 use blackbox_wal::crc32c;
+use std::{
+    fs,
+    path::PathBuf,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 fn encode_entry(block: &[(i64, f64)], offset: u32) -> (DirectoryEntry, Vec<u8>) {
     let series_id = BlockSeries(3);
@@ -49,6 +54,27 @@ fn image(blocks: &[&[(i64, f64)]]) -> Vec<u8> {
     bytes
 }
 
+struct Fixture(PathBuf);
+
+impl Fixture {
+    fn new() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "blackbox-tombstone-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed),
+        ));
+        fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
 #[test]
 fn encodes_fixture_blocks_with_inclusive_bounds() {
     let (entry, encoded) = encode_entry(&[(1, 1.0), (3, 4.0)], 32);
@@ -57,4 +83,5 @@ fn encodes_fixture_blocks_with_inclusive_bounds() {
     assert_eq!(entry.offset, 32);
     assert_eq!(entry.len, encoded.len() as u32);
     assert!(image(&[&[(1, 1.0), (3, 4.0)]]).starts_with(b"BSEG"));
+    assert!(Fixture::new().0.is_dir());
 }
