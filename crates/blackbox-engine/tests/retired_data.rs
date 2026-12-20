@@ -161,6 +161,22 @@ impl Stream {
     }
 }
 
+struct Originals(Vec<(PathBuf, Vec<u8>)>);
+
+impl Originals {
+    fn retain(&mut self, path: &Path) {
+        self.0.push((path.to_path_buf(), fs::read(path).unwrap()));
+    }
+
+    fn check(&self, op: &str) {
+        for (path, bytes) in &self.0 {
+            if path.exists() && fs::read(path).unwrap() != *bytes {
+                fail(op, &format!("bytes changed at {}", path.display()));
+            }
+        }
+    }
+}
+
 fn fail(op: &str, detail: &str) -> ! {
     panic!("smallest mismatching input ({op}): {detail}");
 }
@@ -214,4 +230,7 @@ fn encodes_fixture_blocks_with_inclusive_bounds() {
     if let Some(detail) = first_mismatch(&stream.visible(LEFT), &[]) {
         fail("filter", &detail);
     }
+    let mut originals = Originals(Vec::new());
+    originals.retain(&fixture.0.join("one.seg"));
+    originals.check("retain");
 }
