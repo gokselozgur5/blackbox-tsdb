@@ -140,8 +140,8 @@ fn encodes_fixture_blocks_with_inclusive_bounds() {
 fn compaction_cannot_resurrect_a_deleted_range_from_a_lower_level() {
     let fixture = Fixture::new();
     let engine = Engine::new(Default::default());
-    fixture.seal(&engine, "deep.seg", 2, &[(2, 9.0)]);
     fixture.seal(&engine, "mid.seg", 1, &[(1, 1.0), (2, 2.0)]);
+    fixture.seal(&engine, "deep.seg", 2, &[(2, 9.0)]);
     fixture.seal(&engine, "top.seg", 0, &[(2, 3.0), (3, 4.0)]);
     engine.delete_range(2, 2).unwrap();
     let pinned = engine.snapshot().unwrap();
