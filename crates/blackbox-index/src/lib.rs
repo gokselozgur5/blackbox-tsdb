@@ -15,4 +15,4 @@ pub use matchers::{TagIndex, TagPredicate};
 pub use persist::PersistenceError;
 pub use view::MatcherView;
 
-pub use postings::PostingList;
+pub use postings::{container_reads, reset_container_reads, PostingList};
