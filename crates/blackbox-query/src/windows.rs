@@ -74,5 +74,20 @@ pub fn window(t_ns: i64, width: i64) -> Result<Window, WindowError> {
 /// The input slice is left unchanged. The first mapping error is returned
 /// and no partial window list is produced.
 pub fn partition(timestamps: &[i64], width: i64) -> Result<Vec<Window>, WindowError> {
-    timestamps.iter().map(|&t_ns| window(t_ns, width)).collect()
+    partition_origin(timestamps, width, 0)
+}
+
+/// Partition a timestamp column into origin-aligned windows.
+///
+/// The input slice is left unchanged. The first mapping error is returned
+/// and no partial window list is produced.
+pub fn partition_origin(
+    timestamps: &[i64],
+    width: i64,
+    origin_ns: i64,
+) -> Result<Vec<Window>, WindowError> {
+    timestamps
+        .iter()
+        .map(|&t_ns| window_origin(t_ns, width, origin_ns))
+        .collect()
 }
