@@ -52,6 +52,28 @@ impl DirectoryModel {
     fn sync_directory(&mut self) {
         self.durable_names = self.live.clone();
     }
+
+    fn crash(&mut self, persist_rename: bool) {
+        self.inodes.retain(|_, inode| inode.durable.is_some());
+        for inode in self.inodes.values_mut() {
+            inode.live = inode.durable.clone().unwrap();
+        }
+        if persist_rename {
+            self.durable_names = self.live.clone();
+        } else {
+            self.live = self.durable_names.clone();
+        }
+        self.live.retain(|_, id| self.inodes.contains_key(id));
+        self.durable_names
+            .retain(|_, id| self.inodes.contains_key(id));
+    }
+
+    fn bytes(&self, name: &str) -> Option<&[u8]> {
+        self.live
+            .get(name)
+            .and_then(|id| self.inodes.get(id))
+            .map(|inode| inode.live.as_slice())
+    }
 }
 
 struct Fixture(PathBuf);
