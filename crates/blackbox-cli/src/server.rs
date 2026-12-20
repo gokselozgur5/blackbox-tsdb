@@ -127,6 +127,7 @@ impl IngestServer {
             Arc::clone(&store),
             config.gate.clone(),
             config.buffer_frames.max(1),
+            staging.clone(),
         );
         Ok(Self {
             addr,
@@ -182,6 +183,7 @@ fn spawn_worker(
     store: Arc<Mutex<IngestStore>>,
     gate: IngestGate,
     limit: usize,
+    staging: StagingBudget,
 ) -> JoinHandle<()> {
     thread::spawn(move || {
         while !stop.load(Ordering::SeqCst) {
@@ -198,7 +200,7 @@ fn spawn_worker(
             let queue = Arc::new(FrameQueue::new(limit));
             *live.queue.lock().expect("ingest queue") = Some(Arc::clone(&queue));
             live.ready.notify_all();
-            let _ = serve_client(stream, &queue, &store, &gate);
+            let _ = serve_staged(stream, &queue, &store, &gate, staging.client());
             queue.close();
             *live.queue.lock().expect("ingest queue") = None;
             *live.client.lock().expect("ingest client") = None;
