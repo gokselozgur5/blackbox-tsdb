@@ -43,7 +43,7 @@ fn finish(data: Vec<u8>) -> Vec<u8> {
     let mut header = Vec::new();
     put_str(&mut header, "");
     put_str(&mut header, "mcapin-test");
-    let mut footer = vec![0u8; 20];
+    let footer = vec![0u8; 20];
     let mut out = b"\x89MCAP0\r\n".to_vec();
     out.extend(record(0x01, &header));
     out.extend(data);
