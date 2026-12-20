@@ -118,3 +118,33 @@ fn parse_schema(body: &[u8]) -> Result<Schema, McapInError> {
         data: cur.bytes32()?.to_vec(),
     })
 }
+
+fn parse_channel(body: &[u8]) -> Result<Channel, McapInError> {
+    let mut cur = Cursor {
+        bytes: body,
+        pos: 0,
+    };
+    Ok(Channel {
+        id: cur.u16()?,
+        schema_id: cur.u16()?,
+        topic: cur.string()?,
+        encoding: cur.string()?,
+        metadata: cur.metadata()?,
+    })
+}
+
+fn parse_message(body: &[u8]) -> Result<Message, McapInError> {
+    let mut cur = Cursor {
+        bytes: body,
+        pos: 0,
+    };
+    let channel_id = cur.u16()?;
+    let _sequence = cur.u32()?;
+    let log_time = cur.u64()?;
+    let _publish_time = cur.u64()?;
+    Ok(Message {
+        channel_id,
+        log_time,
+        data: body[cur.pos..].to_vec(),
+    })
+}
