@@ -1,4 +1,6 @@
-use blackbox_wal::LockedWal;
+use blackbox_wal::{
+    AppendIo, CallResult, InjectedFault, LockedWal, RecordingIo, RepairIo, StorageCall,
+};
 use std::{
     fs::{self, OpenOptions},
     io::ErrorKind,
@@ -44,4 +46,24 @@ impl Drop for Fixture {
     fn drop(&mut self) {
         fs::remove_dir_all(&self.0).unwrap();
     }
+}
+
+#[test]
+fn captures_writes_flushes_and_partial_failures_against_a_disposable_filesystem() {
+    let fixture = Fixture::new();
+    let mut wal = RecordingIo::new(fixture.lock());
+    wal.inject(2, InjectedFault::ShortWrite { written: 3 });
+    wal.inject(4, InjectedFault::Fail { kind: ErrorKind::Other });
+    assert_eq!(wal.write_at_end(b"abcd").unwrap(), 4);
+    wal.sync().unwrap();
+    assert_eq!(wal.write_at_end(b"efghij").unwrap(), 3);
+    assert_eq!(wal.write_at_end(b"hij").unwrap(), 3);
+    assert_eq!(wal.sync().unwrap_err().kind(), ErrorKind::Other);
+    let original = fixture.bytes();
+    let calls = wal.sequence().calls();
+    assert_eq!(calls[0].result, CallResult::Wrote(4));
+    assert_eq!(calls[1].call, StorageCall::Sync);
+    assert_eq!(calls[2].result, CallResult::Wrote(3));
+    assert_eq!(calls[4].result, CallResult::Failed(ErrorKind::Other));
+    assert_eq!(original, b"abcdefghij");
 }
