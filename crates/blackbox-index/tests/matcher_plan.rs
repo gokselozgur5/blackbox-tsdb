@@ -1,4 +1,4 @@
-use blackbox_index::{TagIndex, TagPredicate};
+use blackbox_index::{container_reads, reset_container_reads, PostingList, TagIndex, TagPredicate};
 use blackbox_wal::{ChannelKey, SeriesId};
 
 fn scan(rows: &[(SeriesId, ChannelKey)], preds: &[TagPredicate]) -> Vec<SeriesId> {
@@ -45,4 +45,32 @@ fn every_input_permutation_matches_a_direct_scan() {
     let expected = scan(&rows, &[a.clone(), b.clone()]);
     assert_eq!(index.select(&[a.clone(), b.clone()]), expected);
     assert_eq!(index.select(&[b, a]), expected);
+}
+
+#[test]
+fn disjoint_predicate_avoids_container_reads() {
+    let mut index = TagIndex::new();
+    let narrow = ChannelKey::new("imu", &[("unit", "one")]).unwrap();
+    index.insert(SeriesId(1), &narrow).unwrap();
+    let mut wide_list = PostingList::new();
+    for high in 1..5u32 {
+        let id = SeriesId(high << 16);
+        let wide = ChannelKey::new("imu", &[("axis", "wide")]).unwrap();
+        index.insert(id, &wide).unwrap();
+        wide_list.insert(id);
+    }
+    let mut narrow_list = PostingList::new();
+    narrow_list.insert(SeriesId(1));
+    let naive = narrow_list.container_count() + wide_list.container_count();
+    let wide = TagPredicate::Equal {
+        key: "axis".into(),
+        value: "wide".into(),
+    };
+    let one = TagPredicate::Equal {
+        key: "unit".into(),
+        value: "one".into(),
+    };
+    reset_container_reads();
+    assert!(index.select(&[wide, one]).is_empty());
+    assert!(naive > container_reads());
 }
