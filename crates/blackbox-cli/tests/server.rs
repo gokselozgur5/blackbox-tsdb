@@ -67,3 +67,41 @@ fn slow_engine_keeps_buffer_bounded_and_acks_in_order() {
     drop(server);
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn partial_frame_disconnect_leaves_no_incomplete_sample_after_restart() {
+    let dir = fixture();
+    let server = IngestServer::start(
+        &dir,
+        IngestConfig {
+            buffer_frames: 2,
+            gate: IngestGate::open(),
+        },
+    )
+    .unwrap();
+    let mut client = TcpStream::connect(server.addr()).unwrap();
+    client
+        .write_all(&encode_frame(SeriesId(1), sample(7)))
+        .unwrap();
+    let mut ack = [0; 8];
+    client.read_exact(&mut ack).unwrap();
+    assert_eq!(u64::from_le_bytes(ack), 1);
+    let partial = encode_frame(SeriesId(1), sample(8));
+    client.write_all(&partial[..7]).unwrap();
+    drop(client);
+    drop(server);
+
+    let restarted = IngestServer::start(
+        &dir,
+        IngestConfig {
+            buffer_frames: 2,
+            gate: IngestGate::open(),
+        },
+    )
+    .unwrap();
+    let accepted = restarted.accepted();
+    assert_eq!(accepted.len(), 1);
+    assert_eq!(accepted[0].sample, sample(7));
+    drop(restarted);
+    fs::remove_dir_all(dir).unwrap();
+}
