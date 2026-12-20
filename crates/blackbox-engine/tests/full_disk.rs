@@ -1,5 +1,6 @@
 #![cfg(unix)]
 
+use blackbox_engine::seal::{Destination, FileSeal, SealStorage};
 use blackbox_wal::{LockedWal, Sample, SeriesId, WalAppender, WalHeader};
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -129,4 +130,39 @@ fn quota_writer_stops_inside_the_block_body() {
     );
     writer.flush().unwrap();
     assert_eq!(fs::read(path).unwrap(), &IMAGE[..40]);
+}
+
+struct ExhaustingSeal {
+    inner: FileSeal,
+    staging: PathBuf,
+    writer: Option<QuotaWriter>,
+    limit: usize,
+}
+
+impl SealStorage for ExhaustingSeal {
+    fn destination(&mut self, expected: &[u8]) -> io::Result<Destination> {
+        self.inner.destination(expected)
+    }
+
+    fn temporary(&mut self) -> io::Result<&mut dyn Write> {
+        self.inner.temporary()?;
+        self.writer = Some(QuotaWriter {
+            file: fs::OpenOptions::new().write(true).open(&self.staging)?,
+            written: 0,
+            limit: self.limit,
+        });
+        Ok(self.writer.as_mut().unwrap())
+    }
+
+    fn sync_file(&mut self) -> io::Result<()> {
+        self.inner.sync_file()
+    }
+
+    fn rename(&mut self) -> io::Result<()> {
+        self.inner.rename()
+    }
+
+    fn sync_directory(&mut self) -> io::Result<()> {
+        self.inner.sync_directory()
+    }
 }
