@@ -247,3 +247,48 @@ fn insert_channel(
         }
     }
 }
+
+struct Recording {
+    channels: HashMap<u16, Channel>,
+    messages: Vec<Message>,
+}
+
+fn parse_recording(bytes: &[u8]) -> Result<Recording, McapInError> {
+    if bytes.len() < 16 || &bytes[..8] != MAGIC || &bytes[bytes.len() - 8..] != MAGIC {
+        return Err(McapInError::Magic);
+    }
+    let mut cur = Cursor {
+        bytes: &bytes[8..bytes.len() - 8],
+        pos: 0,
+    };
+    let (opcode, _) = read_record(&mut cur)?;
+    if opcode != 0x01 {
+        return Err(McapInError::Malformed);
+    }
+    let data_start = cur.pos;
+    let mut saw_end = false;
+    while cur.remaining() > 0 {
+        let (opcode, _) = read_record(&mut cur)?;
+        if opcode == 0x0f {
+            saw_end = true;
+            break;
+        }
+        if opcode == 0x02 {
+            return Err(McapInError::Malformed);
+        }
+    }
+    if !saw_end {
+        return Err(McapInError::Truncated);
+    }
+    let data = &bytes[8 + data_start..8 + cur.pos];
+    let (opcode, _) = read_record(&mut cur)?;
+    if opcode != 0x02 || cur.remaining() != 0 {
+        return Err(McapInError::Malformed);
+    }
+    let mut schemas = HashMap::new();
+    let mut channels = HashMap::new();
+    let mut messages = Vec::new();
+    walk_records(data, &mut schemas, &mut channels, &mut messages)?;
+    let _ = schemas;
+    Ok(Recording { channels, messages })
+}
