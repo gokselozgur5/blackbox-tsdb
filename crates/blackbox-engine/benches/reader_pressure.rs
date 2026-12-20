@@ -161,6 +161,7 @@ fn measures_reader_pressure_under_snapshot_turnover() {
     let measure_started = Instant::now();
     let mut active = 0;
     let mut pinned = 0;
+    let mut reserved_live = 0;
     let mut released = Vec::new();
     for cycle in 0..CYCLES {
         let samples = cycle_samples(cycle);
@@ -169,7 +170,8 @@ fn measures_reader_pressure_under_snapshot_turnover() {
         let older = engine.snapshot().unwrap();
         fixture.append(&engine, &samples[2..]);
         let newer = engine.snapshot().unwrap();
-        pinned = observer.reserved_buffer_bytes() - active;
+        reserved_live = observer.reserved_buffer_bytes();
+        pinned = reserved_live - active;
         drop(older);
         fixture.seal(&engine, &format!("gen{cycle}.seg"), &samples);
         drop(newer);
@@ -183,8 +185,10 @@ fn measures_reader_pressure_under_snapshot_turnover() {
     println!("measure_ns: {}", measure.as_nanos());
     println!("active_bytes: {active}");
     println!("pinned_bytes: {pinned}");
-    println!("released_bytes: {:?}", released);
+    println!("reserved_live_bytes: {reserved_live}");
+    println!("released_reserved_bytes: {:?}", released);
     assert_eq!(active, GENERATION_BYTES);
+    assert_eq!(reserved_live, 2 * GENERATION_BYTES);
     assert_eq!(pinned, GENERATION_BYTES);
     assert_eq!(released, vec![0; CYCLES as usize]);
 }
