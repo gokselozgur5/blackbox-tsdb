@@ -1,6 +1,6 @@
 //! MCAP export from engine snapshots.
 
-use blackbox_wal::{ChannelKey, SeriesId};
+use blackbox_wal::{ChannelKey, Sample, SeriesId};
 use std::io::Write;
 
 /// A catalog channel association used when writing MCAP records.
@@ -78,4 +78,17 @@ fn channel_body(id: u16, key: &ChannelKey) -> Vec<u8> {
     put_u32(&mut body, meta.len() as u32);
     body.extend(meta);
     body
+}
+
+fn message_body(channel_id: u16, sample: Sample) -> Result<Vec<u8>, McapOutError> {
+    let log_time = u64::try_from(sample.t_ns).map_err(|_| McapOutError::TimestampOverflow {
+        t_ns: sample.t_ns,
+    })?;
+    let mut body = Vec::new();
+    put_u16(&mut body, channel_id);
+    put_u32(&mut body, 0);
+    put_u64(&mut body, log_time);
+    put_u64(&mut body, log_time);
+    body.extend_from_slice(&sample.value.to_le_bytes());
+    Ok(body)
 }
