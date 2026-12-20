@@ -1,8 +1,11 @@
+use blackbox_engine::engine::Engine;
 use blackbox_segment::{
     blocks::{encode_block, Sample as BlockSample, SeriesId as BlockSeries},
     directory::DirectoryEntry,
 };
-use blackbox_wal::crc32c;
+use blackbox_wal::{crc32c, LockedWal, Sample, SeriesId, WalAppender, WalHeader};
+
+const SERIES: SeriesId = SeriesId(3);
 use std::{
     fs,
     path::PathBuf,
@@ -67,6 +70,40 @@ impl Fixture {
         fs::create_dir(&path).unwrap();
         Self(path)
     }
+
+    fn append(&self, engine: &Engine, values: &[(i64, f64)]) {
+        let path = self.0.join("head.wal");
+        if !path.exists() {
+            fs::write(
+                &path,
+                WalHeader {
+                    flags: 0,
+                    created_ns: 0,
+                }
+                .encode(),
+            )
+            .unwrap();
+        }
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)
+            .unwrap();
+        let mut backend = LockedWal::lock(file).unwrap();
+        let mut wal = WalAppender::open(&mut backend).unwrap();
+        for &(t_ns, value) in values {
+            engine
+                .append(&mut wal, SERIES, Sample { t_ns, value })
+                .unwrap();
+        }
+    }
+
+    fn seal(&self, engine: &Engine, name: &str, level: u32, samples: &[(i64, f64)]) {
+        self.append(engine, samples);
+        engine
+            .seal_file_at_level(&self.0.join(name), image(&[samples]), level)
+            .unwrap();
+    }
 }
 
 impl Drop for Fixture {
@@ -84,4 +121,8 @@ fn encodes_fixture_blocks_with_inclusive_bounds() {
     assert_eq!(entry.len, encoded.len() as u32);
     assert!(image(&[&[(1, 1.0), (3, 4.0)]]).starts_with(b"BSEG"));
     assert!(Fixture::new().0.is_dir());
+    let fixture = Fixture::new();
+    let engine = Engine::new(Default::default());
+    fixture.seal(&engine, "one.seg", 0, &[(1, 1.0)]);
+    assert!(fixture.0.join("one.seg").exists());
 }
