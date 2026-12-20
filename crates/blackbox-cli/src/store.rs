@@ -187,33 +187,6 @@ impl IngestStore {
         })
     }
 
-    pub fn buffered_session_open(&self) -> bool {
-        self.buffered_wal.is_some()
-    }
-
-    #[allow(unsafe_code)]
-    pub fn begin_buffered_session(&mut self) -> io::Result<()> {
-        if self.buffered_wal.is_some() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "buffered ingest session already open",
-            ));
-        }
-        self.wal_file.defer.store(true, Ordering::SeqCst);
-        let wal = WalAppender::open(&mut self.wal_file)
-            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}")))?;
-        // SAFETY: cleared in `end_buffered_session` before other `wal_file` access.
-        self.buffered_wal = Some(unsafe { std::mem::transmute(wal) });
-        Ok(())
-    }
-
-    pub fn end_buffered_session(&mut self) -> io::Result<()> {
-        if self.buffered_wal.take().is_some() {
-            self.wal_file.defer.store(false, Ordering::SeqCst);
-        }
-        Ok(())
-    }
-
     pub fn append_buffered_session_chunks(
         &mut self,
         records: &[IngestSample],
