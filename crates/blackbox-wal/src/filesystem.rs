@@ -1,6 +1,7 @@
 //! Record and replay WAL storage calls by operation index.
 
-use std::{collections::BTreeMap, io::ErrorKind};
+use crate::RepairIo;
+use std::{collections::BTreeMap, io, io::ErrorKind};
 
 /// One storage operation issued against a WAL backend.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -110,5 +111,38 @@ impl<B> RecordingIo<B> {
     /// Returns a mutable reference to the wrapped backend.
     pub fn inner_mut(&mut self) -> &mut B {
         &mut self.inner
+    }
+
+    fn fault_at(&self) -> Option<InjectedFault> {
+        self.faults.get(&self.sequence.len()).copied()
+    }
+}
+
+impl<B: RepairIo> RepairIo for RecordingIo<B> {
+    fn read_snapshot(&mut self) -> io::Result<Vec<u8>> {
+        let call = StorageCall::ReadSnapshot;
+        if let Some(InjectedFault::Fail { kind }) = self.fault_at() {
+            self.sequence.push(call, CallResult::Failed(kind));
+            return Err(kind.into());
+        }
+        match self.inner.read_snapshot() {
+            Ok(bytes) => {
+                self.sequence
+                    .push(call, CallResult::Snapshot(bytes.clone()));
+                Ok(bytes)
+            }
+            Err(error) => {
+                self.sequence.push(call, CallResult::Failed(error.kind()));
+                Err(error)
+            }
+        }
+    }
+
+    fn truncate(&mut self, len: u64) -> io::Result<()> {
+        self.inner.truncate(len)
+    }
+
+    fn sync(&mut self) -> io::Result<()> {
+        self.inner.sync()
     }
 }
