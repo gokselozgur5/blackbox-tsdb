@@ -7,10 +7,12 @@ mod format;
 mod matchers;
 mod persist;
 mod postings;
+mod view;
 
 pub use dictionary::{DictionaryError, StringId, TagDictionary, TagRef};
 pub use format::FormatError;
 pub use matchers::{TagIndex, TagPredicate};
 pub use persist::PersistenceError;
+pub use view::MatcherView;
 
 pub use postings::PostingList;
