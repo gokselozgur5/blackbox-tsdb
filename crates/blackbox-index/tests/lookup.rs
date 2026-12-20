@@ -72,10 +72,26 @@ fn mixed_cardinality_lookup_matches_a_full_scan() {
         key: "site".into(),
         value: "a".into(),
     }];
+    let medium = [TagPredicate::Equal {
+        key: "rack".into(),
+        value: "r0".into(),
+    }];
     let high = [TagPredicate::Equal {
         key: "device".into(),
         value: "d123".into(),
     }];
+    let mixed = [
+        TagPredicate::AnyOf {
+            key: "axis".into(),
+            values: vec!["x".into(), "y".into()],
+        },
+        TagPredicate::Equal {
+            key: "site".into(),
+            value: "a".into(),
+        },
+    ];
     assert_eq!(index.select(&low), scan(&rows, &low));
+    assert_eq!(index.select(&medium), scan(&rows, &medium));
     assert_eq!(index.select(&high), scan(&rows, &high));
+    assert_eq!(index.select(&mixed), scan(&rows, &mixed));
 }
