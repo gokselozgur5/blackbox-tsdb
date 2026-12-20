@@ -1,7 +1,8 @@
 //! CSV import into validated engine writes.
 
-use blackbox_wal::SeriesId;
-use std::collections::HashMap;
+use blackbox_engine::engine::Engine;
+use blackbox_wal::{AppendIo, Sample, SeriesId, WalAppender};
+use std::{collections::HashMap, io::Read};
 
 /// Known channel names mapped to catalog series identifiers.
 #[derive(Clone, Debug, Default)]
@@ -77,7 +78,7 @@ fn decode_row(
     schema: &CsvSchema,
     fields: &[String],
     row: usize,
-) -> Result<(SeriesId, blackbox_wal::Sample), CsvInError> {
+) -> Result<(SeriesId, Sample), CsvInError> {
     let [channel, t_ns, value] = fields else {
         return Err(CsvInError::Malformed { row });
     };
@@ -90,5 +91,34 @@ fn decode_row(
     let value = value
         .parse::<f64>()
         .map_err(|_| CsvInError::Malformed { row })?;
-    Ok((series, blackbox_wal::Sample { t_ns, value }))
+    Ok((series, Sample { t_ns, value }))
+}
+
+/// Stream CSV rows into engine writes using a known channel schema.
+///
+/// The header must be `channel,t_ns,value`. Records are numbered from 1.
+/// A malformed field stops the import and leaves earlier accepted rows durable.
+pub fn import_csv<R: Read, B: AppendIo + ?Sized>(
+    mut input: R,
+    schema: &CsvSchema,
+    engine: &Engine,
+    wal: &mut WalAppender<'_, B>,
+) -> Result<usize, CsvInError> {
+    let mut text = String::new();
+    input.read_to_string(&mut text).map_err(|_| CsvInError::Io)?;
+    let mut records = parse_records(&text)?.into_iter();
+    let header = records.next().ok_or(CsvInError::Header)?;
+    if header.as_slice() != ["channel", "t_ns", "value"] {
+        return Err(CsvInError::Header);
+    }
+    let mut accepted = 0usize;
+    for (index, fields) in records.enumerate() {
+        let row = index + 2;
+        let (series, sample) = decode_row(schema, &fields, row)?;
+        engine
+            .append(wal, series, sample)
+            .map_err(|_| CsvInError::Write { row })?;
+        accepted += 1;
+    }
+    Ok(accepted)
 }
