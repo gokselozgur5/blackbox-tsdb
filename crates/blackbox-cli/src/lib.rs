@@ -2,12 +2,14 @@
 
 mod frame;
 mod queue;
+mod reader;
 mod segview;
 mod store;
 mod walview;
 
 pub use frame::{decode_payload, encode_frame, IngestSample, SAMPLE_FRAME_LEN, SAMPLE_PAYLOAD_LEN};
 pub use queue::{FrameQueue, IngestGate};
+pub use reader::read_sample;
 pub use segview::{inspect_segment, SegmentInspectError};
 pub use store::IngestStore;
 pub use walview::{inspect_wal, InspectError};
