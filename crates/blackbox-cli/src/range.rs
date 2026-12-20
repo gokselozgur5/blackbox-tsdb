@@ -1,0 +1,50 @@
+use std::io::{self, Write};
+
+use blackbox_segment::footer::SegmentError;
+use blackbox_segment::prune::PruneError;
+use blackbox_wal::StorageError;
+
+/// A range stream could not be read or written.
+#[derive(Debug)]
+pub enum RangeError {
+    ReversedBounds { start_ns: i64, end_ns: i64 },
+    Io(io::Error),
+    InvalidWal(StorageError),
+    InvalidSegment(SegmentError),
+    Range(PruneError),
+    Output(io::Error),
+}
+
+impl RangeError {
+    /// Returns true when the output reader closed the pipe.
+    pub fn is_broken_pipe(&self) -> bool {
+        matches!(self, Self::Output(error) if error.kind() == io::ErrorKind::BrokenPipe)
+    }
+}
+
+impl std::fmt::Display for RangeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::ReversedBounds { start_ns, end_ns } => {
+                write!(f, "query start {start_ns} exceeds end {end_ns}")
+            }
+            Self::Io(error) | Self::Output(error) => std::fmt::Display::fmt(error, f),
+            Self::InvalidWal(error) => write!(f, "{error:?}"),
+            Self::InvalidSegment(error) => std::fmt::Display::fmt(error, f),
+            Self::Range(error) => std::fmt::Display::fmt(error, f),
+        }
+    }
+}
+
+pub(crate) fn write_row(
+    out: &mut impl Write,
+    series: u32,
+    t_ns: i64,
+    value: f64,
+) -> Result<(), RangeError> {
+    let mut bytes = [0; 20];
+    bytes[..4].copy_from_slice(&series.to_le_bytes());
+    bytes[4..12].copy_from_slice(&t_ns.to_le_bytes());
+    bytes[12..].copy_from_slice(&value.to_bits().to_le_bytes());
+    out.write_all(&bytes).map_err(RangeError::Output)
+}
