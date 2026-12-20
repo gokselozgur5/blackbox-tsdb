@@ -113,3 +113,25 @@ fn decoder_keeps_state_when_delta_overflows_a_representable_time() {
         );
     }
 }
+
+#[test]
+fn decoder_rejects_unrepresentable_time_with_a_representable_delta() {
+    let mut encoder = DeltaEncoder::default();
+    encoder.push(i64::MAX).unwrap();
+    let mut bit_len = encoder.bit_len();
+    let mut bytes = encoder.finish();
+    append_msb(&mut bytes, &mut bit_len, 0b10, 2);
+    append_msb(&mut bytes, &mut bit_len, 64, 7);
+
+    assert_eq!(i64::try_from(1i128), Ok(1));
+    assert!(i64::try_from(i128::from(i64::MAX) + 1).is_err());
+
+    let mut decoder = DeltaDecoder::new(&bytes, bit_len).unwrap();
+    assert_eq!(decoder.next_timestamp(), Ok(Some(i64::MAX)));
+    for _ in 0..2 {
+        assert_eq!(
+            decoder.next_timestamp(),
+            Err(UndeltaError::ArithmeticOverflow)
+        );
+    }
+}
