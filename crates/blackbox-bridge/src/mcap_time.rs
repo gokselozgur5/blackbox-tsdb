@@ -344,6 +344,24 @@ fn restore_publish_times(
     Ok(())
 }
 
+/// Export a snapshot and write retained `publish_time` values back to MCAP.
+///
+/// `log_time` stays the query timestamp taken from each sample.
+pub fn export_mcap_retaining_clocks<W: Write>(
+    mut output: W,
+    snapshot: &Snapshot,
+    channels: &[McapChannel],
+    clocks: &[MessageClock],
+) -> Result<usize, McapTimeError> {
+    let mut recording = Vec::new();
+    let n = export_mcap(&mut recording, snapshot, channels).map_err(McapTimeError::Export)?;
+    restore_publish_times(&mut recording, channels, clocks)?;
+    output
+        .write_all(&recording)
+        .map_err(|_| McapTimeError::Export(McapOutError::Io))?;
+    Ok(n)
+}
+
 fn restore_one(
     recording: &mut [u8],
     body: usize,
