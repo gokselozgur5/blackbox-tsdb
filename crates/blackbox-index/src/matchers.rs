@@ -58,7 +58,12 @@ impl TagIndex {
                 .insert(id);
         }
         self.series.insert(id, tags);
+        self.publish();
         Ok(())
+    }
+
+    fn publish(&mut self) {
+        self.published = Arc::new(self.freeze());
     }
 
     fn retract(&mut self, id: SeriesId) {
