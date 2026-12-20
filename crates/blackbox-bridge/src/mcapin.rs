@@ -252,6 +252,7 @@ fn insert_channel(
 }
 
 struct Recording {
+    schemas: HashMap<u16, Schema>,
     channels: HashMap<u16, Channel>,
     messages: Vec<Message>,
 }
@@ -320,7 +321,11 @@ fn parse_recording(bytes: &[u8]) -> Result<Recording, McapInError> {
             return Err(McapInError::Malformed);
         }
     }
-    Ok(Recording { channels, messages })
+    Ok(Recording {
+        schemas,
+        channels,
+        messages,
+    })
 }
 
 fn channel_key(channel: &Channel) -> Result<ChannelKey, McapInError> {
