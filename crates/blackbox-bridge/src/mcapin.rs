@@ -406,3 +406,48 @@ pub(crate) struct InspectedChannel {
     pub schema_data: Vec<u8>,
     pub key: ChannelKey,
 }
+
+fn inspected_schema(
+    recording: &Recording,
+    schema_id: u16,
+) -> Result<(String, String, Vec<u8>), McapInError> {
+    if schema_id == 0 {
+        return Ok((String::new(), String::new(), Vec::new()));
+    }
+    let schema = recording
+        .schemas
+        .get(&schema_id)
+        .ok_or(McapInError::MissingSchema { schema_id })?;
+    Ok((
+        schema.name.clone(),
+        schema.encoding.clone(),
+        schema.data.clone(),
+    ))
+}
+
+pub(crate) fn inspect_mcap(
+    bytes: &[u8],
+) -> Result<(Vec<InspectedChannel>, Vec<(u16, Sample)>), McapInError> {
+    let recording = parse_recording(bytes)?;
+    let mut ids: Vec<u16> = recording.channels.keys().copied().collect();
+    ids.sort_unstable();
+    let mut channels = Vec::new();
+    for id in ids {
+        let channel = recording.channels.get(&id).ok_or(McapInError::Malformed)?;
+        let (schema_name, schema_encoding, schema_data) =
+            inspected_schema(&recording, channel.schema_id)?;
+        channels.push(InspectedChannel {
+            channel_id: channel.id,
+            schema_id: channel.schema_id,
+            schema_name,
+            schema_encoding,
+            schema_data,
+            key: channel_key(channel)?,
+        });
+    }
+    let mut samples = Vec::new();
+    for message in &recording.messages {
+        samples.push((message.channel_id, sample_from_message(message)?));
+    }
+    Ok((channels, samples))
+}
