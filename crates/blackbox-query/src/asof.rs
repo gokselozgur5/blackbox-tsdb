@@ -14,7 +14,10 @@ pub struct AsofRow {
 /// Both slices must have nondecreasing timestamps. The input slices are
 /// left unchanged. Equal right timestamps keep the last sample in input
 /// order. A left sample before the first right timestamp stays unmatched.
-pub fn backward(left: &[Sample], right: &[Sample]) -> Vec<AsofRow> {
+///
+/// When `max_age_ns` is `Some(age)`, a match whose lag exceeds `age`
+/// nanoseconds is dropped. `None` leaves every backward match in place.
+pub fn backward(left: &[Sample], right: &[Sample], max_age_ns: Option<i64>) -> Vec<AsofRow> {
     let mut rows = Vec::with_capacity(left.len());
     let mut index = 0;
     let mut last = None;
@@ -23,9 +26,13 @@ pub fn backward(left: &[Sample], right: &[Sample]) -> Vec<AsofRow> {
             last = Some(right[index]);
             index += 1;
         }
+        let right = last.filter(|matched| match max_age_ns {
+            None => true,
+            Some(age) => (sample.t_ns as i128) - (matched.t_ns as i128) <= age as i128,
+        });
         rows.push(AsofRow {
             left: sample,
-            right: last,
+            right,
         });
     }
     rows
