@@ -1,4 +1,4 @@
-use blackbox_query::windows::{partition, window, Window};
+use blackbox_query::windows::{partition, window, Window, WindowError};
 
 #[test]
 fn compares_known_timestamps_across_the_epoch() {
@@ -23,4 +23,42 @@ fn compares_known_timestamps_across_the_epoch() {
         .collect();
     assert_eq!(partition(&timestamps, width), Ok(expected));
     assert_eq!(timestamps, [-11, -10, -1, 0, 9, 10]);
+}
+
+#[test]
+fn rejects_nonpositive_width_and_detects_i64_overflow() {
+    for width in [0, -1, i64::MIN] {
+        assert_eq!(
+            window(0, width),
+            Err(WindowError::NonPositiveWidth { width })
+        );
+        assert_eq!(
+            partition(&[0, 1], width),
+            Err(WindowError::NonPositiveWidth { width })
+        );
+    }
+
+    assert_eq!(
+        window(i64::MAX, 1),
+        Err(WindowError::Overflow {
+            t_ns: i64::MAX,
+            width: 1
+        })
+    );
+    assert_eq!(
+        window(i64::MIN, 3),
+        Err(WindowError::Overflow {
+            t_ns: i64::MIN,
+            width: 3
+        })
+    );
+    let timestamps = [0, i64::MAX];
+    assert_eq!(
+        partition(&timestamps, 1),
+        Err(WindowError::Overflow {
+            t_ns: i64::MAX,
+            width: 1
+        })
+    );
+    assert_eq!(timestamps, [0, i64::MAX]);
 }
