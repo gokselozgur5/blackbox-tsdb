@@ -79,6 +79,7 @@ pub struct IngestStore {
     sync_failed: bool,
     engine: Engine,
     sync: SyncGate,
+    buffered_wal: Option<WalAppender<'static, SyncWal>>,
 }
 
 impl IngestStore {
@@ -120,7 +121,35 @@ impl IngestStore {
             sync_failed: false,
             engine,
             sync,
+            buffered_wal: None,
         })
+    }
+
+    pub fn buffered_session_open(&self) -> bool {
+        self.buffered_wal.is_some()
+    }
+
+    #[allow(unsafe_code)]
+    pub fn begin_buffered_session(&mut self) -> io::Result<()> {
+        if self.buffered_wal.is_some() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "buffered ingest session already open",
+            ));
+        }
+        self.wal_file.defer = true;
+        let wal = WalAppender::open(&mut self.wal_file)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}")))?;
+        // SAFETY: cleared in `end_buffered_session` before other `wal_file` access.
+        self.buffered_wal = Some(unsafe { std::mem::transmute(wal) });
+        Ok(())
+    }
+
+    pub fn end_buffered_session(&mut self) -> io::Result<()> {
+        if self.buffered_wal.take().is_some() {
+            self.wal_file.defer = false;
+        }
+        Ok(())
     }
 
     pub fn append(&mut self, record: IngestSample) -> io::Result<()> {
