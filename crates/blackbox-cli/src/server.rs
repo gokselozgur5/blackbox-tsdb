@@ -1,5 +1,6 @@
 use crate::{
-    frame::{IngestSample, SAMPLE_FRAME_LEN},
+    frame::{decode_payload, IngestSample, SAMPLE_FRAME_LEN, SAMPLE_PAYLOAD_LEN},
+    hangup::peer_hung_up,
     queue::{FrameQueue, IngestGate},
     reader::read_sample_staged,
     staging::{ClientStaging, StagingBudget},
@@ -7,7 +8,7 @@ use crate::{
     sync::SyncGate,
 };
 use std::{
-    io::{self, Write},
+    io::{self, Read, Write},
     net::{Shutdown, SocketAddr, TcpListener, TcpStream},
     path::Path,
     sync::{
@@ -509,6 +510,51 @@ fn spawn_apply(
             }
         });
     })
+}
+
+fn retry_staged_read(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+    )
+}
+
+fn read_staged_client(reader: &mut TcpStream, queue: &FrameQueue, staging: &ClientStaging) {
+    let _ = reader.set_read_timeout(Some(Duration::from_millis(25)));
+    let (mut buf, mut tmp) = (Vec::new(), [0u8; 8192]);
+    loop {
+        let mut offset = 0;
+        while buf.len().saturating_sub(offset) >= SAMPLE_FRAME_LEN {
+            let frame = &buf[offset..offset + SAMPLE_FRAME_LEN];
+            let len = u32::from_le_bytes(frame[..4].try_into().expect("length prefix"));
+            let Some(sample) = decode_payload(&frame[4..]).filter(|_| len == SAMPLE_PAYLOAD_LEN)
+            else {
+                return;
+            };
+            offset += SAMPLE_FRAME_LEN;
+            if !queue.push(sample) {
+                return;
+            }
+        }
+        buf.drain(..offset);
+        if staging.is_closed() {
+            return;
+        }
+        match staging.try_reserve_upto(tmp.len()) {
+            Some(0) => return,
+            Some(cap) => match reader.read(&mut tmp[..cap]) {
+                Ok(0) => return staging.release(cap),
+                Ok(n) => {
+                    staging.release(cap - n);
+                    buf.extend_from_slice(&tmp[..n]);
+                }
+                Err(error) if retry_staged_read(&error) => staging.release(cap),
+                Err(_) => return staging.release(cap),
+            },
+            None if peer_hung_up(reader).unwrap_or(true) => return,
+            None => staging.wait_timeout(Duration::from_millis(25)),
+        }
+    }
 }
 
 fn spawn_worker(
