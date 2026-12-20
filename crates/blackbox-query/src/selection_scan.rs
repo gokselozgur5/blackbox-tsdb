@@ -35,3 +35,36 @@ impl std::error::Error for SelectionScanError {
         }
     }
 }
+
+/// Iterator over samples from a resolved series selection.
+pub struct SelectionScan<'a> {
+    pending: std::vec::IntoIter<Result<SelectedSample, SelectionScanError>>,
+    _marker: std::marker::PhantomData<&'a [u8]>,
+}
+
+impl Iterator for SelectionScan<'_> {
+    type Item = Result<SelectedSample, SelectionScanError>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.pending.next()
+    }
+}
+
+/// Scan an inclusive timestamp range over a resolved series selection.
+pub fn scan_selection<'a>(
+    _segments: &[&'a [u8]],
+    _selection: &[SeriesId],
+    start_ns: i64,
+    end_ns: i64,
+) -> Result<SelectionScan<'a>, SelectionScanError> {
+    if start_ns > end_ns {
+        return Err(SelectionScanError::Range(PruneError::ReversedBounds {
+            start_ns,
+            end_ns,
+        }));
+    }
+    Ok(SelectionScan {
+        pending: Vec::new().into_iter(),
+        _marker: std::marker::PhantomData,
+    })
+}
