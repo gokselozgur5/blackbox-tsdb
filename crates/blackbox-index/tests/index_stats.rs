@@ -57,6 +57,14 @@ fn live_bytes() -> usize {
     LIVE.load(Ordering::Relaxed)
 }
 
+fn heap_bytes(family: fn(u32) -> ChannelKey) -> usize {
+    let before = live_bytes();
+    let index = fill(family);
+    let used = live_bytes().saturating_sub(before);
+    drop(index);
+    used
+}
+
 #[test]
 fn counting_allocator_tracks_a_heap_buffer() {
     let before = live_bytes();
@@ -67,4 +75,15 @@ fn counting_allocator_tracks_a_heap_buffer() {
     let high = fill(high_channel);
     assert_eq!(low.select(&[]).len(), SERIES as usize);
     assert_eq!(high.select(&[]).len(), SERIES as usize);
+}
+
+#[test]
+fn measures_memory_per_series_for_low_and_high_cardinality() {
+    let low = heap_bytes(low_channel);
+    let high = heap_bytes(high_channel);
+    let low_per = low / SERIES as usize;
+    let high_per = high / SERIES as usize;
+    assert!(low > 0);
+    assert!(high > 0);
+    assert!(high_per > low_per);
 }
