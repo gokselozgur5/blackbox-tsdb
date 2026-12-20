@@ -1,0 +1,8 @@
+[package]
+name = "blackbox-bridge"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+blackbox-engine = { path = "../blackbox-engine" }
+blackbox-wal = { path = "../blackbox-wal" }
