@@ -128,34 +128,6 @@ impl ClientStaging {
         Some(take)
     }
 
-    /// Reserves up to `want` bytes, waiting until at least one byte fits.
-    pub fn reserve_upto(&self, want: usize) -> usize {
-        let want = want.max(1);
-        let inner = &self.budget.inner;
-        let mut used = inner.used.lock().expect("staging budget");
-        loop {
-            if *inner.closed.lock().expect("staging budget") {
-                return 0;
-            }
-            let mut held = self.held.lock().expect("client staging");
-            let room = inner
-                .client_limit
-                .saturating_sub(*held)
-                .min(inner.total.saturating_sub(*used));
-            if room > 0 {
-                let take = want.min(room);
-                *held += take;
-                *used += take;
-                drop(held);
-                drop(used);
-                inner.changed.notify_all();
-                return take;
-            }
-            drop(held);
-            used = inner.changed.wait(used).expect("staging budget");
-        }
-    }
-
     pub fn release(&self, bytes: usize) {
         if bytes == 0 {
             return;
