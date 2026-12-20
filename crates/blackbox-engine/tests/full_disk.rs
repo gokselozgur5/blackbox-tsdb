@@ -1,6 +1,7 @@
 #![cfg(unix)]
 
 use blackbox_wal::{LockedWal, Sample, SeriesId, WalAppender, WalHeader};
+use std::io::{self, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 use std::{
@@ -88,4 +89,44 @@ fn retains_the_original_log_bytes() {
     acknowledge(&wal);
     let original = fs::read(&wal).unwrap();
     assert_eq!(fs::read(&wal).unwrap(), original);
+}
+
+struct QuotaWriter {
+    file: fs::File,
+    written: usize,
+    limit: usize,
+}
+
+impl Write for QuotaWriter {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if self.written >= self.limit {
+            return Err(io::ErrorKind::StorageFull.into());
+        }
+        let allowed = bytes.len().min(self.limit - self.written);
+        let count = self.file.write(&bytes[..allowed])?;
+        self.written += count;
+        Ok(count)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.file.flush()
+    }
+}
+
+#[test]
+fn quota_writer_stops_inside_the_block_body() {
+    let fixture = Fixture::new();
+    let path = fixture.0.join("7.seg.tmp");
+    let mut writer = QuotaWriter {
+        file: fs::File::create(&path).unwrap(),
+        written: 0,
+        limit: 40,
+    };
+    assert_eq!(writer.write(&IMAGE[..40]).unwrap(), 40);
+    assert_eq!(
+        writer.write(&IMAGE[40..]).unwrap_err().kind(),
+        io::ErrorKind::StorageFull
+    );
+    writer.flush().unwrap();
+    assert_eq!(fs::read(path).unwrap(), &IMAGE[..40]);
 }
