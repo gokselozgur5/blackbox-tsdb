@@ -310,3 +310,27 @@ impl<B: RepairIo> RepairIo for ReplayIo<B> {
         }
     }
 }
+
+impl<B: AppendIo> AppendIo for ReplayIo<B> {
+    fn write_at_end(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let recorded = self
+            .expect(StorageCall::WriteAtEnd {
+                bytes: bytes.to_vec(),
+            })
+            .map_err(Self::reject)?;
+        self.index += 1;
+        match recorded.result {
+            CallResult::Failed(kind) => Err(kind.into()),
+            CallResult::Wrote(wrote) => {
+                let payload = bytes.get(..wrote).unwrap_or(bytes);
+                let actual = self.inner.write_at_end(payload)?;
+                if actual == wrote {
+                    Ok(wrote)
+                } else {
+                    Err(ErrorKind::InvalidData.into())
+                }
+            }
+            _ => Err(ErrorKind::InvalidData.into()),
+        }
+    }
+}
