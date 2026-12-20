@@ -1,4 +1,4 @@
-use blackbox_engine::{compaction::plan_compaction, engine::Engine};
+use blackbox_engine::{compaction::plan_compaction, engine::Engine, snapshot::Snapshot};
 use blackbox_segment::{
     blocks::{encode_block, Sample as BlockSample, SeriesId as BlockSeries},
     directory::DirectoryEntry,
@@ -175,6 +175,26 @@ fn compact(fixture: &Fixture, engine: &Engine, dest: &str) -> u64 {
     fs::metadata(path).unwrap().len()
 }
 
+fn replay_digest(snapshot: &Snapshot) -> u32 {
+    let mut bytes = Vec::new();
+    for sample in snapshot.scan(SERIES, i64::MIN, i64::MAX).unwrap() {
+        bytes.extend(sample.t_ns.to_le_bytes());
+        bytes.extend(sample.value.to_bits().to_le_bytes());
+    }
+    crc32c(&bytes)
+}
+
+fn history_digest(history: &[&[(i64, f64)]]) -> u32 {
+    let mut bytes = Vec::new();
+    for flush in history {
+        for &(t_ns, value) in *flush {
+            bytes.extend(t_ns.to_le_bytes());
+            bytes.extend(value.to_bits().to_le_bytes());
+        }
+    }
+    crc32c(&bytes)
+}
+
 #[test]
 fn encodes_write_amplification_fixture_blocks() {
     let (entry, encoded) = encode_entry(&[(1, 1.0), (3, 3.0)], 32);
@@ -230,4 +250,8 @@ fn counts_original_payload_bytes_over_a_fixed_ingest_history() {
     assert_eq!(rewritten, expected);
     assert_eq!(payload_bytes(&history), 11 * PAYLOAD_BYTES);
     assert_ne!(rewritten, payload_bytes(&history));
+    assert_eq!(
+        replay_digest(&engine.snapshot().unwrap()),
+        history_digest(&history)
+    );
 }
