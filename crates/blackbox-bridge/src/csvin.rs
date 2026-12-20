@@ -105,7 +105,9 @@ pub fn import_csv<R: Read, B: AppendIo + ?Sized>(
     wal: &mut WalAppender<'_, B>,
 ) -> Result<usize, CsvInError> {
     let mut text = String::new();
-    input.read_to_string(&mut text).map_err(|_| CsvInError::Io)?;
+    input
+        .read_to_string(&mut text)
+        .map_err(|_| CsvInError::Io)?;
     let (records, parse_error) = parse_records(&text);
     let mut records = records.into_iter();
     let header = records.next().ok_or(CsvInError::Header)?;
