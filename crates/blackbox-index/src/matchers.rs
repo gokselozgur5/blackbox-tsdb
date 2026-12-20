@@ -159,9 +159,34 @@ pub(crate) fn select_maps(
         if matched.is_empty() {
             break;
         }
-        matched.retain(|&id| holds(postings, ids, predicate, id));
+        retain_matching(&mut matched, postings, ids, predicate);
     }
     matched
+}
+
+fn retain_matching(
+    matched: &mut Vec<SeriesId>,
+    postings: &BTreeMap<(StringId, StringId), PostingList>,
+    ids: &HashMap<String, StringId>,
+    predicate: &TagPredicate,
+) {
+    match predicate {
+        TagPredicate::Equal { key, value } => {
+            let list = posting_list(postings, ids, key, value);
+            matched.retain(|&id| list.is_some_and(|list| list.contains(id)));
+        }
+        TagPredicate::AnyOf { key, values } => {
+            let lists: Vec<_> = values
+                .iter()
+                .map(|value| posting_list(postings, ids, key, value))
+                .collect();
+            matched.retain(|&id| {
+                lists
+                    .iter()
+                    .any(|list| list.is_some_and(|list| list.contains(id)))
+            });
+        }
+    }
 }
 
 fn estimate(
@@ -176,30 +201,6 @@ fn estimate(
             .map(|value| list_len(postings, ids, key, value))
             .sum(),
     }
-}
-
-fn holds(
-    postings: &BTreeMap<(StringId, StringId), PostingList>,
-    ids: &HashMap<String, StringId>,
-    predicate: &TagPredicate,
-    id: SeriesId,
-) -> bool {
-    match predicate {
-        TagPredicate::Equal { key, value } => contains(postings, ids, key, value, id),
-        TagPredicate::AnyOf { key, values } => values
-            .iter()
-            .any(|value| contains(postings, ids, key, value, id)),
-    }
-}
-
-fn contains(
-    postings: &BTreeMap<(StringId, StringId), PostingList>,
-    ids: &HashMap<String, StringId>,
-    key: &str,
-    value: &str,
-    id: SeriesId,
-) -> bool {
-    posting_list(postings, ids, key, value).is_some_and(|list| list.contains(id))
 }
 
 fn posting_list<'a>(
