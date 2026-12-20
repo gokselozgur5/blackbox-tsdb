@@ -3,6 +3,11 @@ use blackbox_segment::{
     directory::DirectoryEntry,
 };
 use blackbox_wal::crc32c;
+use std::{
+    fs,
+    path::PathBuf,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 fn encode_entry(block: &[(i64, f64)], offset: u32) -> (DirectoryEntry, Vec<u8>) {
     let series_id = BlockSeries(3);
@@ -49,6 +54,27 @@ fn image(blocks: &[&[(i64, f64)]]) -> Vec<u8> {
     bytes
 }
 
+struct Fixture(PathBuf);
+
+impl Fixture {
+    fn new() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "blackbox-write-amp-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed),
+        ));
+        fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
 #[test]
 fn encodes_write_amplification_fixture_blocks() {
     let (entry, encoded) = encode_entry(&[(1, 1.0), (3, 3.0)], 32);
@@ -59,4 +85,5 @@ fn encodes_write_amplification_fixture_blocks() {
     assert_eq!(entry.series_id, BlockSeries(3));
     assert!(image(&[&[(1, 1.0), (3, 3.0)]]).starts_with(b"BSEG"));
     assert!(image(&[&[(1, 1.0), (3, 3.0)]]).ends_with(b"GESB"));
+    assert!(Fixture::new().0.is_dir());
 }
