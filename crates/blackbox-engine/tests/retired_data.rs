@@ -415,3 +415,31 @@ fn applies_partial_contained_and_adjacent_deletion_ranges() {
         ]
     );
 }
+
+#[test]
+fn preserves_the_other_series_exactly_after_two_compactions() {
+    let fixture = Fixture::new();
+    let engine = Engine::new(Default::default());
+    let mut originals = Originals(Vec::new());
+    let mut stream = seed(&fixture, &engine, &mut originals);
+    let before = stream.visible(RIGHT);
+    apply_ranges(&engine, &mut stream);
+    compact(&fixture, &engine, &mut stream, 0, "out0.seg");
+    compact(&fixture, &engine, &mut stream, 1, "out1.seg");
+    originals.check("preserve");
+    check_scan("preserve", &engine, &stream, RIGHT);
+    let kept: Vec<_> = before
+        .into_iter()
+        .filter(|&(t_ns, _)| !stream.covers(t_ns))
+        .collect();
+    assert_eq!(replay(&engine.snapshot().unwrap(), RIGHT), kept);
+    assert_eq!(
+        kept,
+        [
+            (1, 101.0f64.to_bits()),
+            (4, 104.0f64.to_bits()),
+            (4, 140.0f64.to_bits()),
+            (8, 108.0f64.to_bits())
+        ]
+    );
+}
