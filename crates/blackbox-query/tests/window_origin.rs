@@ -87,3 +87,28 @@ fn rejects_unrepresentable_edges_before_arithmetic_wraps() {
     );
     assert_eq!(timestamps, [0, i64::MAX]);
 }
+
+#[test]
+fn keeps_half_open_bucket_ownership_across_the_origin() {
+    let width = 10;
+    let origin_ns = 3;
+    let owned = window_origin(12, width, origin_ns).unwrap();
+    let next = window_origin(13, width, origin_ns).unwrap();
+    assert_eq!(
+        owned,
+        Window {
+            left_ns: 3,
+            right_ns: 13
+        }
+    );
+    assert_eq!(
+        next,
+        Window {
+            left_ns: 13,
+            right_ns: 23
+        }
+    );
+    assert!(owned.left_ns <= 12 && 12 < owned.right_ns);
+    assert_eq!(next.left_ns, owned.right_ns);
+    assert!(13 >= next.left_ns && 13 < next.right_ns);
+}
