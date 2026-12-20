@@ -1,4 +1,4 @@
-use blackbox_codec::{DeltaDecoder, DeltaEncoder, DeltaError};
+use blackbox_codec::{DeltaDecoder, DeltaEncoder, DeltaError, UndeltaError};
 
 fn expected_from_steps(start: i64, steps: &[i64]) -> Vec<i64> {
     let mut timestamps = vec![start];
@@ -75,4 +75,41 @@ fn encoder_keeps_state_when_delta_overflows_a_representable_time() {
     assert_eq!(decoder.next_timestamp(), Ok(Some(i64::MIN)));
     assert_eq!(decoder.next_timestamp(), Ok(Some(-1)));
     assert_eq!(decoder.next_timestamp(), Ok(None));
+}
+
+fn append_msb(bytes: &mut Vec<u8>, bit_len: &mut usize, value: u64, width: u8) {
+    for offset in (0..width).rev() {
+        if *bit_len % 8 == 0 {
+            bytes.push(0);
+        }
+        if (value >> offset) & 1 == 1 {
+            bytes[*bit_len / 8] |= 1 << (7 - *bit_len % 8);
+        }
+        *bit_len += 1;
+    }
+}
+
+#[test]
+fn decoder_keeps_state_when_delta_overflows_a_representable_time() {
+    let mut encoder = DeltaEncoder::default();
+    encoder.push(i64::MIN).unwrap();
+    encoder.push(-1).unwrap();
+    let mut bit_len = encoder.bit_len();
+    let mut bytes = encoder.finish();
+    append_msb(&mut bytes, &mut bit_len, 0b10, 2);
+    append_msb(&mut bytes, &mut bit_len, 64, 7);
+
+    let widened_delta = i128::from(i64::MAX) + 1;
+    assert!(i64::try_from(widened_delta).is_err());
+    assert_eq!(i64::try_from(i128::from(-1) + widened_delta), Ok(i64::MAX));
+
+    let mut decoder = DeltaDecoder::new(&bytes, bit_len).unwrap();
+    assert_eq!(decoder.next_timestamp(), Ok(Some(i64::MIN)));
+    assert_eq!(decoder.next_timestamp(), Ok(Some(-1)));
+    for _ in 0..2 {
+        assert_eq!(
+            decoder.next_timestamp(),
+            Err(UndeltaError::ArithmeticOverflow)
+        );
+    }
 }
