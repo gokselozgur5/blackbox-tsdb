@@ -251,7 +251,12 @@ fn holds_sealed_snapshot_across_next_seal() {
     assert_eq!(held.scan(SERIES, 1, 12).unwrap().len(), 3);
     assert_eq!(observer.reserved_buffer_bytes(), 0);
     assert_eq!(
-        engine.snapshot().unwrap().scan(SERIES, 1, 12).unwrap().len(),
+        engine
+            .snapshot()
+            .unwrap()
+            .scan(SERIES, 1, 12)
+            .unwrap()
+            .len(),
         6
     );
     drop(held);
