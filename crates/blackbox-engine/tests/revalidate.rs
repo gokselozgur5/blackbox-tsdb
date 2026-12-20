@@ -11,7 +11,11 @@ use blackbox_wal::{crc32c, LockedWal, Sample, SeriesId, WalAppender, WalHeader};
 use std::{
     fs, io,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        mpsc::{Receiver, Sender},
+    },
+    time::Duration,
 };
 
 const SERIES: SeriesId = SeriesId(3);
@@ -134,6 +138,8 @@ fn replacement() -> Vec<u8> {
 
 struct PauseSync {
     inner: FileSeal,
+    visible: Sender<()>,
+    proceed: Receiver<()>,
 }
 
 impl SealStorage for PauseSync {
@@ -158,6 +164,8 @@ impl SealStorage for PauseSync {
     }
 
     fn sync_directory(&mut self) -> io::Result<()> {
+        self.visible.send(()).unwrap();
+        self.proceed.recv_timeout(Duration::from_secs(10)).unwrap();
         self.inner.sync_directory()
     }
 }
@@ -187,10 +195,16 @@ fn encodes_revalidate_fixture_blocks() {
 
 #[test]
 fn pause_storage_keeps_the_compaction_destination() {
+    use std::sync::mpsc::channel;
+
     let fixture = Fixture::new();
     let destination = fixture.0.join("paused.seg");
+    let (visible, _) = channel();
+    let (_, proceed) = channel();
     let storage = PauseSync {
         inner: FileSeal::new(destination.clone()),
+        visible,
+        proceed,
     };
     assert_eq!(storage.destination_path(), Some(destination.as_path()));
 }
