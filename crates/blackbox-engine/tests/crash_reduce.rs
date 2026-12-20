@@ -1,11 +1,11 @@
 use blackbox_engine::crash_reduce::{
-    reduce_crash_schedule, replay_crash_schedule, CrashEvent, FailureSignature,
+    file_dependencies_hold, reduce_crash_schedule, replay_crash_schedule, CrashEvent,
+    FailureSignature,
 };
 use std::fs;
-use std::path::Path;
 #[cfg(unix)]
 use std::os::unix::fs::DirBuilderExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -116,4 +116,42 @@ fn reduces_irrelevant_events_while_the_inconsistent_oracle_still_fails() {
         .events
         .iter()
         .any(|event| matches!(event, CrashEvent::Write { path, .. } if path == "data.wal")));
+}
+
+#[test]
+fn keeps_file_dependencies_and_replays_the_original_failure_signature() {
+    let original_bytes = b"acked-sample";
+    let original = [
+        write("noise.wal", b"noise"),
+        CrashEvent::Sync {
+            path: "noise.wal".into(),
+        },
+        CrashEvent::Read {
+            path: "noise.wal".into(),
+        },
+        write("data.wal", original_bytes),
+        CrashEvent::Sync {
+            path: "data.wal".into(),
+        },
+        CrashEvent::Crash,
+        CrashEvent::Recover,
+        CrashEvent::Read {
+            path: "data.wal".into(),
+        },
+    ];
+    let start = Fixture::new();
+    let before = inconsistent_oracle(&start.0, &original).expect("oracle must fail");
+    let retained = fs::read(start.0.join("data.wal")).unwrap();
+    let reduced = reduce_crash_schedule(&original, |events| {
+        let replay = Fixture::new();
+        inconsistent_oracle(&replay.0, events)
+    })
+    .expect("failing schedule");
+    assert!(file_dependencies_hold(&reduced.events));
+    let replay = Fixture::new();
+    let after = inconsistent_oracle(&replay.0, &reduced.events).expect("replay must fail");
+    assert_eq!(after, before);
+    assert_eq!(reduced.signature, before);
+    assert_eq!(retained, original_bytes);
+    assert_eq!(fs::read(replay.0.join("data.wal")).unwrap(), retained);
 }
