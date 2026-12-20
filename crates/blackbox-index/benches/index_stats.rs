@@ -6,7 +6,7 @@ use std::time::Instant;
 const SERIES: u32 = 64;
 
 fn low_channel(id: u32) -> ChannelKey {
-    let axis = if id % 2 == 0 { "x" } else { "y" };
+    let axis = if id.is_multiple_of(2) { "x" } else { "y" };
     ChannelKey::new("imu", &[("axis", axis)]).unwrap()
 }
 
@@ -36,7 +36,7 @@ fn posting_lists(family: fn(u32) -> ChannelKey) -> usize {
         for (key, value) in family(id).tags() {
             postings
                 .entry((key.clone(), value.clone()))
-                .or_insert_with(PostingList::new)
+                .or_default()
                 .insert(SeriesId(id));
         }
     }
