@@ -1,4 +1,5 @@
 use crate::frame::{decode_payload, IngestSample, SAMPLE_PAYLOAD_LEN};
+use crate::hangup::peer_hung_up;
 use crate::staging::ClientStaging;
 use std::io::{self, Read};
 use std::net::TcpStream;
@@ -106,18 +107,9 @@ fn fill_staged(
                 }
             }
         }
-        input.set_read_timeout(Some(Duration::from_millis(25)))?;
-        let mut probe = [0; 1];
-        match input.peek(&mut probe) {
-            Ok(0) => return Ok(0),
-            Ok(_) => staging.wait_timeout(Duration::from_millis(25)),
-            Err(error)
-                if error.kind() == io::ErrorKind::WouldBlock
-                    || error.kind() == io::ErrorKind::TimedOut =>
-            {
-                staging.wait_timeout(Duration::from_millis(25));
-            }
-            Err(error) => return Err(error),
+        if peer_hung_up(input)? {
+            return Ok(0);
         }
+        staging.wait_timeout(Duration::from_millis(25));
     }
 }
