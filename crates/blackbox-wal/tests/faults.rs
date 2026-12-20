@@ -19,4 +19,31 @@ impl MemoryWal {
             durable: HEADER.to_vec(),
         }
     }
+
+    fn power_loss(&mut self) {
+        self.bytes.clone_from(&self.durable);
+    }
+}
+
+impl blackbox_wal::RepairIo for MemoryWal {
+    fn read_snapshot(&mut self) -> std::io::Result<Vec<u8>> {
+        Ok(self.bytes.clone())
+    }
+
+    fn truncate(&mut self, len: u64) -> std::io::Result<()> {
+        self.bytes.truncate(len as usize);
+        Ok(())
+    }
+
+    fn sync(&mut self) -> std::io::Result<()> {
+        self.durable.clone_from(&self.bytes);
+        Ok(())
+    }
+}
+
+impl blackbox_wal::AppendIo for MemoryWal {
+    fn write_at_end(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.bytes.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
 }
