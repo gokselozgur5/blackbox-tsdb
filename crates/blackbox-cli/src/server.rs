@@ -15,6 +15,7 @@ use std::{
         Arc, Condvar, Mutex,
     },
     thread::{self, JoinHandle},
+    time::Duration,
 };
 
 /// Local framed ingestion settings.
@@ -84,14 +85,51 @@ fn serve_staged(
         reader_queue.close();
     });
     let mut seq = 0u64;
-    while let Some(sample) = queue.pop() {
+    let mut pending = Vec::new();
+    let sync = store.lock().expect("ingest store").sync_gate();
+    loop {
+        let sample = match queue.try_pop() {
+            Some(Some(sample)) => sample,
+            Some(None) => break,
+            None if sync.is_paused() => {
+                sync.wait_timeout(Duration::from_millis(25));
+                if !sync.is_paused() {
+                    confirm_pending(&mut stream, store, &mut pending)?;
+                }
+                continue;
+            }
+            None => match queue.pop() {
+                Some(sample) => sample,
+                None => break,
+            },
+        };
         gate.wait_until_open();
-        store.lock().expect("ingest store").append(sample)?;
+        store.lock().expect("ingest store").append_buffered(sample)?;
         staging.release(SAMPLE_FRAME_LEN);
         seq += 1;
+        pending.push(seq);
+        if !sync.is_paused() {
+            confirm_pending(&mut stream, store, &mut pending)?;
+        }
+    }
+    sync.wait_until_open();
+    confirm_pending(&mut stream, store, &mut pending)?;
+    let _ = reader.join();
+    Ok(())
+}
+
+fn confirm_pending(
+    stream: &mut TcpStream,
+    store: &Mutex<IngestStore>,
+    pending: &mut Vec<u64>,
+) -> io::Result<()> {
+    if pending.is_empty() {
+        return Ok(());
+    }
+    store.lock().expect("ingest store").barrier()?;
+    for seq in pending.drain(..) {
         stream.write_all(&seq.to_le_bytes())?;
     }
-    let _ = reader.join();
     Ok(())
 }
 
