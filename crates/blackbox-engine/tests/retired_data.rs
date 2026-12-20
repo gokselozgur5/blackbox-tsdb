@@ -133,10 +133,16 @@ fn read_series(path: &Path, series: SeriesId) -> Vec<(i64, u64)> {
         .collect()
 }
 
-#[derive(Clone, Default)]
-struct Stream {
+#[derive(Clone)]
+struct File {
+    path: PathBuf,
     left: Vec<(i64, u64)>,
     right: Vec<(i64, u64)>,
+}
+
+#[derive(Clone, Default)]
+struct Stream {
+    files: Vec<File>,
     deletions: Vec<(i64, i64)>,
 }
 
@@ -148,14 +154,15 @@ impl Stream {
     }
 
     fn visible(&self, series: SeriesId) -> Vec<(i64, u64)> {
-        let samples = if series == LEFT {
-            &self.left
-        } else {
-            &self.right
-        };
-        samples
+        self.files
             .iter()
-            .copied()
+            .flat_map(|file| {
+                if series == LEFT {
+                    file.left.iter().copied()
+                } else {
+                    file.right.iter().copied()
+                }
+            })
             .filter(|&(t_ns, _)| !self.covers(t_ns))
             .collect()
     }
@@ -239,8 +246,11 @@ fn encodes_fixture_blocks_with_inclusive_bounds() {
         [(1, 101.0f64.to_bits())]
     );
     let mut stream = Stream::default();
-    stream.left = read_series(&fixture.0.join("one.seg"), LEFT);
-    stream.right = read_series(&fixture.0.join("one.seg"), RIGHT);
+    stream.files.push(File {
+        path: fixture.0.join("one.seg"),
+        left: read_series(&fixture.0.join("one.seg"), LEFT),
+        right: read_series(&fixture.0.join("one.seg"), RIGHT),
+    });
     stream.deletions.push((1, 1));
     assert!(stream.visible(LEFT).is_empty());
     assert!(stream.visible(RIGHT).is_empty());
