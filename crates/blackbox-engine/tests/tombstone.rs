@@ -168,3 +168,49 @@ fn compaction_cannot_resurrect_a_deleted_range_from_a_lower_level() {
         }]
     );
 }
+
+#[test]
+fn keeps_a_tombstone_while_an_older_snapshot_observes_covered_data() {
+    let fixture = Fixture::new();
+    let engine = Engine::new(Default::default());
+    fixture.seal(&engine, "mid.seg", 1, &[(1, 1.0), (2, 2.0)]);
+    fixture.seal(&engine, "top.seg", 0, &[(2, 3.0), (3, 4.0)]);
+    let older = engine.snapshot().unwrap();
+    engine.delete_range(2, 2).unwrap();
+    assert_eq!(
+        replay(&older),
+        [
+            (1, 1.0f64.to_bits()),
+            (2, 2.0f64.to_bits()),
+            (2, 3.0f64.to_bits()),
+            (3, 4.0f64.to_bits())
+        ]
+    );
+    let pinned = engine.snapshot().unwrap();
+    assert_eq!(
+        replay(&pinned),
+        [(1, 1.0f64.to_bits()), (3, 4.0f64.to_bits())]
+    );
+    let inventory = pinned.levels().unwrap();
+    let plan = plan_compaction(&inventory, 0, u64::MAX).unwrap().unwrap();
+    engine
+        .compact_file(
+            &pinned,
+            &plan,
+            &fixture.0.join("out.seg"),
+            image(&[&[(1, 1.0), (3, 4.0)]]),
+        )
+        .unwrap();
+    drop(pinned);
+    assert_eq!(engine.reclaim_tombstones().unwrap(), 0);
+    assert_eq!(engine.snapshot().unwrap().deletion_ranges().len(), 1);
+    drop(older);
+    engine.retry_retired().unwrap();
+    assert_eq!(engine.reclaim_tombstones().unwrap(), 1);
+    let next = engine.snapshot().unwrap();
+    assert!(next.deletion_ranges().is_empty());
+    assert_eq!(
+        replay(&next),
+        [(1, 1.0f64.to_bits()), (3, 4.0f64.to_bits())]
+    );
+}
