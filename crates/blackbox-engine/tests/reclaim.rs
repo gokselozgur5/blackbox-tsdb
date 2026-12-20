@@ -291,6 +291,41 @@ fn pin(engine: &Engine, store: &Store) -> Pin {
     }
 }
 
+fn segment_names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<_> = fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.ends_with(".seg") || name.ends_with(".seg.tmp"))
+        .collect();
+    names.sort();
+    names
+}
+
+fn check_disk(step: usize, op: &str, fixture: &Fixture, store: &Store, pinned: &[PathBuf]) {
+    let mut expected: Vec<_> = store
+        .files
+        .iter()
+        .map(|file| {
+            file.path
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .chain(
+            pinned
+                .iter()
+                .map(|path| path.file_name().unwrap().to_string_lossy().into_owned()),
+        )
+        .collect();
+    expected.sort();
+    expected.dedup();
+    let got = segment_names(&fixture.0);
+    if got != expected {
+        fail(step, op, &format!("files {got:?} expected {expected:?}"));
+    }
+}
+
 fn check_pin(step: usize, op: &str, held: &Pin) {
     let got = replay(&held.snapshot);
     if got != held.visible {
