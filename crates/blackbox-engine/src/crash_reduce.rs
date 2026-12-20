@@ -36,20 +36,33 @@ pub struct ReplayCase {
     pub signature: FailureSignature,
 }
 
-/// Return false when a kept read or sync has no preceding write of the same path.
+/// Return false when a kept read or sync has no live write of the same path.
+///
+/// `Crash` drops unsynced paths. A later `Read` or `Sync` is valid only when a
+/// durable copy remains or a new `Write` occurs.
 pub fn file_dependencies_hold(events: &[CrashEvent]) -> bool {
-    let mut written = std::collections::BTreeSet::new();
+    let mut live = std::collections::BTreeSet::new();
+    let mut durable = std::collections::BTreeSet::new();
     for event in events {
         match event {
             CrashEvent::Write { path, .. } => {
-                written.insert(path.as_str());
+                live.insert(path.as_str());
             }
-            CrashEvent::Sync { path } | CrashEvent::Read { path } => {
-                if !written.contains(path.as_str()) {
+            CrashEvent::Sync { path } => {
+                if !live.contains(path.as_str()) {
+                    return false;
+                }
+                durable.insert(path.as_str());
+            }
+            CrashEvent::Read { path } => {
+                if !live.contains(path.as_str()) {
                     return false;
                 }
             }
-            CrashEvent::Crash | CrashEvent::Recover => {}
+            CrashEvent::Crash => {
+                live = durable.clone();
+            }
+            CrashEvent::Recover => {}
         }
     }
     true
