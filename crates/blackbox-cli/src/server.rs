@@ -51,7 +51,7 @@ pub struct IngestServer {
 
 /// Apply complete frames from one loopback client with ordered acknowledgments.
 pub fn serve_client(
-    mut stream: TcpStream,
+    stream: TcpStream,
     queue: &Arc<FrameQueue>,
     store: &Mutex<IngestStore>,
     gate: &IngestGate,
