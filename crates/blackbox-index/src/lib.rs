@@ -4,11 +4,13 @@
 mod container;
 mod dictionary;
 mod format;
+mod matchers;
 mod persist;
 mod postings;
 
 pub use dictionary::{DictionaryError, StringId, TagDictionary, TagRef};
 pub use format::FormatError;
+pub use matchers::{TagIndex, TagPredicate};
 pub use persist::PersistenceError;
 
 pub use postings::PostingList;
