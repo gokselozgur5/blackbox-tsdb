@@ -115,13 +115,13 @@ fn decode_sample(payload: &[u8]) -> Option<FramedSample> {
 /// Decodes a complete batch payload into samples.
 pub fn decode_batch(payload: &[u8]) -> Result<Vec<FramedSample>, FrameError> {
     let len = payload.len();
-    if len == 0 || len % SAMPLE_PAYLOAD_LEN as usize != 0 {
+    if len == 0 || !len.is_multiple_of(SAMPLE_PAYLOAD_LEN as usize) {
         return Err(FrameError::Malformed {
             len: u32::try_from(len).unwrap_or(u32::MAX),
         });
     }
     let mut samples = Vec::with_capacity(len / SAMPLE_PAYLOAD_LEN as usize);
-    for chunk in payload.chunks_exact(SAMPLE_PAYLOAD_LEN as usize) {
+    for chunk in payload.as_chunks::<{ SAMPLE_PAYLOAD_LEN as usize }>().0 {
         samples.push(decode_sample(chunk).ok_or(FrameError::Malformed {
             len: u32::try_from(len).unwrap_or(u32::MAX),
         })?);
