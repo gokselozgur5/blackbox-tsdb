@@ -5,8 +5,12 @@ use std::{
     io::{Read, Write},
     net::TcpStream,
     path::PathBuf,
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    },
     thread,
+    time::Duration,
 };
 
 fn fixture() -> PathBuf {
@@ -105,5 +109,30 @@ fn partial_frame_disconnect_leaves_no_incomplete_sample_after_restart() {
     let wal = fs::read(dir.join("ingest.wal")).unwrap();
     assert_eq!(wal.len(), 16 + 26);
     drop(restarted);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn dropping_server_while_client_connected_returns() {
+    let dir = fixture();
+    let server = IngestServer::start(
+        &dir,
+        IngestConfig {
+            buffer_frames: 2,
+            gate: IngestGate::open(),
+        },
+    )
+    .unwrap();
+    let client = TcpStream::connect(server.addr()).unwrap();
+    server.wait_for_queued(0);
+    let (done, finished) = mpsc::channel();
+    thread::spawn(move || {
+        drop(server);
+        let _ = done.send(());
+    });
+    finished
+        .recv_timeout(Duration::from_secs(2))
+        .expect("server drop hung while client stayed connected");
+    drop(client);
     fs::remove_dir_all(dir).unwrap();
 }
