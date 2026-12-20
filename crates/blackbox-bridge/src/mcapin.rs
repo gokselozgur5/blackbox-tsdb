@@ -289,6 +289,17 @@ fn parse_recording(bytes: &[u8]) -> Result<Recording, McapInError> {
     let mut channels = HashMap::new();
     let mut messages = Vec::new();
     walk_records(data, &mut schemas, &mut channels, &mut messages)?;
-    let _ = schemas;
+    for channel in channels.values() {
+        if channel.schema_id != 0 && !schemas.contains_key(&channel.schema_id) {
+            return Err(McapInError::MissingSchema {
+                schema_id: channel.schema_id,
+            });
+        }
+    }
+    for message in &messages {
+        if !channels.contains_key(&message.channel_id) {
+            return Err(McapInError::Malformed);
+        }
+    }
     Ok(Recording { channels, messages })
 }
