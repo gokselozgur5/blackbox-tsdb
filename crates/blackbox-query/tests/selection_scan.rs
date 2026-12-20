@@ -1,7 +1,6 @@
 use blackbox_query::selection_scan::scan_selection;
 use blackbox_segment::blocks::{encode_block, Sample, SeriesId};
 use blackbox_segment::directory::DirectoryEntry;
-use blackbox_segment::views::IndexedSegmentView;
 
 fn checksum(bytes: &[u8]) -> u32 {
     !bytes.iter().fold(u32::MAX, |crc, &byte| {
@@ -69,15 +68,11 @@ fn visits_matching_series_across_sealed_segments() {
 #[test]
 fn empty_match_skips_unrelated_blocks() {
     let mut bytes = image(&[(1, &[1, 2]), (2, &[1, 2])]);
-    let offset = IndexedSegmentView::open(&bytes)
-        .unwrap()
-        .directory()
-        .entries()
-        .iter()
-        .find(|entry| entry.series_id == SeriesId(2))
-        .unwrap()
-        .offset;
-    bytes[offset as usize] ^= 1;
+    let footer = bytes.len() - 16;
+    let index = u64::from_le_bytes(bytes[footer..footer + 8].try_into().unwrap()) as usize;
+    let entry = DirectoryEntry::from_bytes(bytes[index + 32..index + 64].try_into().unwrap());
+    assert_eq!(entry.series_id, SeriesId(2));
+    bytes[entry.offset as usize] ^= 1;
     let empty = scan_selection(&[&bytes], &[], 1, 2)
         .unwrap()
         .collect::<Result<Vec<_>, _>>()
