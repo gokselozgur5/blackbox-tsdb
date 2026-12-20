@@ -29,7 +29,10 @@ impl<'a> Cursor<'a> {
 
     fn take(&mut self, n: usize) -> Result<&'a [u8], McapInError> {
         let end = self.pos.checked_add(n).ok_or(McapInError::Truncated)?;
-        let slice = self.bytes.get(self.pos..end).ok_or(McapInError::Truncated)?;
+        let slice = self
+            .bytes
+            .get(self.pos..end)
+            .ok_or(McapInError::Truncated)?;
         self.pos = end;
         Ok(slice)
     }
@@ -74,4 +77,44 @@ impl<'a> Cursor<'a> {
         }
         Ok(pairs)
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Schema {
+    id: u16,
+    name: String,
+    encoding: String,
+    data: Vec<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Channel {
+    id: u16,
+    schema_id: u16,
+    topic: String,
+    encoding: String,
+    metadata: Vec<(String, String)>,
+}
+
+struct Message {
+    channel_id: u16,
+    log_time: u64,
+    data: Vec<u8>,
+}
+
+fn parse_schema(body: &[u8]) -> Result<Schema, McapInError> {
+    let mut cur = Cursor {
+        bytes: body,
+        pos: 0,
+    };
+    let id = cur.u16()?;
+    if id == 0 {
+        return Err(McapInError::Malformed);
+    }
+    Ok(Schema {
+        id,
+        name: cur.string()?,
+        encoding: cur.string()?,
+        data: cur.bytes32()?.to_vec(),
+    })
 }
