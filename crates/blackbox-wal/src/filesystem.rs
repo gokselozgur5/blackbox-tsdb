@@ -202,3 +202,34 @@ impl<B: AppendIo> AppendIo for RecordingIo<B> {
         }
     }
 }
+
+/// A replay could not apply the next recorded call.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReplayError {
+    /// The live call does not match the recorded call at `index`.
+    OrderMismatch {
+        index: usize,
+        expected: StorageCall,
+        actual: StorageCall,
+    },
+    /// The live session issued a call after the recorded sequence ended.
+    Exhausted { index: usize },
+}
+
+impl std::fmt::Display for ReplayError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::OrderMismatch { index, .. } => {
+                write!(
+                    f,
+                    "storage call at index {index} does not match the recording"
+                )
+            }
+            Self::Exhausted { index } => {
+                write!(f, "storage call at index {index} is past the recording")
+            }
+        }
+    }
+}
+
+impl std::error::Error for ReplayError {}
