@@ -53,3 +53,11 @@ pub fn window(t_ns: i64, width: i64) -> Result<Window, WindowError> {
         .ok_or(WindowError::Overflow { t_ns, width })?;
     Ok(Window { left_ns, right_ns })
 }
+
+/// Partition a timestamp column into one window per sample.
+///
+/// The input slice is left unchanged. The first mapping error is returned
+/// and no partial window list is produced.
+pub fn partition(timestamps: &[i64], width: i64) -> Result<Vec<Window>, WindowError> {
+    timestamps.iter().map(|&t_ns| window(t_ns, width)).collect()
+}
