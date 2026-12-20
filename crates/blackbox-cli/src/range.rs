@@ -67,3 +67,19 @@ fn load_head(path: &Path) -> Result<Vec<(SeriesId, Sample)>, RangeError> {
     }
     Ok(samples)
 }
+
+fn load_segments(dir: &Path) -> Result<Vec<Vec<u8>>, RangeError> {
+    let mut paths = Vec::new();
+    for entry in fs::read_dir(dir).map_err(RangeError::Io)? {
+        let path = entry.map_err(RangeError::Io)?.path();
+        if path.extension().and_then(|ext| ext.to_str()) == Some("seg") {
+            paths.push(path);
+        }
+    }
+    paths.sort();
+    let mut images = Vec::new();
+    for path in paths {
+        images.push(fs::read(path).map_err(RangeError::Io)?);
+    }
+    Ok(images)
+}
