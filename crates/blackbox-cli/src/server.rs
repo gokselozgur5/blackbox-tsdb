@@ -40,7 +40,6 @@ struct LiveQueue {
     ready: Condvar,
 }
 
-#[allow(dead_code)]
 struct SharedProgress {
     accepted: Mutex<Vec<IngestSample>>,
     accepted_seq: AtomicU64,
@@ -65,7 +64,6 @@ impl SharedProgress {
     }
 }
 
-#[allow(dead_code)]
 struct ApplyClient {
     queue: Arc<FrameQueue>,
     stream: TcpStream,
@@ -356,7 +354,6 @@ impl IngestServer {
     }
 }
 
-#[allow(dead_code)]
 fn finish_client(live: &LiveQueue, client: ApplyClient) {
     client.queue.close();
     live.queues
@@ -367,7 +364,6 @@ fn finish_client(live: &LiveQueue, client: ApplyClient) {
     live.ready.notify_all();
 }
 
-#[allow(dead_code)]
 fn apply_client(
     session: &mut ApplySession<'_>,
     client: &mut ApplyClient,
@@ -417,7 +413,6 @@ fn apply_client(
     }
 }
 
-#[allow(dead_code)]
 fn spawn_apply(
     mut store: IngestStore,
     clients: mpsc::Receiver<ApplyClient>,
