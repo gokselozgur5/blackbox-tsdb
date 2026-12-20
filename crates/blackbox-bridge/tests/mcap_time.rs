@@ -1,4 +1,6 @@
-use blackbox_bridge::mcap_time::{export_mcap_retaining_clocks, import_mcap_retaining_clocks};
+use blackbox_bridge::mcap_time::{
+    export_mcap_retaining_clocks, import_mcap_retaining_clocks, QueryClock, QUERY_CLOCK,
+};
 use blackbox_bridge::mcapout::McapChannel;
 use blackbox_engine::{engine::Engine, head::Head};
 use blackbox_wal::{
@@ -159,4 +161,38 @@ fn round_trips_messages_whose_publish_and_recording_order_differ() {
         rows.into_iter().map(|(log, _)| log).collect()
     };
     assert_eq!(publish_order, vec![200, 100]);
+}
+
+#[test]
+fn preserves_both_clocks_and_labels_the_query_timestamp() {
+    assert_eq!(QUERY_CLOCK, QueryClock::LogTime);
+    let mut data = schema();
+    data.extend(channel());
+    data.extend(message(100, 1 << 63, 1.25));
+    let recording = finish(data);
+    let (mut catalog_io, mut wal_io, engine) = open();
+    let clocks = {
+        let mut catalog = SeriesCatalog::open(&mut catalog_io).unwrap();
+        let mut wal = WalAppender::open(&mut wal_io).unwrap();
+        import_mcap_retaining_clocks(recording.as_slice(), &mut catalog, &engine, &mut wal)
+            .unwrap()
+            .1
+    };
+    let samples = engine
+        .snapshot()
+        .unwrap()
+        .scan(SeriesId(0), i64::MIN, i64::MAX)
+        .unwrap();
+    assert_eq!(samples[0].t_ns, 100);
+    assert_eq!(clocks[0].log_time, 100);
+    assert_eq!(clocks[0].publish_time, 1 << 63);
+    let mut exported = Vec::new();
+    export_mcap_retaining_clocks(
+        &mut exported,
+        &engine.snapshot().unwrap(),
+        &[imu_channel()],
+        &clocks,
+    )
+    .unwrap();
+    assert_eq!(message_clocks(&exported), vec![(100, 1 << 63)]);
 }
