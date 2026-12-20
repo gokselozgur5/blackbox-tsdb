@@ -37,3 +37,30 @@ fn matches_400hz_imu_with_irregular_gnss() {
     assert_eq!(imu[0], sample(0, 0.0));
     assert_eq!(gnss[0], sample(3_000_000, 10.0));
 }
+
+#[test]
+fn keeps_unmatched_prefixes_and_rejects_future_or_stale_matches() {
+    let imu = [
+        sample(0, 1.0),
+        sample(5, 2.0),
+        sample(9, 3.0),
+        sample(12, 4.0),
+    ];
+    let gnss = [sample(4, 10.0), sample(10, 20.0)];
+    let rights = |max_age_ns| {
+        backward(&imu, &gnss, max_age_ns)
+            .into_iter()
+            .map(|row| row.right)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        rights(None),
+        [None, Some(gnss[0]), Some(gnss[0]), Some(gnss[1])]
+    );
+    assert!(backward(&imu, &gnss, None)
+        .iter()
+        .all(|row| row.right.is_none_or(|right| right.t_ns <= row.left.t_ns)));
+    assert_eq!(rights(Some(2)), [None, Some(gnss[0]), None, Some(gnss[1])]);
+    assert_eq!(imu[0].t_ns, 0);
+    assert_eq!(gnss[1], sample(10, 20.0));
+}
