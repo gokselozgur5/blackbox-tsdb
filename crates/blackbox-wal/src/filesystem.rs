@@ -157,6 +157,20 @@ impl<B: RepairIo> RepairIo for RecordingIo<B> {
     }
 
     fn sync(&mut self) -> io::Result<()> {
-        self.inner.sync()
+        let call = StorageCall::Sync;
+        if let Some(InjectedFault::Fail { kind }) = self.fault_at() {
+            self.sequence.push(call, CallResult::Failed(kind));
+            return Err(kind.into());
+        }
+        match self.inner.sync() {
+            Ok(()) => {
+                self.sequence.push(call, CallResult::Ok);
+                Ok(())
+            }
+            Err(error) => {
+                self.sequence.push(call, CallResult::Failed(error.kind()));
+                Err(error)
+            }
+        }
     }
 }
