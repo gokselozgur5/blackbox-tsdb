@@ -337,7 +337,6 @@ impl ApplySession<'_> {
                     })?;
             }
         }
-        self.wal_file.flush_pending()?;
         self.accepted.extend(records.iter().copied());
         Ok(())
     }
