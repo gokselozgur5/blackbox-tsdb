@@ -104,7 +104,10 @@ fn serve_staged(
             },
         };
         gate.wait_until_open();
-        store.lock().expect("ingest store").append_buffered(sample)?;
+        store
+            .lock()
+            .expect("ingest store")
+            .append_buffered(sample)?;
         staging.release(SAMPLE_FRAME_LEN);
         seq += 1;
         pending.push(seq);
