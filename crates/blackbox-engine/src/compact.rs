@@ -164,7 +164,6 @@ impl super::Engine {
             path: Some(path),
             storage_path: None,
         });
-        let (next, retired) = replace_segments(current, slot, selected, Arc::clone(&output));
         drop(pending);
         seal(storage, &output.image, || ()).map_err(Error::Storage)?;
         let mut pending = self.writer.lock().map_err(|_| Error::Poisoned)?;
@@ -173,6 +172,7 @@ impl super::Engine {
             discard_unpublished(output.path.as_deref().unwrap())?;
             return Err(Error::StaleSnapshot);
         }
+        let (next, retired) = replace_segments(live, slot, selected, Arc::clone(&output));
         *self.state.lock().map_err(|_| Error::Poisoned)? = next;
         pending.extend(retired);
         Ok(())
