@@ -76,9 +76,7 @@ impl Container {
     pub(crate) fn contains(&self, id: u16) -> bool {
         match self {
             Self::Sparse(ids) => ids.binary_search(&id).is_ok(),
-            Self::Dense { words, .. } => {
-                words[usize::from(id) / 64] & (1 << (id % 64)) != 0
-            }
+            Self::Dense { words, .. } => words[usize::from(id) / 64] & (1 << (id % 64)) != 0,
         }
     }
 
