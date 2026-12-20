@@ -1,4 +1,4 @@
-use blackbox_cli::{encode_frame, IngestConfig, IngestGate, IngestServer};
+use blackbox_cli::{encode_frame, IngestConfig, IngestGate, IngestSample, IngestServer, IngestStore};
 use blackbox_wal::{Sample, SeriesId};
 use std::{
     fs,
@@ -134,5 +134,30 @@ fn dropping_server_while_client_connected_returns() {
         .recv_timeout(Duration::from_secs(2))
         .expect("server drop hung while client stayed connected");
     drop(client);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn restart_replays_accepted_samples_into_the_engine_head() {
+    let dir = fixture();
+    {
+        let mut store = IngestStore::open(&dir).unwrap();
+        for t_ns in 0..2048 {
+            store
+                .append(IngestSample {
+                    series: SeriesId(1),
+                    sample: sample(t_ns),
+                })
+                .unwrap();
+        }
+    }
+    let mut store = IngestStore::open(&dir).unwrap();
+    let overflow = store.append(IngestSample {
+        series: SeriesId(1),
+        sample: sample(2048),
+    });
+    assert!(overflow.is_err());
+    assert_eq!(store.accepted().len(), 2048);
+    drop(store);
     fs::remove_dir_all(dir).unwrap();
 }
