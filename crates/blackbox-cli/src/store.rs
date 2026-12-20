@@ -424,6 +424,26 @@ impl ApplySession<'_> {
         *self.confirmed = self.accepted.len() as u64;
         Ok(())
     }
+
+    pub(crate) fn accepted(&self) -> &[IngestSample] {
+        self.accepted
+    }
+
+    pub(crate) fn accepted_seq(&self) -> u64 {
+        self.accepted.len() as u64
+    }
+
+    pub(crate) fn confirmed_seq(&self) -> u64 {
+        *self.confirmed
+    }
+
+    pub(crate) fn sync_failed(&self) -> bool {
+        *self.sync_failed
+    }
+
+    pub(crate) fn sync_gate(&self) -> SyncGate {
+        self.sync.clone()
+    }
 }
 
 struct ReplayWal(Vec<u8>);
