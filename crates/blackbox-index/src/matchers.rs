@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Weak};
 
@@ -20,8 +21,8 @@ pub struct TagIndex {
     postings: BTreeMap<(StringId, StringId), PostingList>,
     series: BTreeMap<SeriesId, Vec<TagRef>>,
     ids: HashMap<String, StringId>,
-    published: Arc<FrozenIndex>,
-    retired: Vec<Weak<FrozenIndex>>,
+    published: RefCell<Arc<FrozenIndex>>,
+    retired: RefCell<Vec<Weak<FrozenIndex>>>,
 }
 
 impl Default for TagIndex {
@@ -31,8 +32,8 @@ impl Default for TagIndex {
             postings: BTreeMap::new(),
             series: BTreeMap::new(),
             ids: HashMap::new(),
-            published: Arc::new(FrozenIndex::default()),
-            retired: Vec::new(),
+            published: RefCell::new(Arc::new(FrozenIndex::default())),
+            retired: RefCell::new(Vec::new()),
         }
     }
 }
@@ -64,15 +65,20 @@ impl TagIndex {
         Ok(())
     }
 
-    fn publish(&mut self) {
-        self.retired.push(Arc::downgrade(&self.published));
-        self.published = Arc::new(self.freeze());
-        self.retired.retain(|weak| weak.strong_count() > 0);
+    fn publish(&self) {
+        let mut published = self.published.borrow_mut();
+        let mut retired = self.retired.borrow_mut();
+        retired.push(Arc::downgrade(&published));
+        *published = Arc::new(self.freeze());
+        retired.retain(|weak| weak.strong_count() > 0);
     }
 
     /// Returns whether a retired generation is still held by a reader.
     pub fn holds_obsolete_generation(&self) -> bool {
-        self.retired.iter().any(|weak| weak.strong_count() > 0)
+        self.retired
+            .borrow()
+            .iter()
+            .any(|weak| weak.strong_count() > 0)
     }
 
     fn retract(&mut self, id: SeriesId) {
@@ -105,11 +111,11 @@ impl TagIndex {
 
     /// Pins a matcher to the current published generation.
     pub fn view(&self) -> crate::MatcherView {
-        crate::MatcherView::pin(Arc::clone(&self.published))
+        crate::MatcherView::pin(Arc::clone(&self.published.borrow()))
     }
 
     pub(crate) fn published(&self) -> Arc<FrozenIndex> {
-        Arc::clone(&self.published)
+        Arc::clone(&self.published.borrow())
     }
 }
 
