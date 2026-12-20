@@ -204,3 +204,31 @@ fn check_files(step: usize, op: &str, store: &Store) {
         }
     }
 }
+
+fn insert(fixture: &Fixture, engine: &Engine, store: &mut Store, values: &[(i64, f64)]) {
+    fixture.append(engine, values);
+    store
+        .head
+        .extend(values.iter().map(|&(t_ns, value)| (t_ns, value.to_bits())));
+}
+
+fn seal(fixture: &Fixture, engine: &Engine, store: &mut Store, name: &str, level: u32) {
+    let samples: Vec<_> = store
+        .head
+        .iter()
+        .map(|&(t_ns, bits)| (t_ns, f64::from_bits(bits)))
+        .collect();
+    let path = fixture.0.join(name);
+    engine
+        .seal_file_at_level(&path, image(&[&samples]), level)
+        .unwrap();
+    store.files.push(File {
+        path,
+        samples: std::mem::take(&mut store.head),
+    });
+}
+
+fn remove(engine: &Engine, store: &mut Store, start: i64, end: i64) {
+    engine.delete_range(start, end).unwrap();
+    store.deletions.push((start, end));
+}
