@@ -139,7 +139,21 @@ impl<B: RepairIo> RepairIo for RecordingIo<B> {
     }
 
     fn truncate(&mut self, len: u64) -> io::Result<()> {
-        self.inner.truncate(len)
+        let call = StorageCall::Truncate { len };
+        if let Some(InjectedFault::Fail { kind }) = self.fault_at() {
+            self.sequence.push(call, CallResult::Failed(kind));
+            return Err(kind.into());
+        }
+        match self.inner.truncate(len) {
+            Ok(()) => {
+                self.sequence.push(call, CallResult::Ok);
+                Ok(())
+            }
+            Err(error) => {
+                self.sequence.push(call, CallResult::Failed(error.kind()));
+                Err(error)
+            }
+        }
     }
 
     fn sync(&mut self) -> io::Result<()> {
