@@ -1,0 +1,50 @@
+use blackbox_segment::blocks::{encode_block, Sample, SeriesId};
+use blackbox_segment::directory::DirectoryEntry;
+
+fn checksum(bytes: &[u8]) -> u32 {
+    !bytes.iter().fold(u32::MAX, |crc, &byte| {
+        (0..8).fold(crc ^ u32::from(byte), |crc, _| {
+            (crc >> 1) ^ (0x82f6_3b78 & 0u32.wrapping_sub(crc & 1))
+        })
+    })
+}
+
+fn image(blocks: &[(u32, &[i64])]) -> Vec<u8> {
+    let mut bytes = b"BSEG\x01\0\0\0".to_vec();
+    let times = || blocks.iter().flat_map(|(_, times)| times.iter().copied());
+    bytes.extend(times().min().unwrap().to_le_bytes());
+    bytes.extend(times().max().unwrap().to_le_bytes());
+    bytes.extend((blocks.len() as u32).to_le_bytes());
+    bytes.extend(checksum(&bytes).to_le_bytes());
+    let mut entries = Vec::new();
+    for &(id, times) in blocks {
+        let series_id = SeriesId(id);
+        let samples: Vec<_> = times
+            .iter()
+            .map(|&t_ns| Sample {
+                t_ns,
+                value: f64::from(id),
+            })
+            .collect();
+        let block = encode_block(series_id, &samples).unwrap();
+        entries.push(DirectoryEntry {
+            series_id,
+            sample_count: samples.len() as u32,
+            min_t_ns: times[0],
+            max_t_ns: *times.last().unwrap(),
+            offset: bytes.len() as u32,
+            len: block.len() as u32,
+        });
+        bytes.extend(block);
+    }
+    let index = bytes.len();
+    bytes.extend(entries.iter().flat_map(|entry| entry.to_bytes()));
+    bytes.extend((index as u64).to_le_bytes());
+    bytes.extend(checksum(&bytes[index..]).to_le_bytes());
+    bytes.extend(b"GESB");
+    bytes
+}
+#[test]
+fn sealed_fixture_has_segment_magic() {
+    assert_eq!(&image(&[(1, &[1, 2]), (2, &[3, 4])])[..4], b"BSEG");
+}
