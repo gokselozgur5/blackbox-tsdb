@@ -63,19 +63,28 @@ impl TagIndex {
 
     /// Returns sorted unique identifiers that satisfy every predicate.
     pub fn select(&self, predicates: &[TagPredicate]) -> Vec<SeriesId> {
-        if predicates.is_empty() {
-            return self.series.keys().copied().collect();
-        }
-        let mut matched: Option<BTreeSet<SeriesId>> = None;
-        for predicate in predicates {
-            let set = evaluate_one(&self.postings, &self.ids, predicate);
-            matched = Some(match matched {
-                None => set,
-                Some(current) => current.intersection(&set).copied().collect(),
-            });
-        }
-        matched.unwrap_or_default().into_iter().collect()
+        select_maps(&self.series, &self.postings, &self.ids, predicates)
     }
+}
+
+pub(crate) fn select_maps(
+    series: &BTreeMap<SeriesId, Vec<TagRef>>,
+    postings: &BTreeMap<(StringId, StringId), PostingList>,
+    ids: &HashMap<String, StringId>,
+    predicates: &[TagPredicate],
+) -> Vec<SeriesId> {
+    if predicates.is_empty() {
+        return series.keys().copied().collect();
+    }
+    let mut matched: Option<BTreeSet<SeriesId>> = None;
+    for predicate in predicates {
+        let set = evaluate_one(postings, ids, predicate);
+        matched = Some(match matched {
+            None => set,
+            Some(current) => current.intersection(&set).copied().collect(),
+        });
+    }
+    matched.unwrap_or_default().into_iter().collect()
 }
 
 fn evaluate_one(
