@@ -3,5 +3,6 @@
 
 pub mod aggregate;
 pub mod asof;
+pub mod asof_resume;
 pub mod merge;
 pub mod windows;
