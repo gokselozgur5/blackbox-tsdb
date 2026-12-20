@@ -4,7 +4,7 @@ const BITMAP_WORDS: usize = (u16::MAX as usize + 1) / u64::BITS as usize;
 // A bitmap uses the same payload space as this many sparse identifiers.
 const SPARSE_LIMIT: usize = BITMAP_WORDS * size_of::<u64>() / size_of::<u16>();
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) enum Container {
     Sparse(Vec<u16>),
     Dense { words: Box<[u64]>, len: usize },

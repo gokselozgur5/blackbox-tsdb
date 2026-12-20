@@ -22,7 +22,7 @@ pub enum DictionaryError {
 }
 
 /// An append-only mapping from exact UTF-8 strings to stable identifiers.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct TagDictionary {
     pub(crate) strings: Vec<String>,
     ids: HashMap<String, StringId>,
