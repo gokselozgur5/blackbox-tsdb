@@ -1,5 +1,5 @@
 use blackbox_engine::{
-    compaction::{plan_compaction_output, OutputCompaction},
+    compaction::{plan_compaction_output, CompactionDeferral, OutputCompaction},
     engine::Engine,
 };
 use blackbox_segment::{
@@ -161,4 +161,25 @@ fn plans_uneven_rewrite_under_temporary_storage_budget() {
         .unwrap();
     assert_eq!(replay(&engine.snapshot().unwrap()), replay(&pinned));
     assert_eq!(fs::read(fixture.0.join("output.seg")).unwrap(), output);
+}
+
+#[test]
+fn defers_when_no_safe_group_fits_and_retains_originals() {
+    let fixture = Fixture::new();
+    let engine = fixture.overlapping();
+    let pinned = engine.snapshot().unwrap();
+    let inventory = pinned.levels().unwrap();
+    let original_z = fs::read(fixture.0.join("z.seg")).unwrap();
+    let original_a = fs::read(fixture.0.join("a.seg")).unwrap();
+    let output = replacement();
+    let budget = (output.len() as u64).saturating_sub(1);
+    assert_eq!(
+        plan_compaction_output(&inventory, 0, output.len() as u64, budget).unwrap(),
+        OutputCompaction::Deferred(CompactionDeferral::OutputBudget)
+    );
+    assert_eq!(fs::read(fixture.0.join("z.seg")).unwrap(), original_z);
+    assert_eq!(fs::read(fixture.0.join("a.seg")).unwrap(), original_a);
+    assert_eq!(engine.snapshot().unwrap().levels().unwrap(), inventory);
+    assert_eq!(replay(&engine.snapshot().unwrap()), replay(&pinned));
+    assert!(!fixture.0.join("output.seg").exists());
 }
