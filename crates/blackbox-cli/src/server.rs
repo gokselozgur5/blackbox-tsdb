@@ -32,6 +32,7 @@ pub struct StagingLimit {
 }
 
 const DEFAULT_STAGING_BYTES: usize = 16 * 1024 * 1024;
+const EMPTY_QUEUE_BARRIER_WAIT: Duration = Duration::from_micros(2_000);
 
 struct LiveQueue {
     queues: Mutex<Vec<Arc<FrameQueue>>>,
@@ -162,7 +163,7 @@ fn serve_staged(
         }
         if !sync.is_paused() {
             let wait_started = std::time::Instant::now();
-            while queue.is_empty() && wait_started.elapsed() < Duration::from_micros(200) {
+            while queue.is_empty() && wait_started.elapsed() < EMPTY_QUEUE_BARRIER_WAIT {
                 thread::yield_now();
             }
             if queue.is_empty() {
@@ -404,7 +405,7 @@ fn apply_client(
     }
     if !closed && !sync.is_paused() && client.queue.is_empty() && !client.pending.is_empty() {
         let wait_started = std::time::Instant::now();
-        while client.queue.is_empty() && wait_started.elapsed() < Duration::from_micros(200) {
+        while client.queue.is_empty() && wait_started.elapsed() < EMPTY_QUEUE_BARRIER_WAIT {
             thread::yield_now();
         }
     }
