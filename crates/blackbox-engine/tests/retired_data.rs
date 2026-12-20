@@ -238,6 +238,22 @@ fn remove(engine: &Engine, stream: &mut Stream, start: i64, end: i64) {
     stream.deletions.push((start, end));
 }
 
+fn selected_samples(stream: &Stream, selected: &[PathBuf], series: SeriesId) -> Vec<(i64, u64)> {
+    stream
+        .files
+        .iter()
+        .filter(|file| selected.contains(&file.path))
+        .flat_map(|file| {
+            if series == LEFT {
+                file.left.iter().copied()
+            } else {
+                file.right.iter().copied()
+            }
+        })
+        .filter(|&(t_ns, _)| !stream.covers(t_ns))
+        .collect()
+}
+
 fn apply_ranges(engine: &Engine, stream: &mut Stream) {
     remove(engine, stream, 2, 3);
     remove(engine, stream, 2, 2);
@@ -343,4 +359,9 @@ fn applies_partial_contained_and_adjacent_deletion_ranges() {
     originals.check("delete");
     check_scan("delete", &engine, &stream, LEFT);
     check_scan("delete", &engine, &stream, RIGHT);
+    let paths: Vec<_> = stream.files.iter().map(|file| file.path.clone()).collect();
+    assert_eq!(
+        selected_samples(&stream, &paths, LEFT),
+        stream.visible(LEFT)
+    );
 }
