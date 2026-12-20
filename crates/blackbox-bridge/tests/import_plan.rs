@@ -1,4 +1,4 @@
-use blackbox_wal::{AppendIo, RepairIo};
+use blackbox_wal::{AppendIo, ChannelKey, RepairIo, SeriesCatalog, WalHeader};
 use std::io;
 
 struct MemoryWal(Vec<u8>);
@@ -77,4 +77,22 @@ fn message(channel_id: u16, log_time: u64, value: f64) -> Vec<u8> {
     body.extend_from_slice(&log_time.to_le_bytes());
     body.extend_from_slice(&value.to_le_bytes());
     record(0x05, &body)
+}
+
+fn mixed_recording() -> Vec<u8> {
+    let mut data = schema(1, "f64");
+    data.extend(channel(1, 1, "/imu", "axis", "x"));
+    data.extend(channel(2, 1, "/imu", "axis", "y"));
+    data.extend(message(1, 100, 1.25));
+    data.extend(message(1, 150, 2.5));
+    data.extend(message(2, 101, -0.0));
+    finish(data)
+}
+
+fn open() -> (MemoryWal, MemoryWal) {
+    let header = WalHeader {
+        flags: 0,
+        created_ns: 0,
+    };
+    (MemoryWal(Vec::new()), MemoryWal(header.encode().to_vec()))
 }
