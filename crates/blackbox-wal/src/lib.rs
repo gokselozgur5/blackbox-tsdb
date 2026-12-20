@@ -4,6 +4,7 @@ mod append;
 mod catalog;
 mod catalog_record;
 mod crc32c;
+mod filesystem;
 mod frame;
 mod group;
 mod header;
