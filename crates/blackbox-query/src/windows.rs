@@ -66,17 +66,7 @@ pub fn window_origin(t_ns: i64, width: i64, origin_ns: i64) -> Result<Window, Wi
 /// Returns [`WindowError::NonPositiveWidth`] when `width` is zero or negative.
 /// Returns [`WindowError::Overflow`] when either edge does not fit in `i64`.
 pub fn window(t_ns: i64, width: i64) -> Result<Window, WindowError> {
-    if width <= 0 {
-        return Err(WindowError::NonPositiveWidth { width });
-    }
-    let left_ns = t_ns
-        .div_euclid(width)
-        .checked_mul(width)
-        .ok_or(WindowError::Overflow { t_ns, width })?;
-    let right_ns = left_ns
-        .checked_add(width)
-        .ok_or(WindowError::Overflow { t_ns, width })?;
-    Ok(Window { left_ns, right_ns })
+    window_origin(t_ns, width, 0)
 }
 
 /// Partition a timestamp column into one window per sample.
