@@ -10,6 +10,7 @@ struct Inner {
     total: usize,
     client_limit: usize,
     used: Mutex<usize>,
+    closed: Mutex<bool>,
     changed: Condvar,
 }
 
@@ -27,6 +28,7 @@ impl StagingBudget {
                 total,
                 client_limit,
                 used: Mutex::new(0),
+                closed: Mutex::new(false),
                 changed: Condvar::new(),
             }),
         }
@@ -56,6 +58,11 @@ impl StagingBudget {
         }
     }
 
+    pub fn close(&self) {
+        *self.inner.closed.lock().expect("staging budget") = true;
+        self.inner.changed.notify_all();
+    }
+
     pub fn client(&self) -> ClientStaging {
         ClientStaging {
             budget: self.clone(),
@@ -81,6 +88,9 @@ impl ClientStaging {
         let inner = &self.budget.inner;
         let mut used = inner.used.lock().expect("staging budget");
         loop {
+            if *inner.closed.lock().expect("staging budget") {
+                return 0;
+            }
             let mut held = self.held.lock().expect("client staging");
             let room = inner
                 .client_limit

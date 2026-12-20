@@ -232,6 +232,7 @@ impl Drop for IngestServer {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
         self.gate.resume();
+        self.staging.close();
         for queue in self.live.queues.lock().expect("ingest queue").iter() {
             queue.close();
         }
