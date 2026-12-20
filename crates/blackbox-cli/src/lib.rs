@@ -5,6 +5,7 @@ mod queue;
 mod reader;
 mod segview;
 mod server;
+mod staging;
 mod store;
 mod walview;
 
