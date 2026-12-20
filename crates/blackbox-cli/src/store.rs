@@ -9,12 +9,15 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{self, Write},
     path::Path,
-    sync::Mutex,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
 };
 
 struct SyncWal {
     inner: Mutex<LockedWal>,
-    defer: bool,
+    defer: AtomicBool,
     pending: Mutex<Vec<u8>>,
 }
 
@@ -55,7 +58,7 @@ impl RepairIo for SyncWal {
     }
 
     fn sync(&mut self) -> io::Result<()> {
-        if self.defer {
+        if self.defer.load(Ordering::SeqCst) {
             return Ok(());
         }
         self.flush_pending()?;
@@ -69,7 +72,7 @@ impl RepairIo for SyncWal {
 
 impl AppendIo for SyncWal {
     fn write_at_end(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        if self.defer {
+        if self.defer.load(Ordering::SeqCst) {
             self.pending
                 .lock()
                 .expect("ingest wal buffer")
@@ -114,7 +117,7 @@ impl IngestStore {
         let file = OpenOptions::new().read(true).append(true).open(&path)?;
         let mut wal_file = SyncWal {
             inner: Mutex::new(LockedWal::lock(file)?),
-            defer: false,
+            defer: AtomicBool::new(false),
             pending: Mutex::new(Vec::new()),
         };
         let recovered = plan_repair(&mut wal_file)
@@ -147,7 +150,7 @@ impl IngestStore {
                 "buffered ingest session already open",
             ));
         }
-        self.wal_file.defer = true;
+        self.wal_file.defer.store(true, Ordering::SeqCst);
         let wal = WalAppender::open(&mut self.wal_file)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}")))?;
         // SAFETY: cleared in `end_buffered_session` before other `wal_file` access.
@@ -157,7 +160,7 @@ impl IngestStore {
 
     pub fn end_buffered_session(&mut self) -> io::Result<()> {
         if self.buffered_wal.take().is_some() {
-            self.wal_file.defer = false;
+            self.wal_file.defer.store(false, Ordering::SeqCst);
         }
         Ok(())
     }
@@ -200,7 +203,7 @@ impl IngestStore {
                 "cannot append while buffered ingest session is open",
             ));
         }
-        self.wal_file.defer = true;
+        self.wal_file.defer.store(true, Ordering::SeqCst);
         let appended = (|| {
             let mut wal = WalAppender::open(&mut self.wal_file).map_err(|error| {
                 io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}"))
@@ -209,7 +212,7 @@ impl IngestStore {
                 .append(&mut wal, record.series, record.sample)
                 .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}")))
         })();
-        self.wal_file.defer = false;
+        self.wal_file.defer.store(false, Ordering::SeqCst);
         appended?;
         self.wal_file.flush_pending()?;
         self.accepted.push(record);
@@ -230,7 +233,7 @@ impl IngestStore {
             return self.append_buffered_session_chunks(records, max_batch);
         }
         let chunk = max_batch.max(1);
-        self.wal_file.defer = true;
+        self.wal_file.defer.store(true, Ordering::SeqCst);
         let appended: io::Result<()> = (|| {
             let mut wal = WalAppender::open(&mut self.wal_file).map_err(|error| {
                 io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}"))
@@ -246,7 +249,7 @@ impl IngestStore {
             }
             Ok(())
         })();
-        self.wal_file.defer = false;
+        self.wal_file.defer.store(false, Ordering::SeqCst);
         appended?;
         self.wal_file.flush_pending()?;
         self.accepted.extend(records.iter().copied());
