@@ -148,6 +148,7 @@ pub enum PublishCompactionError {
     StaleSnapshot,
     InvalidPlan,
     ReplayMismatch,
+    OutputBudget,
     InvalidSegment(blackbox_segment::footer::SegmentError),
     Storage(crate::seal::SealError),
 }
@@ -159,6 +160,7 @@ impl fmt::Display for PublishCompactionError {
             Self::StaleSnapshot => f.write_str("sealed generation changed since planning"),
             Self::InvalidPlan => f.write_str("plan does not match the current closed input group"),
             Self::ReplayMismatch => f.write_str("replacement would change sample replay"),
+            Self::OutputBudget => f.write_str("replacement exceeds the output budget"),
             Self::InvalidSegment(error) => write!(f, "invalid segment: {error}"),
             Self::Storage(error) => write!(f, "compaction publication failed: {error}"),
         }
