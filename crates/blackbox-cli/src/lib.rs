@@ -12,6 +12,6 @@ pub use frame::{decode_payload, encode_frame, IngestSample, SAMPLE_FRAME_LEN, SA
 pub use queue::{FrameQueue, IngestGate};
 pub use reader::read_sample;
 pub use segview::{inspect_segment, SegmentInspectError};
-pub use server::serve_client;
+pub use server::{serve_client, IngestConfig, IngestServer};
 pub use store::IngestStore;
 pub use walview::{inspect_wal, InspectError};
