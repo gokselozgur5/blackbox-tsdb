@@ -67,6 +67,10 @@ impl FrameQueue {
         self.frames.lock().expect("ingest queue").len()
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
     pub fn push(&self, sample: IngestSample) -> bool {
         let mut frames = self.frames.lock().expect("ingest queue");
         while frames.len() >= self.limit && !*self.closed.lock().expect("ingest queue") {
