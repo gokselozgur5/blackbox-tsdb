@@ -186,6 +186,32 @@ fn measures_reader_pressure_under_snapshot_turnover() {
         drop(newer);
         released.push(observer.reserved_buffer_bytes());
     }
+    let held_fixture = Fixture::new();
+    let held_observer = Head::with_buffer_limit(1, SAMPLES_PER_SERIES, BUFFER_LIMIT);
+    let held_engine = Engine::new(held_observer.clone());
+    let first = cycle_samples(0);
+    held_fixture.append(&held_engine, &first);
+    held_fixture.seal(&held_engine, "gen0.seg", &first);
+    let held = held_engine.snapshot().unwrap();
+    assert_eq!(held.scan(SERIES, 1, 12).unwrap().len(), 3);
+    assert_eq!(held_observer.reserved_buffer_bytes(), 0);
+    let second = cycle_samples(1);
+    held_fixture.append(&held_engine, &second);
+    held_fixture.seal(&held_engine, "gen1.seg", &second);
+    let held_scan_after_next_seal = held.scan(SERIES, 1, 12).unwrap().len();
+    assert_eq!(held_scan_after_next_seal, 3);
+    assert_eq!(held_observer.reserved_buffer_bytes(), 0);
+    assert_eq!(
+        held_engine
+            .snapshot()
+            .unwrap()
+            .scan(SERIES, 1, 12)
+            .unwrap()
+            .len(),
+        6
+    );
+    drop(held);
+    assert_eq!(held_observer.reserved_buffer_bytes(), 0);
     let measure = measure_started.elapsed();
     report_header();
     println!("workload_samples: {}", CYCLES * 3);
@@ -197,6 +223,7 @@ fn measures_reader_pressure_under_snapshot_turnover() {
     println!("reserved_live_bytes: {reserved_live}");
     println!("released_reserved_bytes: {:?}", released);
     println!("sealed_file_bytes: {:?}", sealed_file_bytes);
+    println!("held_scan_after_next_seal: {held_scan_after_next_seal}");
     assert_eq!(active, GENERATION_BYTES);
     assert_eq!(reserved_live, 2 * GENERATION_BYTES);
     assert_eq!(pinned, GENERATION_BYTES);
