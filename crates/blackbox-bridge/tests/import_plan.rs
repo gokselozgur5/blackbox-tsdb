@@ -48,3 +48,33 @@ fn finish(data: Vec<u8>) -> Vec<u8> {
     out.extend_from_slice(b"\x89MCAP0\r\n");
     out
 }
+
+fn schema(id: u16, name: &str) -> Vec<u8> {
+    let mut body = id.to_le_bytes().to_vec();
+    put_str(&mut body, name);
+    put_str(&mut body, "");
+    body.extend_from_slice(&0u32.to_le_bytes());
+    record(0x03, &body)
+}
+
+fn channel(id: u16, schema_id: u16, topic: &str, key: &str, value: &str) -> Vec<u8> {
+    let mut body = id.to_le_bytes().to_vec();
+    body.extend_from_slice(&schema_id.to_le_bytes());
+    put_str(&mut body, topic);
+    put_str(&mut body, "raw");
+    let mut meta = Vec::new();
+    put_str(&mut meta, key);
+    put_str(&mut meta, value);
+    body.extend_from_slice(&(meta.len() as u32).to_le_bytes());
+    body.extend(meta);
+    record(0x04, &body)
+}
+
+fn message(channel_id: u16, log_time: u64, value: f64) -> Vec<u8> {
+    let mut body = channel_id.to_le_bytes().to_vec();
+    body.extend_from_slice(&0u32.to_le_bytes());
+    body.extend_from_slice(&log_time.to_le_bytes());
+    body.extend_from_slice(&log_time.to_le_bytes());
+    body.extend_from_slice(&value.to_le_bytes());
+    record(0x05, &body)
+}
