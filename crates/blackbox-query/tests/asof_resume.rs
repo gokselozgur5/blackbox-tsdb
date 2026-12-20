@@ -1,4 +1,4 @@
-use blackbox_query::asof::AsofRow;
+use blackbox_query::asof::{backward, AsofRow};
 use blackbox_query::asof_resume::AsofResume;
 use blackbox_segment::blocks::Sample;
 
@@ -34,6 +34,26 @@ fn pages_slow_reference_and_fast_measured_at_different_boundaries() {
             row(measured[4], Some(reference[2])),
         ]
     );
+    assert_eq!(measured[2], sample(9, 3.0));
+    assert_eq!(reference[0], sample(4, 10.0));
+}
+
+#[test]
+fn matches_one_shot_join_and_keeps_last_reference_only_while_eligible() {
+    let measured = [
+        sample(0, 1.0),
+        sample(5, 2.0),
+        sample(9, 3.0),
+        sample(12, 4.0),
+    ];
+    let reference = [sample(4, 10.0), sample(10, 20.0)];
+    let mut resume = AsofResume::new(Some(2));
+    let mut rows = resume.push(&measured[..2], &reference[..1]);
+    rows.extend(resume.push(&measured[2..], &reference[1..]));
+    assert_eq!(rows, backward(&measured, &reference, Some(2)));
+    assert_eq!(rows[1].right, Some(reference[0]));
+    assert_eq!(rows[2].right, None);
+    assert_eq!(rows[3].right, Some(reference[1]));
     assert_eq!(measured[2], sample(9, 3.0));
     assert_eq!(reference[0], sample(4, 10.0));
 }
