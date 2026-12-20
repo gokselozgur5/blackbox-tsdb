@@ -79,42 +79,56 @@ const WARMUP_PER_SERIES: i64 = 256;
 const MEASURE_PER_SERIES: i64 = 1536;
 const MIN_SAMPLES_PER_SEC: f64 = 1_000_000.0;
 const QUEUE_DEPTH: usize = 8;
-const STAGED_DRAIN_BATCH: usize = QUEUE_DEPTH + 1;
 
 #[test]
 fn sustained_buffered_ingest_meets_reference_throughput() {
     let dir = fixture();
-    let mut store = IngestStore::open(&dir).unwrap();
+    let server = IngestServer::start(
+        &dir,
+        IngestConfig {
+            buffer_frames: 128,
+            gate: IngestGate::open(),
+        },
+    )
+    .unwrap();
+    let mut writer = TcpStream::connect(server.addr()).unwrap();
+    let mut reader = writer.try_clone().unwrap();
     let warmup = records(SERIES, 0, WARMUP_PER_SERIES);
     let measured = records(SERIES, WARMUP_PER_SERIES, MEASURE_PER_SERIES);
-    store.append_buffered_batch(&warmup).unwrap();
-    store.barrier().unwrap();
-    let started = Instant::now();
-    store.begin_buffered_session().unwrap();
-    for chunk in measured.chunks(STAGED_DRAIN_BATCH) {
-        store
-            .append_buffered_session_chunks(chunk, STAGED_DRAIN_BATCH)
+    for record in &warmup {
+        writer
+            .write_all(&encode_frame(record.series, record.sample))
             .unwrap();
     }
-    store.end_buffered_session().unwrap();
-    store.barrier().unwrap();
-    let elapsed = started.elapsed();
+    let mut ack = vec![0; warmup.len() * 8];
+    reader.read_exact(&mut ack).unwrap();
+    let started = Instant::now();
     let samples = measured.len() as u64;
+    let writer_thread = thread::spawn(move || {
+        for record in &measured {
+            writer
+                .write_all(&encode_frame(record.series, record.sample))
+                .unwrap();
+        }
+    });
+    let mut measured_ack = vec![0; samples as usize * 8];
+    reader.read_exact(&mut measured_ack).unwrap();
+    writer_thread.join().unwrap();
+    let elapsed = started.elapsed();
     let rate = samples as f64 / elapsed.as_secs_f64();
     report_header();
-    println!("workload=single-thread buffered WAL append reusing one session at queue drain bound");
-    println!(
-        "series={SERIES} warmup={WARMUP_PER_SERIES} samples={samples} queue_depth={QUEUE_DEPTH} max_drain_batch={STAGED_DRAIN_BATCH}"
-    );
+    println!("workload=single-thread unpaused TCP ingest with barrier-before-ack");
+    println!("series={SERIES} warmup={WARMUP_PER_SERIES} samples={samples} queue_depth=128");
     println!("elapsed_ns={} rate={rate:.0}", elapsed.as_nanos());
-    assert_eq!(store.accepted().len() as u64, warmup.len() as u64 + samples);
+    assert_eq!(server.accepted().len() as u64, warmup.len() as u64 + samples);
     if !cfg!(debug_assertions) {
         assert!(
             rate >= MIN_SAMPLES_PER_SEC,
             "buffered ingest {rate:.0} samples/sec is below {MIN_SAMPLES_PER_SEC:.0}"
         );
     }
-    drop(store);
+    drop(reader);
+    drop(server);
     fs::remove_dir_all(dir).unwrap();
 }
 
