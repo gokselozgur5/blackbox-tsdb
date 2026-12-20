@@ -1,7 +1,9 @@
 //! Explicit mapping from CSV source columns to catalog channels.
 
+use crate::csvin::{parse_records, CsvInError};
 use blackbox_wal::ChannelKey;
 use std::collections::HashSet;
+use std::io::Read;
 
 /// One source column bound to a catalog channel and declared unit.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -123,4 +125,28 @@ fn decode_row(
         values.push(value);
     }
     Ok((t_ns, values))
+}
+
+fn load_mapped<R: Read>(
+    mut input: R,
+    mapping: &ColumnMap,
+) -> Result<(Resolved, Vec<(i64, Vec<f64>)>), CsvSchemaError> {
+    let mut text = String::new();
+    input
+        .read_to_string(&mut text)
+        .map_err(|_| CsvSchemaError::Io)?;
+    let (records, parse_error) = parse_records(&text);
+    let mut records = records.into_iter();
+    let header = records.next().ok_or(CsvSchemaError::Header)?;
+    let resolved = resolve(&header, mapping)?;
+    if let Some(CsvInError::Malformed { row }) = parse_error {
+        return Err(CsvSchemaError::Malformed { row });
+    }
+    let width = header.len();
+    let mut decoded = Vec::new();
+    for (index, fields) in records.enumerate() {
+        let row = index + 2;
+        decoded.push(decode_row(&resolved, &fields, width, row)?);
+    }
+    Ok((resolved, decoded))
 }
