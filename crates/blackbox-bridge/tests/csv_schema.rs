@@ -108,3 +108,27 @@ fn missing_column_is_rejected_before_registration() {
     );
     assert!(catalog_empty(&mut catalog_io));
 }
+
+#[test]
+fn ambiguous_column_is_rejected_before_registration() {
+    let (mut catalog_io, mut wal_io, engine) = open();
+    let err = {
+        let mut catalog = SeriesCatalog::open(&mut catalog_io).unwrap();
+        let mut wal = WalAppender::open(&mut wal_io).unwrap();
+        import_mapped_csv(
+            "t_ns,ax,ax\n1,1.25,-0.0\n".as_bytes(),
+            &mapping(),
+            &mut catalog,
+            &engine,
+            &mut wal,
+        )
+        .unwrap_err()
+    };
+    assert_eq!(
+        err,
+        CsvSchemaError::AmbiguousColumn {
+            column: "ax".into()
+        }
+    );
+    assert!(catalog_empty(&mut catalog_io));
+}
