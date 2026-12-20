@@ -181,6 +181,7 @@ fn holds_and_releases_overlapping_snapshot_generations() {
     drop(older);
     assert_eq!(newer.scan(SERIES, 1, 3).unwrap().len(), 3);
     fixture.seal(&engine, "gen0.seg", &first);
+    assert_eq!(newer.scan(SERIES, 1, 3).unwrap().len(), 3);
     let mut originals = Originals(Vec::new());
     originals.retain(&fixture.0.join("gen0.seg"));
     drop(newer);
