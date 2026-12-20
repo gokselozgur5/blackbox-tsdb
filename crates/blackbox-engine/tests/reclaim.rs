@@ -2,6 +2,7 @@ use blackbox_segment::{
     blocks::{encode_block, Sample as BlockSample, SeriesId as BlockSeries},
     directory::DirectoryEntry,
 };
+use blackbox_wal::crc32c;
 
 const SERIES_ID: u32 = 3;
 
@@ -23,4 +24,29 @@ fn encode_entry(block: &[(i64, f64)], offset: u32) -> (DirectoryEntry, Vec<u8>) 
         },
         encoded,
     )
+}
+
+fn image(blocks: &[&[(i64, f64)]]) -> Vec<u8> {
+    let mut bytes = b"BSEG\x01\0\0\0".to_vec();
+    let times = || {
+        blocks
+            .iter()
+            .flat_map(|block| block.iter().map(|pair| pair.0))
+    };
+    bytes.extend(times().min().unwrap().to_le_bytes());
+    bytes.extend(times().max().unwrap().to_le_bytes());
+    bytes.extend((blocks.len() as u32).to_le_bytes());
+    bytes.extend(crc32c(&bytes).to_le_bytes());
+    let mut index = Vec::new();
+    for block in blocks {
+        let (entry, encoded) = encode_entry(block, bytes.len() as u32);
+        index.extend(entry.to_bytes());
+        bytes.extend(encoded);
+    }
+    let offset = bytes.len() as u64;
+    bytes.extend(&index);
+    bytes.extend(offset.to_le_bytes());
+    bytes.extend(crc32c(&index).to_le_bytes());
+    bytes.extend(b"GESB");
+    bytes
 }
