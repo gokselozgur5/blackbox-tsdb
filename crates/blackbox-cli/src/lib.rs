@@ -14,5 +14,6 @@ pub use queue::{FrameQueue, IngestGate};
 pub use reader::read_sample;
 pub use segview::{inspect_segment, SegmentInspectError};
 pub use server::{serve_client, IngestConfig, IngestServer};
+pub use staging::{ClientStaging, StagingBudget};
 pub use store::IngestStore;
 pub use walview::{inspect_wal, InspectError};
