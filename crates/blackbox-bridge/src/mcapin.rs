@@ -284,8 +284,15 @@ fn parse_recording(bytes: &[u8]) -> Result<Recording, McapInError> {
         return Err(McapInError::Truncated);
     }
     let data = &bytes[8 + data_start..8 + cur.pos];
-    let (opcode, _) = read_record(&mut cur)?;
-    if opcode != 0x02 || cur.remaining() != 0 {
+    let mut saw_footer = false;
+    while cur.remaining() > 0 {
+        let (opcode, _) = read_record(&mut cur)?;
+        if opcode == 0x02 {
+            saw_footer = true;
+            break;
+        }
+    }
+    if !saw_footer || cur.remaining() != 0 {
         return Err(McapInError::Malformed);
     }
     let mut schemas = HashMap::new();
