@@ -7,12 +7,16 @@ use blackbox_segment::{
 use blackbox_wal::{crc32c, LockedWal, Sample, SeriesId, WalAppender, WalHeader};
 
 const SERIES: SeriesId = SeriesId(3);
+const PAYLOAD_BYTES: u64 = 16;
 const FLUSH_A: &[(i64, f64)] = &[(1, 1.0), (2, 2.0), (3, 3.0)];
 const FLUSH_B: &[(i64, f64)] = &[(3, 30.0), (4, 4.0), (5, 5.0)];
+const FLUSH_C: &[(i64, f64)] = &[(5, 50.0), (6, 6.0), (7, 7.0)];
+const FLUSH_D: &[(i64, f64)] = &[(7, 70.0), (8, 8.0)];
 use std::{
     fs,
     path::PathBuf,
     sync::atomic::{AtomicU64, Ordering},
+    time::Instant,
 };
 
 fn encode_entry(block: &[(i64, f64)], offset: u32) -> (DirectoryEntry, Vec<u8>) {
@@ -161,4 +165,32 @@ fn reports_target_and_build_flags() {
     fixture.seal(&engine, "b.seg", 1, FLUSH_B);
     assert!(compact(&fixture, &engine, "out.seg") > 0);
     report_header();
+}
+
+#[test]
+fn measures_rewrite_amplification() {
+    let setup_started = Instant::now();
+    let fixture = Fixture::new();
+    let engine = Engine::new(Default::default());
+    let setup = setup_started.elapsed();
+    let measure_started = Instant::now();
+    fixture.seal(&engine, "a.seg", 0, FLUSH_A);
+    fixture.seal(&engine, "b.seg", 1, FLUSH_B);
+    let mut rewritten = compact(&fixture, &engine, "out1.seg");
+    fixture.seal(&engine, "c.seg", 0, FLUSH_C);
+    rewritten += compact(&fixture, &engine, "out2.seg");
+    fixture.seal(&engine, "d.seg", 0, FLUSH_D);
+    rewritten += compact(&fixture, &engine, "out3.seg");
+    let measure = measure_started.elapsed();
+    let samples = FLUSH_A.len() + FLUSH_B.len() + FLUSH_C.len() + FLUSH_D.len();
+    let payload = samples as u64 * PAYLOAD_BYTES;
+    report_header();
+    println!("workload_samples: {samples}");
+    println!("sample_distribution: series=1 timestamps=1..=8 flushes=4");
+    println!("setup_ns: {}", setup.as_nanos());
+    println!("measure_ns: {}", measure.as_nanos());
+    println!("original_payload_bytes: {payload}");
+    println!("rewritten_segment_bytes: {rewritten}");
+    assert_eq!(payload, 176);
+    assert_ne!(rewritten, payload);
 }
