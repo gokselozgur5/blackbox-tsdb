@@ -1,4 +1,6 @@
+use blackbox_engine::crash_reduce::{replay_crash_schedule, CrashEvent, FailureSignature};
 use std::fs;
+use std::path::Path;
 #[cfg(unix)]
 use std::os::unix::fs::DirBuilderExt;
 use std::path::PathBuf;
@@ -44,4 +46,32 @@ fn disposable_fixture_starts_empty_and_is_removed() {
         fixture.0.clone()
     };
     assert!(!path.exists());
+}
+
+const EXPECTED_BY_ORACLE: &[u8] = b"oracle-mismatch";
+
+fn inconsistent_oracle(root: &Path, events: &[CrashEvent]) -> Option<FailureSignature> {
+    let live = replay_crash_schedule(root, events).ok()?;
+    let observed = live.get("data.wal").cloned().unwrap_or_default();
+    if observed.as_slice() != EXPECTED_BY_ORACLE {
+        Some(FailureSignature {
+            kind: "oracle-mismatch".into(),
+            observed,
+        })
+    } else {
+        None
+    }
+}
+
+#[test]
+fn inconsistent_oracle_retains_the_observed_bytes() {
+    let fixture = Fixture::new();
+    let events = [CrashEvent::Write {
+        path: "data.wal".into(),
+        bytes: b"acked-sample".to_vec(),
+    }];
+    let signature = inconsistent_oracle(&fixture.0, &events).unwrap();
+    assert_eq!(signature.kind, "oracle-mismatch");
+    assert_eq!(signature.observed, b"acked-sample");
+    assert_eq!(fs::read(fixture.0.join("data.wal")).unwrap(), b"acked-sample");
 }
