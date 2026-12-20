@@ -192,7 +192,10 @@ fn list_len(
     let (Some(&key), Some(&value)) = (ids.get(key), ids.get(value)) else {
         return 0;
     };
-    postings.get(&(key, value)).map(PostingList::len).unwrap_or(0)
+    postings
+        .get(&(key, value))
+        .map(PostingList::len)
+        .unwrap_or(0)
 }
 
 fn evaluate_one(
