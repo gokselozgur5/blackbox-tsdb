@@ -37,6 +37,44 @@ impl FrameDecoder {
     pub fn new() -> Self {
         Self::default()
     }
+
+    /// Append `chunk` and return samples from newly completed batches.
+    pub fn push(&mut self, chunk: &[u8]) -> Result<Vec<FramedSample>, FrameError> {
+        self.buf.extend_from_slice(chunk);
+        self.take_ready()
+    }
+
+    /// Surface a truncated final message when leftover bytes remain.
+    pub fn finish(&self) -> Result<(), FrameError> {
+        if self.buf.is_empty() {
+            Ok(())
+        } else {
+            Err(FrameError::Truncated)
+        }
+    }
+
+    fn take_ready(&mut self) -> Result<Vec<FramedSample>, FrameError> {
+        let mut samples = Vec::new();
+        loop {
+            if self.buf.len() < FRAME_PREFIX_LEN {
+                return Ok(samples);
+            }
+            let len = u32::from_le_bytes(
+                self.buf[..FRAME_PREFIX_LEN]
+                    .try_into()
+                    .map_err(|_| FrameError::Malformed { len: 0 })?,
+            );
+            if len > MAX_FRAME_LEN {
+                return Err(FrameError::Oversized { len });
+            }
+            let total = FRAME_PREFIX_LEN.saturating_add(len as usize);
+            if self.buf.len() < total {
+                return Ok(samples);
+            }
+            samples.extend(decode_batch(&self.buf[FRAME_PREFIX_LEN..total])?);
+            self.buf.drain(..total);
+        }
+    }
 }
 
 fn decode_sample(payload: &[u8]) -> Option<FramedSample> {
