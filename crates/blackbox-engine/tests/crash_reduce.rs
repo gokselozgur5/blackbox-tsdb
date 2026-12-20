@@ -1,4 +1,6 @@
-use blackbox_engine::crash_reduce::{replay_crash_schedule, CrashEvent, FailureSignature};
+use blackbox_engine::crash_reduce::{
+    reduce_crash_schedule, replay_crash_schedule, CrashEvent, FailureSignature,
+};
 use std::fs;
 use std::path::Path;
 #[cfg(unix)]
@@ -74,4 +76,44 @@ fn inconsistent_oracle_retains_the_observed_bytes() {
     assert_eq!(signature.kind, "oracle-mismatch");
     assert_eq!(signature.observed, b"acked-sample");
     assert_eq!(fs::read(fixture.0.join("data.wal")).unwrap(), b"acked-sample");
+}
+
+fn write(path: &str, bytes: &[u8]) -> CrashEvent {
+    CrashEvent::Write {
+        path: path.into(),
+        bytes: bytes.to_vec(),
+    }
+}
+
+#[test]
+fn reduces_irrelevant_events_while_the_inconsistent_oracle_still_fails() {
+    let original = [
+        write("noise.wal", b"noise"),
+        CrashEvent::Sync {
+            path: "noise.wal".into(),
+        },
+        write("data.wal", b"acked-sample"),
+        CrashEvent::Sync {
+            path: "data.wal".into(),
+        },
+        CrashEvent::Crash,
+        CrashEvent::Recover,
+        CrashEvent::Read {
+            path: "data.wal".into(),
+        },
+        write("unused.seg", b"unused"),
+    ];
+    let start = Fixture::new();
+    let before = inconsistent_oracle(&start.0, &original).expect("oracle must fail");
+    let reduced = reduce_crash_schedule(&original, |events| {
+        let replay = Fixture::new();
+        inconsistent_oracle(&replay.0, events)
+    })
+    .expect("failing schedule");
+    assert!(reduced.events.len() < original.len());
+    assert_eq!(reduced.signature, before);
+    assert!(reduced
+        .events
+        .iter()
+        .any(|event| matches!(event, CrashEvent::Write { path, .. } if path == "data.wal")));
 }
