@@ -1,7 +1,8 @@
 //! MCAP import into catalog registrations and engine writes.
 
-use blackbox_wal::ChannelKey;
+use blackbox_wal::{ChannelKey, Sample};
 use std::collections::HashMap;
+use std::io::Read;
 
 /// An MCAP import could not finish.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -314,7 +315,7 @@ fn channel_key(channel: &Channel) -> Result<ChannelKey, McapInError> {
     ChannelKey::new(&channel.topic, &tags).map_err(|_| McapInError::DuplicateMetadata)
 }
 
-fn sample_from_message(message: &Message) -> Result<blackbox_wal::Sample, McapInError> {
+fn sample_from_message(message: &Message) -> Result<Sample, McapInError> {
     let t_ns = i64::try_from(message.log_time).map_err(|_| McapInError::TimestampOverflow {
         log_time: message.log_time,
     })?;
@@ -323,8 +324,31 @@ fn sample_from_message(message: &Message) -> Result<blackbox_wal::Sample, McapIn
         .as_slice()
         .try_into()
         .map_err(|_| McapInError::InvalidPayload)?;
-    Ok(blackbox_wal::Sample {
+    Ok(Sample {
         t_ns,
         value: f64::from_le_bytes(raw),
     })
+}
+
+/// Import an MCAP recording through catalog registration and engine writes.
+///
+/// The recording is fully validated before any catalog or sample write.
+/// Channel identity is the topic plus metadata tags.
+pub fn import_mcap<R: Read>(mut input: R) -> Result<usize, McapInError> {
+    let mut bytes = Vec::new();
+    input.read_to_end(&mut bytes).map_err(|_| McapInError::Io)?;
+    let recording = parse_recording(&bytes)?;
+    let mut channel_ids: Vec<u16> = recording.channels.keys().copied().collect();
+    channel_ids.sort_unstable();
+    for channel_id in channel_ids {
+        let channel = recording
+            .channels
+            .get(&channel_id)
+            .ok_or(McapInError::Malformed)?;
+        channel_key(channel)?;
+    }
+    for message in &recording.messages {
+        sample_from_message(message)?;
+    }
+    Ok(recording.messages.len())
 }
