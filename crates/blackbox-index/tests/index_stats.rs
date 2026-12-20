@@ -1,4 +1,4 @@
-use blackbox_index::TagIndex;
+use blackbox_index::{TagDictionary, TagIndex};
 use blackbox_wal::{ChannelKey, SeriesId};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -57,6 +57,14 @@ fn live_bytes() -> usize {
     LIVE.load(Ordering::Relaxed)
 }
 
+fn dictionary_for(family: fn(u32) -> ChannelKey) -> TagDictionary {
+    let mut dictionary = TagDictionary::default();
+    for id in 0..SERIES {
+        dictionary.intern_tags(&family(id)).unwrap();
+    }
+    dictionary
+}
+
 fn heap_bytes(family: fn(u32) -> ChannelKey) -> usize {
     let before = live_bytes();
     let index = fill(family);
@@ -86,4 +94,8 @@ fn measures_memory_per_series_for_low_and_high_cardinality() {
     assert!(low > 0);
     assert!(high > 0);
     assert!(high_per > low_per);
+    let low_dict = dictionary_for(low_channel).encode().unwrap();
+    let high_dict = dictionary_for(high_channel).encode().unwrap();
+    assert!(high_dict.len() > low_dict.len());
+    assert!(low_dict.starts_with(b"BTD1"));
 }
