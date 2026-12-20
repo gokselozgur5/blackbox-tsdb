@@ -1,4 +1,7 @@
-use blackbox_engine::engine::Engine;
+use blackbox_engine::{
+    engine::Engine,
+    seal::{Destination, FileSeal, SealStorage},
+};
 use blackbox_segment::{
     blocks::{encode_block, Sample as BlockSample, SeriesId as BlockSeries},
     directory::DirectoryEntry,
@@ -6,8 +9,8 @@ use blackbox_segment::{
 };
 use blackbox_wal::{crc32c, LockedWal, Sample, SeriesId, WalAppender, WalHeader};
 use std::{
-    fs,
-    path::PathBuf,
+    fs, io,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
 
@@ -129,6 +132,36 @@ fn replacement() -> Vec<u8> {
     image(&[&[FIRST, SECOND].concat()])
 }
 
+struct PauseSync {
+    inner: FileSeal,
+}
+
+impl SealStorage for PauseSync {
+    fn destination_path(&self) -> Option<&Path> {
+        self.inner.destination_path()
+    }
+
+    fn destination(&mut self, expected: &[u8]) -> io::Result<Destination> {
+        self.inner.destination(expected)
+    }
+
+    fn temporary(&mut self) -> io::Result<&mut dyn io::Write> {
+        self.inner.temporary()
+    }
+
+    fn sync_file(&mut self) -> io::Result<()> {
+        self.inner.sync_file()
+    }
+
+    fn rename(&mut self) -> io::Result<()> {
+        self.inner.rename()
+    }
+
+    fn sync_directory(&mut self) -> io::Result<()> {
+        self.inner.sync_directory()
+    }
+}
+
 fn replay(snapshot: &blackbox_engine::snapshot::Snapshot) -> Vec<(i64, u64)> {
     snapshot
         .scan(SERIES, i64::MIN, i64::MAX)
@@ -150,4 +183,14 @@ fn encodes_revalidate_fixture_blocks() {
     let engine = overlapping.overlapping();
     assert_eq!(replay(&engine.snapshot().unwrap()).len(), 4);
     assert_eq!(replacement(), image(&[&[FIRST, SECOND].concat()]));
+}
+
+#[test]
+fn pause_storage_keeps_the_compaction_destination() {
+    let fixture = Fixture::new();
+    let destination = fixture.0.join("paused.seg");
+    let storage = PauseSync {
+        inner: FileSeal::new(destination.clone()),
+    };
+    assert_eq!(storage.destination_path(), Some(destination.as_path()));
 }
