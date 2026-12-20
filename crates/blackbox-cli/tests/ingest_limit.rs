@@ -79,7 +79,7 @@ fn one_client_cannot_take_all_staging_and_disconnect_releases_it() {
     let gate = IngestGate::paused();
     let server = start(&dir, gate.clone());
     let mut hog = TcpStream::connect(server.addr()).unwrap();
-    for t_ns in 0..2 {
+    for t_ns in 0..8 {
         hog.write_all(&encode_frame(SeriesId(1), sample(t_ns)))
             .unwrap();
     }
