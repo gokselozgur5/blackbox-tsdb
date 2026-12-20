@@ -1,6 +1,6 @@
 use blackbox_segment::{
     blocks::SeriesId,
-    directory::{BlockDirectory, DirectoryEntry, ENTRY_LEN},
+    directory::{BlockDirectory, DirectoryEntry, DirectoryError, ENTRY_LEN},
 };
 
 fn independent_entry(
@@ -73,4 +73,22 @@ fn near_limit_offsets_validate_without_a_multi_gigabyte_image() {
     let entry = DirectoryEntry::from_bytes(bytes);
     assert_eq!(directory.entries(), &[entry]);
     assert_eq!(entry.offset.checked_add(entry.len), Some(u32::MAX));
+}
+
+#[test]
+fn wrapping_extents_are_rejected_from_synthetic_descriptors() {
+    let offset = u32::MAX;
+    let bytes = independent_entry(1, 1, 0, 0, offset, 1);
+    assert_eq!(offset.wrapping_add(1), 0);
+    assert_eq!(
+        BlockDirectory::from_bytes(&bytes, 32..u32::MAX),
+        Err(DirectoryError::ExtentOverflow { offset })
+    );
+    let offset = u32::MAX - 3;
+    let bytes = independent_entry(1, 1, 0, 0, offset, 8);
+    assert_eq!(offset.wrapping_add(8), 4);
+    assert_eq!(
+        BlockDirectory::from_bytes(&bytes, 32..u32::MAX),
+        Err(DirectoryError::ExtentOverflow { offset })
+    );
 }
