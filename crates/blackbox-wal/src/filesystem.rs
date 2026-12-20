@@ -233,3 +233,40 @@ impl std::fmt::Display for ReplayError {
 }
 
 impl std::error::Error for ReplayError {}
+
+/// Replays a recorded sequence against `inner` and checks each operation index.
+pub struct ReplayIo<B> {
+    inner: B,
+    sequence: CallSequence,
+    index: usize,
+}
+
+impl<B> ReplayIo<B> {
+    /// Replays `sequence` against `inner` starting at operation index zero.
+    pub fn new(inner: B, sequence: CallSequence) -> Self {
+        Self {
+            inner,
+            sequence,
+            index: 0,
+        }
+    }
+
+    /// Returns the next operation index that replay will check.
+    pub fn index(&self) -> usize {
+        self.index
+    }
+
+    fn expect(&self, actual: StorageCall) -> Result<RecordedCall, ReplayError> {
+        let Some(recorded) = self.sequence.calls().get(self.index) else {
+            return Err(ReplayError::Exhausted { index: self.index });
+        };
+        if recorded.call != actual {
+            return Err(ReplayError::OrderMismatch {
+                index: self.index,
+                expected: recorded.call.clone(),
+                actual,
+            });
+        }
+        Ok(recorded.clone())
+    }
+}
