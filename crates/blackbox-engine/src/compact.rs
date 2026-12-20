@@ -145,7 +145,7 @@ impl super::Engine {
         };
         use std::{io::ErrorKind, sync::Arc};
 
-        let mut pending = self.writer.lock().map_err(|_| Error::Poisoned)?;
+        let pending = self.writer.lock().map_err(|_| Error::Poisoned)?;
         let current = self.snapshot().map_err(|_| Error::Poisoned)?;
         if !Arc::ptr_eq(&basis.sealed, &current.sealed) {
             return Err(Error::StaleSnapshot);
