@@ -3,6 +3,7 @@
 
 pub mod csv_schema;
 pub mod csvin;
+pub mod framed;
 pub mod import_plan;
 pub mod mcap_time;
 pub mod mcapin;
