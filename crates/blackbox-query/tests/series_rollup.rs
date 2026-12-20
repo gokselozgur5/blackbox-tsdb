@@ -41,3 +41,29 @@ fn compares_mixed_replay_to_separate_per_series_scans() {
     }
     assert_eq!(rows.len(), 4);
 }
+
+#[test]
+fn keeps_extrema_and_empty_windows_inside_each_series() {
+    let mixed = [
+        (SeriesId(2), sample(-3, 100.0)),
+        (SeriesId(1), sample(0, 1.0)),
+        (SeriesId(1), sample(4, 3.0)),
+        (SeriesId(2), sample(11, f64::NAN)),
+        (SeriesId(2), sample(12, 8.0)),
+        (SeriesId(1), sample(25, 5.0)),
+    ];
+    let rows = series_rollup(&mixed, 10).expect("series rollup");
+    let first: Vec<_> = rows.iter().filter(|(id, _)| *id == SeriesId(1)).collect();
+    let second: Vec<_> = rows.iter().filter(|(id, _)| *id == SeriesId(2)).collect();
+    assert_eq!(first.len(), 2);
+    assert_eq!(first[0].1.min, 1.0);
+    assert_eq!(first[0].1.max, 3.0);
+    assert_eq!(first[0].1.window.left_ns, 0);
+    assert_eq!(first[1].1.window.left_ns, 20);
+    assert_eq!(second.len(), 2);
+    assert_eq!(second[0].1.min, 100.0);
+    assert_eq!(second[0].1.max, 100.0);
+    assert_eq!(second[0].1.window.left_ns, -10);
+    assert!(second[1].1.min.is_nan() && second[1].1.max.is_nan());
+    assert_eq!(second[1].1.window.left_ns, 10);
+}
