@@ -2,9 +2,20 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::DirBuilderExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+// One sample for series 3 at timestamp 29, with value 1.25.
+const IMAGE: &[u8] = b"\
+    \x42\x53\x45\x47\x01\x00\x00\x00\x1d\x00\x00\x00\x00\x00\x00\x00\
+    \x1d\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x1d\x57\xda\xe6\
+    \xa1\x12\x5b\xea\x03\x00\x00\x00\x01\x00\x00\x00\xa0\x00\x00\x00\
+    \x40\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x1d\x3f\xf4\x00\x00\
+    \x00\x00\x00\x00\x03\x00\x00\x00\x01\x00\x00\x00\x1d\x00\x00\x00\
+    \x00\x00\x00\x00\x1d\x00\x00\x00\x00\x00\x00\x00\x20\x00\x00\x00\
+    \x24\x00\x00\x00\x44\x00\x00\x00\x00\x00\x00\x00\xc5\xb2\x83\x79\
+    \x47\x45\x53\x42";
 
 #[derive(Clone)]
 struct Inode {
@@ -73,6 +84,15 @@ impl DirectoryModel {
             .get(name)
             .and_then(|id| self.inodes.get(id))
             .map(|inode| inode.live.as_slice())
+    }
+
+    fn materialize(&self, root: &Path) {
+        for entry in fs::read_dir(root).unwrap() {
+            fs::remove_file(entry.unwrap().path()).unwrap();
+        }
+        for (name, id) in &self.live {
+            fs::write(root.join(name), &self.inodes[id].live).unwrap();
+        }
     }
 }
 
