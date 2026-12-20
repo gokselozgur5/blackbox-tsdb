@@ -375,6 +375,7 @@ fn apply_client(
     session: &mut ApplySession<'_>,
     client: &mut ApplyClient,
     sync: &SyncGate,
+    progress: &SharedProgress,
 ) -> io::Result<bool> {
     let mut batch = Vec::new();
     let mut closed = false;
@@ -404,6 +405,7 @@ fn apply_client(
     }
     if !sync.is_paused() && (closed || client.queue.is_empty()) && !client.pending.is_empty() {
         session.barrier()?;
+        progress.publish(session);
         let mut bytes = Vec::with_capacity(client.pending.len().saturating_mul(8));
         for seq in client.pending.drain(..) {
             bytes.extend_from_slice(&seq.to_le_bytes());
@@ -414,6 +416,7 @@ fn apply_client(
         if !client.pending.is_empty() {
             sync.wait_until_open();
             session.barrier()?;
+            progress.publish(session);
             let mut bytes = Vec::with_capacity(client.pending.len().saturating_mul(8));
             for seq in client.pending.drain(..) {
                 bytes.extend_from_slice(&seq.to_le_bytes());
@@ -457,7 +460,7 @@ fn spawn_apply(
                 let sync = session.sync_gate();
                 let mut index = 0;
                 while index < live_clients.len() {
-                    match apply_client(session, &mut live_clients[index], &sync) {
+                    match apply_client(session, &mut live_clients[index], &sync, &progress) {
                         Ok(done) => {
                             progress.publish(session);
                             if done {
