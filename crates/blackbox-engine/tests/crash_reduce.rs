@@ -158,3 +158,24 @@ fn keeps_file_dependencies_and_replays_the_original_failure_signature() {
     assert_eq!(retained, original_bytes);
     assert_eq!(fs::read(replay.0.join("data.wal")).unwrap(), retained);
 }
+
+#[test]
+fn crash_drops_unsynced_writes_from_the_durable_image() {
+    let fixture = Fixture::new();
+    let events = [write("data.wal", b"acked-sample"), CrashEvent::Crash];
+    let live = replay_crash_schedule(&fixture.0, &events).unwrap();
+    assert!(!live.contains_key("data.wal"));
+    assert!(!fixture.0.join("data.wal").exists());
+}
+
+#[test]
+fn crash_clears_unsynced_file_dependencies() {
+    let events = [
+        write("data.wal", b"acked-sample"),
+        CrashEvent::Crash,
+        CrashEvent::Read {
+            path: "data.wal".into(),
+        },
+    ];
+    assert!(!file_dependencies_hold(&events));
+}
