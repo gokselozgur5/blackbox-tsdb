@@ -132,7 +132,7 @@ fn report_header() {
 }
 
 fn cycle_samples(cycle: i64) -> [(i64, f64); 3] {
-    let base = cycle * 4;
+    let base = cycle * 3;
     [(base + 1, 1.0), (base + 2, 2.0), (base + 3, 3.0)]
 }
 
@@ -178,7 +178,7 @@ fn measures_reader_pressure_under_snapshot_turnover() {
     let measure = measure_started.elapsed();
     report_header();
     println!("workload_samples: {}", CYCLES * 3);
-    println!("sample_distribution: series=1 timestamps=1..=16 cycles=4");
+    println!("sample_distribution: series=1 timestamps=1..=12 cycles=4");
     println!("setup_ns: {}", setup.as_nanos());
     println!("measure_ns: {}", measure.as_nanos());
     println!("active_bytes: {active}");
