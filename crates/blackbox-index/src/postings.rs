@@ -8,6 +8,7 @@ use crate::container::Container;
 #[derive(Clone, Debug, Default)]
 pub struct PostingList {
     containers: BTreeMap<u16, Container>,
+    len: usize,
 }
 
 impl PostingList {
@@ -18,10 +19,13 @@ impl PostingList {
 
     /// Inserts an identifier and returns whether it was absent.
     pub fn insert(&mut self, id: SeriesId) -> bool {
-        self.containers
+        let inserted = self
+            .containers
             .entry((id.0 >> 16) as u16)
             .or_default()
-            .insert(id.0 as u16)
+            .insert(id.0 as u16);
+        self.len += usize::from(inserted);
+        inserted
     }
 
     /// Removes an identifier and returns whether it was present.
@@ -33,12 +37,18 @@ impl PostingList {
         if entry.get().is_empty() {
             entry.remove();
         }
+        self.len -= usize::from(removed);
         removed
     }
 
     /// Returns whether the posting list has no identifiers.
     pub fn is_empty(&self) -> bool {
-        self.containers.is_empty()
+        self.len == 0
+    }
+
+    /// Returns the number of identifiers in the posting list.
+    pub fn len(&self) -> usize {
+        self.len
     }
 
     /// Iterates over identifiers in ascending order.
