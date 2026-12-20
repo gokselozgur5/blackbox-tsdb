@@ -173,3 +173,30 @@ fn identical_named_channels_resolve_to_the_same_series() {
     assert_eq!(catalog.get(&imu), first);
     assert_eq!(scan_bits(&engine, SeriesId(0)), expected_imu());
 }
+
+fn walk_records(bytes: &[u8]) -> Vec<(u8, Vec<u8>)> {
+    let mut pos = 8usize;
+    let mut out = Vec::new();
+    while pos + 9 <= bytes.len() {
+        let opcode = bytes[pos];
+        let len = u64::from_le_bytes(bytes[pos + 1..pos + 9].try_into().unwrap()) as usize;
+        out.push((opcode, bytes[pos + 9..pos + 9 + len].to_vec()));
+        pos += 9 + len;
+        if opcode == 0x02 {
+            break;
+        }
+    }
+    out
+}
+
+fn exported_topics(bytes: &[u8]) -> Vec<(u16, String)> {
+    walk_records(bytes)
+        .into_iter()
+        .filter(|(opcode, _)| *opcode == 0x04)
+        .map(|(_, body)| {
+            let id = u16::from_le_bytes(body[0..2].try_into().unwrap());
+            let n = u32::from_le_bytes(body[4..8].try_into().unwrap()) as usize;
+            (id, String::from_utf8(body[8..8 + n].to_vec()).unwrap())
+        })
+        .collect()
+}
