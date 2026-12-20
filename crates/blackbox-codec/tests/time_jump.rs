@@ -52,3 +52,12 @@ fn tiny_positive_deltas_near_i64_max_match_widened_arithmetic() {
     }
     assert_eq!(round_trip(&expected), expected);
 }
+
+#[test]
+fn tiny_positive_deltas_span_the_signed_epoch() {
+    let expected = expected_from_steps(-3, &[1, 1, 1, 1, 1, 1]);
+    assert!(expected.iter().any(|&timestamp| timestamp < 0));
+    assert!(expected.contains(&0));
+    assert!(expected.iter().any(|&timestamp| timestamp > 0));
+    assert_eq!(round_trip(&expected), expected);
+}
