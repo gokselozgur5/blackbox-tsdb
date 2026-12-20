@@ -194,7 +194,7 @@ fn holds_and_releases_overlapping_snapshot_generations() {
 }
 
 #[test]
-fn reports_active_and_pinned_bytes_and_plateaus_after_release() {
+fn reports_active_pinned_and_released_reserved_bytes() {
     let observer = Head::with_buffer_limit(1, SAMPLES_PER_SERIES, BUFFER_LIMIT);
     let engine = Engine::new(observer.clone());
     let fixture = Fixture::new();
