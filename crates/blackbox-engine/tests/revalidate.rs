@@ -1,4 +1,5 @@
 use blackbox_engine::{
+    compaction::{plan_compaction, PublishCompactionError},
     engine::Engine,
     seal::{Destination, FileSeal, SealStorage},
 };
@@ -207,4 +208,43 @@ fn pause_storage_keeps_the_compaction_destination() {
         proceed,
     };
     assert_eq!(storage.destination_path(), Some(destination.as_path()));
+}
+
+fn compact_while_generation_changes(
+    fixture: &Fixture,
+    engine: &Engine,
+    destination: PathBuf,
+) -> Result<(), PublishCompactionError> {
+    use std::{sync::mpsc::channel, thread};
+
+    let pinned = engine.snapshot().unwrap();
+    thread::scope(|scope| {
+        let (visible, published) = channel();
+        let (resume, proceed) = channel();
+        let worker = scope.spawn(|| {
+            let inventory = pinned.levels().unwrap();
+            let plan = plan_compaction(&inventory, 0, u64::MAX).unwrap().unwrap();
+            let mut storage = PauseSync {
+                inner: FileSeal::new(destination.clone()),
+                visible,
+                proceed,
+            };
+            engine.compact_with(&pinned, &plan, &mut storage, replacement())
+        });
+        published.recv_timeout(Duration::from_secs(10)).unwrap();
+        fixture.seal(engine, "new.seg", 2, &[(3, 5.0)]);
+        resume.send(()).unwrap();
+        worker.join().unwrap()
+    })
+}
+
+#[test]
+fn rejects_a_generation_change_before_output_completion() {
+    let fixture = Fixture::new();
+    let engine = fixture.overlapping();
+    let destination = fixture.0.join("stale.seg");
+    assert!(matches!(
+        compact_while_generation_changes(&fixture, &engine, destination),
+        Err(PublishCompactionError::StaleSnapshot)
+    ));
 }
