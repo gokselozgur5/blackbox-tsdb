@@ -77,3 +77,31 @@ fn message(log_time: u64, publish_time: u64, value: f64) -> Vec<u8> {
     body.extend_from_slice(&value.to_le_bytes());
     record(0x05, &body)
 }
+
+fn reversed_clocks() -> Vec<u8> {
+    let mut data = schema();
+    data.extend(channel());
+    data.extend(message(100, 300, 1.25));
+    data.extend(message(200, 50, -0.0));
+    finish(data)
+}
+
+fn message_clocks(bytes: &[u8]) -> Vec<(u64, u64)> {
+    let mut pos = 8usize;
+    let mut clocks = Vec::new();
+    while pos + 9 <= bytes.len() {
+        let opcode = bytes[pos];
+        let len = u64::from_le_bytes(bytes[pos + 1..pos + 9].try_into().unwrap()) as usize;
+        let body = &bytes[pos + 9..pos + 9 + len];
+        if opcode == 0x05 {
+            let log_time = u64::from_le_bytes(body[6..14].try_into().unwrap());
+            let publish_time = u64::from_le_bytes(body[14..22].try_into().unwrap());
+            clocks.push((log_time, publish_time));
+        }
+        pos += 9 + len;
+        if opcode == 0x02 {
+            break;
+        }
+    }
+    clocks
+}
