@@ -79,7 +79,6 @@ const WARMUP_PER_SERIES: i64 = 256;
 const MEASURE_PER_SERIES: i64 = 1536;
 const MIN_SAMPLES_PER_SEC: f64 = 1_000_000.0;
 const QUEUE_DEPTH: usize = 8;
-const THROUGHPUT_QUEUE: usize = 128;
 const SYNC_POLICY: &str = "barrier-before-ack";
 
 fn write_records(stream: &mut TcpStream, batch: &[IngestSample]) {
@@ -101,7 +100,7 @@ fn sustained_buffered_ingest_meets_reference_throughput() {
     let server = IngestServer::start(
         &dir,
         IngestConfig {
-            buffer_frames: THROUGHPUT_QUEUE,
+            buffer_frames: QUEUE_DEPTH,
             gate: IngestGate::open(),
         },
     )
@@ -125,7 +124,7 @@ fn sustained_buffered_ingest_meets_reference_throughput() {
     report_header();
     println!("workload=single-thread unpaused TCP ingest with barrier-before-ack");
     println!(
-        "series={SERIES} warmup={WARMUP_PER_SERIES} samples={samples} queue_depth={THROUGHPUT_QUEUE}"
+        "series={SERIES} warmup={WARMUP_PER_SERIES} samples={samples} queue_depth={QUEUE_DEPTH}"
     );
     println!("sync_policy={SYNC_POLICY}");
     println!("elapsed_ns={} rate={rate:.0}", elapsed.as_nanos());
