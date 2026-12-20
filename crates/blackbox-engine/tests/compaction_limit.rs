@@ -1,4 +1,7 @@
-use blackbox_engine::engine::Engine;
+use blackbox_engine::{
+    compaction::{plan_compaction_output, OutputCompaction},
+    engine::Engine,
+};
 use blackbox_segment::{
     blocks::{encode_block, Sample as BlockSample, SeriesId as BlockSeries},
     directory::DirectoryEntry,
@@ -126,4 +129,36 @@ impl Fixture {
 
 fn replacement() -> Vec<u8> {
     image(&[&[FIRST, SECOND].concat()])
+}
+
+fn replay(snapshot: &blackbox_engine::snapshot::Snapshot) -> Vec<(i64, u64)> {
+    snapshot
+        .scan(SERIES, i64::MIN, i64::MAX)
+        .unwrap()
+        .into_iter()
+        .map(|sample| (sample.t_ns, sample.value.to_bits()))
+        .collect()
+}
+
+#[test]
+fn plans_uneven_rewrite_under_temporary_storage_budget() {
+    let fixture = Fixture::new();
+    let engine = fixture.overlapping();
+    let pinned = engine.snapshot().unwrap();
+    let inventory = pinned.levels().unwrap();
+    let output = replacement();
+    let budget = output.len() as u64;
+    assert_ne!(
+        fs::metadata(fixture.0.join("z.seg")).unwrap().len(),
+        fs::metadata(fixture.0.join("a.seg")).unwrap().len()
+    );
+    let plan = match plan_compaction_output(&inventory, 0, budget, budget).unwrap() {
+        OutputCompaction::Rewrite(plan) => plan,
+        other => panic!("expected a rewrite plan, got {other:?}"),
+    };
+    engine
+        .compact_file(&pinned, &plan, &fixture.0.join("output.seg"), output.clone())
+        .unwrap();
+    assert_eq!(replay(&engine.snapshot().unwrap()), replay(&pinned));
+    assert_eq!(fs::read(fixture.0.join("output.seg")).unwrap(), output);
 }
