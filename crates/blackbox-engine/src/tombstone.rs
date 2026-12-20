@@ -12,8 +12,14 @@ impl TimeRange {
     }
 }
 
-pub(crate) fn covers(ranges: &[TimeRange], t_ns: i64) -> bool {
-    ranges.iter().copied().any(|range| range.contains(t_ns))
+#[derive(Clone)]
+pub(crate) struct Marker {
+    pub(crate) range: TimeRange,
+    pub(crate) covered: std::sync::Weak<Vec<std::sync::Arc<crate::snapshot::PublishedSegment>>>,
+}
+
+pub(crate) fn covers(markers: &[Marker], t_ns: i64) -> bool {
+    markers.iter().any(|marker| marker.range.contains(t_ns))
 }
 
 /// A deletion or tombstone reclamation could not complete.

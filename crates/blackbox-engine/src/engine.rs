@@ -29,6 +29,7 @@ impl Engine {
             state: Mutex::new(Snapshot {
                 head: Arc::new(head),
                 sealed: Arc::default(),
+                tombstones: Arc::default(),
             }),
             writer: Mutex::default(),
         }
