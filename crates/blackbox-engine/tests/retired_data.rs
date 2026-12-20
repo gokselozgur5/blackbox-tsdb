@@ -133,6 +133,34 @@ fn read_series(path: &Path, series: SeriesId) -> Vec<(i64, u64)> {
         .collect()
 }
 
+#[derive(Clone, Default)]
+struct Stream {
+    left: Vec<(i64, u64)>,
+    right: Vec<(i64, u64)>,
+    deletions: Vec<(i64, i64)>,
+}
+
+impl Stream {
+    fn covers(&self, t_ns: i64) -> bool {
+        self.deletions
+            .iter()
+            .any(|&(start, end)| start <= t_ns && t_ns <= end)
+    }
+
+    fn visible(&self, series: SeriesId) -> Vec<(i64, u64)> {
+        let samples = if series == LEFT {
+            &self.left
+        } else {
+            &self.right
+        };
+        samples
+            .iter()
+            .copied()
+            .filter(|&(t_ns, _)| !self.covers(t_ns))
+            .collect()
+    }
+}
+
 impl Drop for Fixture {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
@@ -160,4 +188,10 @@ fn encodes_fixture_blocks_with_inclusive_bounds() {
         read_series(&fixture.0.join("one.seg"), RIGHT),
         [(1, 101.0f64.to_bits())]
     );
+    let mut stream = Stream::default();
+    stream.left = read_series(&fixture.0.join("one.seg"), LEFT);
+    stream.right = read_series(&fixture.0.join("one.seg"), RIGHT);
+    stream.deletions.push((1, 1));
+    assert!(stream.visible(LEFT).is_empty());
+    assert!(stream.visible(RIGHT).is_empty());
 }
