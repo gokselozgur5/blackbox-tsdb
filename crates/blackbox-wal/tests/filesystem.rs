@@ -19,7 +19,11 @@ impl Fixture {
                 std::env::temp_dir().join(format!("blackbox-wal-fs-{}-{n}", std::process::id()));
             match fs::create_dir(&dir) {
                 Ok(()) => {
-                    OpenOptions::new().write(true).create_new(true).open(dir.join("wal")).unwrap();
+                    OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .open(dir.join("wal"))
+                        .unwrap();
                     return Self(dir);
                 }
                 Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
@@ -53,7 +57,12 @@ fn captures_writes_flushes_and_partial_failures_against_a_disposable_filesystem(
     let fixture = Fixture::new();
     let mut wal = RecordingIo::new(fixture.lock());
     wal.inject(2, InjectedFault::ShortWrite { written: 3 });
-    wal.inject(4, InjectedFault::Fail { kind: ErrorKind::Other });
+    wal.inject(
+        4,
+        InjectedFault::Fail {
+            kind: ErrorKind::Other,
+        },
+    );
     assert_eq!(wal.write_at_end(b"abcd").unwrap(), 4);
     wal.sync().unwrap();
     assert_eq!(wal.write_at_end(b"efghij").unwrap(), 3);
@@ -85,7 +94,12 @@ fn captures_writes_flushes_and_partial_failures_against_a_disposable_filesystem(
 fn detects_a_changed_operation_order_instead_of_injecting_an_unrelated_fault() {
     let fixture = Fixture::new();
     let mut wal = RecordingIo::new(fixture.lock());
-    wal.inject(1, InjectedFault::Fail { kind: ErrorKind::Other });
+    wal.inject(
+        1,
+        InjectedFault::Fail {
+            kind: ErrorKind::Other,
+        },
+    );
     assert_eq!(wal.write_at_end(b"aa").unwrap(), 2);
     assert_eq!(wal.sync().unwrap_err().kind(), ErrorKind::Other);
     let sequence = wal.sequence().clone();
