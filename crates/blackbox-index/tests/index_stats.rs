@@ -97,6 +97,19 @@ fn postings_for(family: fn(u32) -> ChannelKey) -> BTreeMap<(String, String), Pos
     postings
 }
 
+fn encode_postings(postings: &BTreeMap<(String, String), PostingList>) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&(postings.len() as u32).to_le_bytes());
+    for list in postings.values() {
+        let ids: Vec<u32> = list.iter().map(|id| id.0).collect();
+        bytes.extend_from_slice(&(ids.len() as u32).to_le_bytes());
+        for id in ids {
+            bytes.extend_from_slice(&id.to_le_bytes());
+        }
+    }
+    bytes
+}
+
 fn posting_payload(list: &PostingList) -> (usize, usize, usize) {
     let mut buckets: BTreeMap<u16, usize> = BTreeMap::new();
     for id in list.iter() {
@@ -173,4 +186,27 @@ fn measures_memory_per_series_for_low_and_high_cardinality() {
         fs::metadata(&dict_path).unwrap().len() as usize,
         encoded.len()
     );
+}
+
+#[test]
+fn reconciles_encoded_sizes_and_reports_sparse_identifier_cost() {
+    let fixture = Fixture::new();
+    let postings = postings_for(high_channel);
+    let image = encode_postings(&postings);
+    let path = fixture.0.join("postings");
+    fs::write(&path, &image).unwrap();
+    let loaded = fs::read(&path).unwrap();
+    assert_eq!(loaded, image);
+    assert_eq!(fs::metadata(&path).unwrap().len() as usize, image.len());
+    let mut sparse = 0;
+    let mut sparse_ids = 0;
+    for list in postings.values() {
+        let (s, d, ids) = posting_payload(list);
+        assert_eq!(d, 0);
+        sparse += s;
+        sparse_ids += ids;
+    }
+    assert_eq!(sparse_ids, SERIES as usize);
+    assert_eq!(sparse, sparse_ids * 2);
+    assert!(sparse / sparse_ids > 0);
 }
