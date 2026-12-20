@@ -24,9 +24,23 @@ fn round_trip(timestamps: &[i64]) -> Vec<i64> {
     decoded
 }
 
+fn retain_smallest(timestamps: &[i64]) {
+    if round_trip(timestamps) == timestamps {
+        return;
+    }
+    for end in 1..=timestamps.len() {
+        let prefix = &timestamps[..end];
+        let decoded = round_trip(prefix);
+        if decoded != prefix {
+            panic!("smallest mismatch at {end}: {decoded:?} != {prefix:?}");
+        }
+    }
+}
+
 #[test]
 fn tiny_positive_deltas_near_i64_min_match_widened_arithmetic() {
     let expected = expected_from_steps(i64::MIN, &[1, 1, 2, 1, 3, 1, 1]);
+    retain_smallest(&expected);
     let mut previous = expected[0];
     let mut previous_delta = 0i64;
     for &timestamp in &expected[1..] {
@@ -41,6 +55,7 @@ fn tiny_positive_deltas_near_i64_min_match_widened_arithmetic() {
 #[test]
 fn tiny_positive_deltas_near_i64_max_match_widened_arithmetic() {
     let expected = expected_from_steps(i64::MAX - 7, &[1, 1, 1, 1, 1, 1, 1]);
+    retain_smallest(&expected);
     assert_eq!(expected.last().copied(), Some(i64::MAX));
     let mut previous = expected[0];
     let mut previous_delta = 0i64;
@@ -56,6 +71,7 @@ fn tiny_positive_deltas_near_i64_max_match_widened_arithmetic() {
 #[test]
 fn tiny_positive_deltas_span_the_signed_epoch() {
     let expected = expected_from_steps(-3, &[1, 1, 1, 1, 1, 1]);
+    retain_smallest(&expected);
     assert!(expected.iter().any(|&timestamp| timestamp < 0));
     assert!(expected.contains(&0));
     assert!(expected.iter().any(|&timestamp| timestamp > 0));
