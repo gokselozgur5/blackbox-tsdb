@@ -1,8 +1,9 @@
+use blackbox_engine::{engine::Engine, head::Head};
 use blackbox_segment::{
     blocks::{encode_block, Sample as BlockSample, SeriesId as BlockSeries},
     directory::DirectoryEntry,
 };
-use blackbox_wal::crc32c;
+use blackbox_wal::{crc32c, LockedWal, Sample, SeriesId, WalAppender, WalHeader};
 use std::{
     fs,
     path::PathBuf,
@@ -10,6 +11,8 @@ use std::{
 };
 
 const SERIES_ID: u32 = 3;
+const SERIES: SeriesId = SeriesId(SERIES_ID);
+const SAMPLES_PER_SERIES: usize = 4;
 
 fn encode_entry(block: &[(i64, f64)], offset: u32) -> (DirectoryEntry, Vec<u8>) {
     let series_id = BlockSeries(SERIES_ID);
@@ -77,6 +80,41 @@ impl Drop for Fixture {
     }
 }
 
+impl Fixture {
+    fn append(&self, engine: &Engine, values: &[(i64, f64)]) {
+        let path = self.0.join("head.wal");
+        if !path.exists() {
+            fs::write(
+                &path,
+                WalHeader {
+                    flags: 0,
+                    created_ns: 0,
+                }
+                .encode(),
+            )
+            .unwrap();
+        }
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)
+            .unwrap();
+        let mut backend = LockedWal::lock(file).unwrap();
+        let mut wal = WalAppender::open(&mut backend).unwrap();
+        for &(t_ns, value) in values {
+            engine
+                .append(&mut wal, SERIES, Sample { t_ns, value })
+                .unwrap();
+        }
+    }
+
+    fn seal(&self, engine: &Engine, name: &str, samples: &[(i64, f64)]) {
+        engine
+            .seal_file(&self.0.join(name), image(&[samples]))
+            .unwrap();
+    }
+}
+
 #[test]
 fn reports_target_and_build_flags() {
     let (entry, encoded) = encode_entry(&[(1, 1.0)], 32);
@@ -84,4 +122,9 @@ fn reports_target_and_build_flags() {
     assert_eq!(entry.len, encoded.len() as u32);
     assert!(image(&[&[(1, 1.0)]]).starts_with(b"BSEG"));
     assert!(Fixture::new().0.is_dir());
+    let fixture = Fixture::new();
+    let engine = Engine::new(Head::new(1, SAMPLES_PER_SERIES));
+    fixture.append(&engine, &[(1, 1.0), (2, 2.0), (3, 3.0)]);
+    fixture.seal(&engine, "one.seg", &[(1, 1.0), (2, 2.0), (3, 3.0)]);
+    assert!(fixture.0.join("one.seg").is_file());
 }
