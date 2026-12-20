@@ -82,3 +82,42 @@ fn compares_interior_points_with_a_direct_reference_and_keeps_endpoints() {
     assert_eq!(samples[0], sample(0, 1.0));
     assert_eq!(samples[9], sample(30, 2.0));
 }
+
+#[test]
+fn covers_flat_traces_tied_areas_and_small_output_sizes() {
+    let flat: Vec<_> = (0..8).map(|t| sample(t * 3, 4.0)).collect();
+    let flat_out = downsample(&flat, 4).expect("flat");
+    assert_eq!(flat_out, reference(&flat, 4));
+    assert_eq!(flat_out[0], flat[0]);
+    assert_eq!(flat_out[flat_out.len() - 1], flat[flat.len() - 1]);
+
+    let tied = [
+        sample(0, 0.0),
+        sample(4, 2.0),
+        sample(6, 2.0),
+        sample(7, 0.0),
+        sample(8, 0.0),
+        sample(10, 0.0),
+    ];
+    let tied_out = downsample(&tied, 3).expect("tied");
+    assert_eq!(tied_out, reference(&tied, 3));
+    assert_eq!(tied_out, [tied[0], tied[1], tied[5]]);
+
+    let trace = [
+        sample(0, 1.0),
+        sample(2, 3.0),
+        sample(4, 0.0),
+        sample(6, 2.0),
+    ];
+    for threshold in [0, 1, 2] {
+        assert_eq!(
+            downsample(&trace, threshold),
+            Err(blackbox_query::lttb::LttbError::ThresholdTooSmall {
+                threshold,
+                samples: 4
+            })
+        );
+    }
+    assert_eq!(downsample(&trace, 4).expect("keep"), trace);
+    assert_eq!(trace[0], sample(0, 1.0));
+}
