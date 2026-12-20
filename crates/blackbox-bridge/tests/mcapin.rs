@@ -78,3 +78,23 @@ fn message(channel_id: u16, log_time: u64, value: f64) -> Vec<u8> {
     body.extend_from_slice(&value.to_le_bytes());
     record(0x05, &body)
 }
+
+fn chunk(records: &[u8], start: u64, end: u64) -> Vec<u8> {
+    let mut body = start.to_le_bytes().to_vec();
+    body.extend_from_slice(&end.to_le_bytes());
+    body.extend_from_slice(&(records.len() as u64).to_le_bytes());
+    body.extend_from_slice(&0u32.to_le_bytes());
+    put_str(&mut body, "");
+    body.extend_from_slice(&(records.len() as u64).to_le_bytes());
+    body.extend_from_slice(records);
+    record(0x06, &body)
+}
+
+fn compact_two_channels() -> Vec<u8> {
+    let mut inner = schema(1, "f64");
+    inner.extend(channel(1, 1, "/imu", "axis", "x"));
+    inner.extend(channel(2, 1, "/imu", "axis", "y"));
+    inner.extend(message(1, 100, 1.25));
+    inner.extend(message(2, 101, -0.0));
+    finish(chunk(&inner, 100, 101))
+}
