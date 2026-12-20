@@ -400,4 +400,18 @@ fn applies_partial_contained_and_adjacent_deletion_ranges() {
     compact(&fixture, &engine, &mut stream, 0, "out0.seg");
     originals.check("compact-0");
     check_scan("compact-0", &engine, &stream, LEFT);
+    compact(&fixture, &engine, &mut stream, 1, "out1.seg");
+    originals.check("compact-1");
+    check_scan("compact-1", &engine, &stream, LEFT);
+    check_scan("compact-1", &engine, &stream, RIGHT);
+    assert_eq!(
+        stream.visible(LEFT),
+        [
+            (1, 1.0f64.to_bits()),
+            (4, 4.0f64.to_bits()),
+            (4, 40.0f64.to_bits()),
+            (7, 7.0f64.to_bits()),
+            (8, 8.0f64.to_bits())
+        ]
+    );
 }
