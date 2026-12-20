@@ -1,5 +1,6 @@
 //! MCAP export from engine snapshots.
 
+use blackbox_engine::snapshot::Snapshot;
 use blackbox_wal::{ChannelKey, Sample, SeriesId};
 use std::io::Write;
 
@@ -91,4 +92,28 @@ fn message_body(channel_id: u16, sample: Sample) -> Result<Vec<u8>, McapOutError
     put_u64(&mut body, log_time);
     body.extend_from_slice(&sample.value.to_le_bytes());
     Ok(body)
+}
+
+fn collect_messages(
+    snapshot: &Snapshot,
+    channels: &[McapChannel],
+) -> Result<Vec<(u16, Sample)>, McapOutError> {
+    if channels.len() > u16::MAX as usize {
+        return Err(McapOutError::ChannelLimit);
+    }
+    let mut rows = Vec::new();
+    for (index, channel) in channels.iter().enumerate() {
+        let channel_id = (index as u16) + 1;
+        let samples = snapshot
+            .scan(channel.series, i64::MIN, i64::MAX)
+            .map_err(|_| McapOutError::Scan)?;
+        for sample in samples {
+            rows.push((sample.t_ns, channel.series, channel_id, sample));
+        }
+    }
+    rows.sort_by_key(|(t_ns, series, channel_id, _)| (*t_ns, *series, *channel_id));
+    Ok(rows
+        .into_iter()
+        .map(|(_, _, channel_id, sample)| (channel_id, sample))
+        .collect())
 }
