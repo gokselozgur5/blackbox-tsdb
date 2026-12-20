@@ -238,6 +238,34 @@ fn compact_while_generation_changes(
     })
 }
 
+fn compact_while_appending(
+    fixture: &Fixture,
+    engine: &Engine,
+    destination: PathBuf,
+) -> Result<(), PublishCompactionError> {
+    use std::{sync::mpsc::channel, thread};
+
+    let pinned = engine.snapshot().unwrap();
+    thread::scope(|scope| {
+        let (visible, published) = channel();
+        let (resume, proceed) = channel();
+        let worker = scope.spawn(|| {
+            let inventory = pinned.levels().unwrap();
+            let plan = plan_compaction(&inventory, 0, u64::MAX).unwrap().unwrap();
+            let mut storage = PauseSync {
+                inner: FileSeal::new(destination.clone()),
+                visible,
+                proceed,
+            };
+            engine.compact_with(&pinned, &plan, &mut storage, replacement())
+        });
+        published.recv_timeout(Duration::from_secs(10)).unwrap();
+        fixture.append(engine, &[(3, 5.0)]);
+        resume.send(()).unwrap();
+        worker.join().unwrap()
+    })
+}
+
 #[test]
 fn rejects_a_generation_change_before_output_completion() {
     let fixture = Fixture::new();
