@@ -319,6 +319,31 @@ fn clock_queues(clocks: &[MessageClock]) -> HashMap<(SeriesId, u64), VecDeque<u6
     queues
 }
 
+fn restore_publish_times(
+    recording: &mut [u8],
+    channels: &[McapChannel],
+    clocks: &[MessageClock],
+) -> Result<(), McapTimeError> {
+    let mut queues = clock_queues(clocks);
+    let mut pos = 8usize;
+    while pos + 9 <= recording.len() {
+        let opcode = recording[pos];
+        let len_bytes: [u8; 8] = recording[pos + 1..pos + 9]
+            .try_into()
+            .map_err(|_| McapTimeError::Export(McapOutError::Io))?;
+        let len = u64::from_le_bytes(len_bytes) as usize;
+        let body = pos + 9;
+        if opcode == 0x05 && body + 22 <= recording.len() {
+            restore_one(recording, body, channels, &mut queues)?;
+        }
+        pos += 9 + len;
+        if opcode == 0x02 {
+            break;
+        }
+    }
+    Ok(())
+}
+
 fn restore_one(
     recording: &mut [u8],
     body: usize,
