@@ -74,3 +74,37 @@ fn remaps_reordered_columns_with_units_and_nanoseconds() {
     assert_eq!(ys[0].value.to_bits(), (-0.0f64).to_bits());
     assert_eq!(xs[1].t_ns, 1_700_000_000_000_000_002);
 }
+
+fn catalog_empty(catalog_io: &mut MemoryWal) -> bool {
+    let catalog = SeriesCatalog::open(catalog_io).unwrap();
+    catalog
+        .get(&ChannelKey::new("imu.ax", &[("unit", "m/s2")]).unwrap())
+        .is_none()
+        && catalog
+            .get(&ChannelKey::new("imu.ay", &[("unit", "m/s2")]).unwrap())
+            .is_none()
+}
+
+#[test]
+fn missing_column_is_rejected_before_registration() {
+    let (mut catalog_io, mut wal_io, engine) = open();
+    let err = {
+        let mut catalog = SeriesCatalog::open(&mut catalog_io).unwrap();
+        let mut wal = WalAppender::open(&mut wal_io).unwrap();
+        import_mapped_csv(
+            "ax,ay\n1.25,-0.0\n".as_bytes(),
+            &mapping(),
+            &mut catalog,
+            &engine,
+            &mut wal,
+        )
+        .unwrap_err()
+    };
+    assert_eq!(
+        err,
+        CsvSchemaError::MissingColumn {
+            column: "t_ns".into()
+        }
+    );
+    assert!(catalog_empty(&mut catalog_io));
+}
