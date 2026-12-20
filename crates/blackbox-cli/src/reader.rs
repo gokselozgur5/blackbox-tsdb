@@ -83,7 +83,7 @@ fn fill_staged(
             if cap == 0 {
                 return Ok(0);
             }
-            input.set_read_timeout(None)?;
+            input.set_read_timeout(Some(Duration::from_millis(25)))?;
             match input.read(&mut tmp[..cap]) {
                 Ok(n) => {
                     if n < cap {
@@ -93,6 +93,12 @@ fn fill_staged(
                         buf.extend_from_slice(&tmp[..n]);
                     }
                     return Ok(n);
+                }
+                Err(error)
+                    if error.kind() == io::ErrorKind::WouldBlock
+                        || error.kind() == io::ErrorKind::TimedOut =>
+                {
+                    staging.release(cap);
                 }
                 Err(error) => {
                     staging.release(cap);
