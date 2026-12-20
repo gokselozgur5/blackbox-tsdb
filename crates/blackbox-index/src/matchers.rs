@@ -1,5 +1,5 @@
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Weak};
 
 use blackbox_wal::{ChannelKey, SeriesId};
@@ -154,20 +154,14 @@ pub(crate) fn select_maps(
     }
     let mut order: Vec<&TagPredicate> = predicates.iter().collect();
     order.sort_by_key(|predicate| estimate(postings, ids, predicate));
-    let mut matched: Option<BTreeSet<SeriesId>> = None;
-    for predicate in order {
-        if matched.as_ref().is_some_and(BTreeSet::is_empty) {
+    let mut matched = evaluate_one(postings, ids, order[0]);
+    for predicate in &order[1..] {
+        if matched.is_empty() {
             break;
         }
-        matched = Some(match matched {
-            None => evaluate_one(postings, ids, predicate).into_iter().collect(),
-            Some(current) => current
-                .into_iter()
-                .filter(|&id| holds(postings, ids, predicate, id))
-                .collect(),
-        });
+        matched.retain(|&id| holds(postings, ids, predicate, id));
     }
-    matched.unwrap_or_default().into_iter().collect()
+    matched
 }
 
 fn estimate(
