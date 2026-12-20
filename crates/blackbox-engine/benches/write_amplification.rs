@@ -1,11 +1,14 @@
-use blackbox_engine::engine::Engine;
+use blackbox_engine::{compaction::plan_compaction, engine::Engine};
 use blackbox_segment::{
     blocks::{encode_block, Sample as BlockSample, SeriesId as BlockSeries},
     directory::DirectoryEntry,
+    views::IndexedSegmentView,
 };
 use blackbox_wal::{crc32c, LockedWal, Sample, SeriesId, WalAppender, WalHeader};
 
 const SERIES: SeriesId = SeriesId(3);
+const FLUSH_A: &[(i64, f64)] = &[(1, 1.0), (2, 2.0), (3, 3.0)];
+const FLUSH_B: &[(i64, f64)] = &[(3, 30.0), (4, 4.0), (5, 5.0)];
 use std::{
     fs,
     path::PathBuf,
@@ -108,6 +111,34 @@ impl Drop for Fixture {
     }
 }
 
+fn read_series(path: &std::path::Path) -> Vec<(i64, f64)> {
+    let bytes = fs::read(path).unwrap();
+    IndexedSegmentView::open(&bytes)
+        .unwrap()
+        .scan_series(BlockSeries(SERIES.0), i64::MIN, i64::MAX)
+        .unwrap()
+        .map(|sample| {
+            let sample = sample.unwrap();
+            (sample.t_ns, sample.value)
+        })
+        .collect()
+}
+
+fn compact(fixture: &Fixture, engine: &Engine, dest: &str) -> u64 {
+    let pinned = engine.snapshot().unwrap();
+    let inventory = pinned.levels().unwrap();
+    let plan = plan_compaction(&inventory, 0, u64::MAX).unwrap().unwrap();
+    let merged: Vec<_> = inventory
+        .iter()
+        .flat_map(|segment| read_series(segment.sealed.path))
+        .collect();
+    let path = fixture.0.join(dest);
+    engine
+        .compact_file(&pinned, &plan, &path, image(&[&merged]))
+        .unwrap();
+    fs::metadata(path).unwrap().len()
+}
+
 fn report_header() {
     let target = format!("{}-{}", std::env::consts::ARCH, std::env::consts::OS);
     let build_flags = if cfg!(debug_assertions) {
@@ -126,6 +157,8 @@ fn reports_target_and_build_flags() {
     assert!(Fixture::new().0.is_dir());
     let fixture = Fixture::new();
     let engine = Engine::new(Default::default());
-    fixture.seal(&engine, "a.seg", 0, &[(1, 1.0), (2, 2.0)]);
+    fixture.seal(&engine, "a.seg", 0, FLUSH_A);
+    fixture.seal(&engine, "b.seg", 1, FLUSH_B);
+    assert!(compact(&fixture, &engine, "out.seg") > 0);
     report_header();
 }
