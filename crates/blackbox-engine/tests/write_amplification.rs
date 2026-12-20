@@ -6,6 +6,11 @@ use blackbox_segment::{
 use blackbox_wal::{crc32c, LockedWal, Sample, SeriesId, WalAppender, WalHeader};
 
 const SERIES: SeriesId = SeriesId(3);
+const PAYLOAD_BYTES: u64 = 16;
+const FLUSH_A: &[(i64, f64)] = &[(1, 1.0), (2, 2.0), (3, 3.0)];
+const FLUSH_B: &[(i64, f64)] = &[(3, 30.0), (4, 4.0), (5, 5.0)];
+const FLUSH_C: &[(i64, f64)] = &[(5, 50.0), (6, 6.0), (7, 7.0)];
+const FLUSH_D: &[(i64, f64)] = &[(7, 70.0), (8, 8.0)];
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -128,6 +133,13 @@ impl Originals {
     }
 }
 
+fn payload_bytes(history: &[&[(i64, f64)]]) -> u64 {
+    history
+        .iter()
+        .map(|flush| flush.len() as u64 * PAYLOAD_BYTES)
+        .sum()
+}
+
 #[test]
 fn encodes_write_amplification_fixture_blocks() {
     let (entry, encoded) = encode_entry(&[(1, 1.0), (3, 3.0)], 32);
@@ -149,4 +161,19 @@ fn encodes_write_amplification_fixture_blocks() {
     let mut originals = Originals(Vec::new());
     originals.retain(&fixture.0.join("one.seg"));
     originals.check();
+}
+
+#[test]
+fn counts_original_payload_bytes_over_a_fixed_ingest_history() {
+    let history = [FLUSH_A, FLUSH_B, FLUSH_C, FLUSH_D];
+    assert_eq!(payload_bytes(&history), 11 * PAYLOAD_BYTES);
+    let fixture = Fixture::new();
+    let engine = Engine::new(Default::default());
+    let mut originals = Originals(Vec::new());
+    fixture.seal(&engine, "a.seg", 0, FLUSH_A);
+    fixture.seal(&engine, "b.seg", 1, FLUSH_B);
+    originals.retain(&fixture.0.join("a.seg"));
+    originals.retain(&fixture.0.join("b.seg"));
+    originals.check();
+    assert_eq!(payload_bytes(&[FLUSH_A, FLUSH_B]), 6 * PAYLOAD_BYTES);
 }
