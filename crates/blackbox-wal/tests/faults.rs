@@ -109,3 +109,51 @@ fn run(inject: Option<(usize, InjectedFault)>) -> Outcome {
     }
     Outcome { wal, acknowledged }
 }
+
+fn faults_for(call: &StorageCall) -> Vec<InjectedFault> {
+    match call {
+        StorageCall::WriteAtEnd { .. } => vec![
+            InjectedFault::ShortWrite { written: 1 },
+            InjectedFault::Fail {
+                kind: ErrorKind::Interrupted,
+            },
+        ],
+        StorageCall::Sync => vec![
+            InjectedFault::Fail {
+                kind: ErrorKind::Interrupted,
+            },
+            InjectedFault::Fail {
+                kind: ErrorKind::Other,
+            },
+        ],
+        StorageCall::ReadSnapshot | StorageCall::Truncate { .. } => vec![InjectedFault::Fail {
+            kind: ErrorKind::Interrupted,
+        }],
+    }
+}
+
+#[test]
+fn injects_short_writes_interrupts_and_failed_syncs_at_operation_indices() {
+    let clean = run(None);
+    assert_eq!(clean.acknowledged, 2, "first failing input: clean session");
+    for recorded in clean.wal.sequence().calls() {
+        for fault in faults_for(&recorded.call) {
+            let outcome = run(Some((recorded.index, fault)));
+            let got = &outcome.wal.sequence().calls()[recorded.index];
+            match fault {
+                InjectedFault::ShortWrite { written } => assert_eq!(
+                    got.result,
+                    CallResult::Wrote(written),
+                    "first failing input: index {} {fault:?}",
+                    recorded.index
+                ),
+                InjectedFault::Fail { kind } => assert_eq!(
+                    got.result,
+                    CallResult::Failed(kind),
+                    "first failing input: index {} {fault:?}",
+                    recorded.index
+                ),
+            }
+        }
+    }
+}
