@@ -36,7 +36,7 @@ impl CompensatedSum {
         self.sum = next;
     }
 
-    fn total(self) -> f64 {
+    fn total(&self) -> f64 {
         self.sum + self.corr
     }
 }
