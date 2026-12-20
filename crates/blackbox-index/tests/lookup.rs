@@ -135,13 +135,42 @@ fn records_mixed_cardinality_latency_distributions() {
         .filter(|output| output.status.success())
         .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
         .unwrap_or_else(|| "unavailable".to_owned());
-    let cases: [(&str, Vec<TagPredicate>); 1] = [(
-        "low",
-        vec![TagPredicate::Equal {
-            key: "site".into(),
-            value: "a".into(),
-        }],
-    )];
+    let cases: [(&str, Vec<TagPredicate>); 4] = [
+        (
+            "low",
+            vec![TagPredicate::Equal {
+                key: "site".into(),
+                value: "a".into(),
+            }],
+        ),
+        (
+            "medium",
+            vec![TagPredicate::Equal {
+                key: "rack".into(),
+                value: "r0".into(),
+            }],
+        ),
+        (
+            "high",
+            vec![TagPredicate::Equal {
+                key: "device".into(),
+                value: "d123".into(),
+            }],
+        ),
+        (
+            "mixed",
+            vec![
+                TagPredicate::AnyOf {
+                    key: "axis".into(),
+                    values: vec!["x".into(), "y".into()],
+                },
+                TagPredicate::Equal {
+                    key: "site".into(),
+                    value: "a".into(),
+                },
+            ],
+        ),
+    ];
     println!("compiler={compiler}");
     println!(
         "target={}-{} warmup={WARMUP} samples={SAMPLES} series={SERIES} seed={SEED}",
