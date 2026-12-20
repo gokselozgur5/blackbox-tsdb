@@ -434,6 +434,15 @@ fn apply_client(
     }
 }
 
+fn take_waiting_clients(
+    clients: &mpsc::Receiver<ApplyClient>,
+    live_clients: &mut Vec<ApplyClient>,
+) {
+    while let Ok(client) = clients.try_recv() {
+        live_clients.push(client);
+    }
+}
+
 fn spawn_apply(
     mut store: IngestStore,
     clients: mpsc::Receiver<ApplyClient>,
@@ -451,17 +460,14 @@ fn spawn_apply(
                     match clients.recv() {
                         Ok(client) => live_clients.push(client),
                         Err(_) => {
-                            while let Ok(client) = clients.try_recv() {
-                                live_clients.push(client);
-                            }
+                            take_waiting_clients(&clients, &mut live_clients);
                             break;
                         }
                     }
                 }
-                while let Ok(client) = clients.try_recv() {
-                    live_clients.push(client);
-                }
+                take_waiting_clients(&clients, &mut live_clients);
                 gate.wait_until_open();
+                take_waiting_clients(&clients, &mut live_clients);
                 let sync = session.sync_gate();
                 let mut index = 0;
                 while index < live_clients.len() {
@@ -478,6 +484,7 @@ fn spawn_apply(
                             progress.publish(session);
                             finish_client(&live, live_clients.swap_remove(index));
                             failed = Some(error);
+                            take_waiting_clients(&clients, &mut live_clients);
                             break;
                         }
                     }
@@ -491,6 +498,7 @@ fn spawn_apply(
                     thread::yield_now();
                 }
             }
+            take_waiting_clients(&clients, &mut live_clients);
             for client in live_clients.drain(..) {
                 finish_client(&live, client);
             }
