@@ -1,7 +1,11 @@
-use blackbox_index::{TagDictionary, TagIndex};
+use blackbox_index::{PostingList, TagDictionary, TagIndex};
 use blackbox_wal::{ChannelKey, SeriesId};
 use std::alloc::{GlobalAlloc, Layout, System};
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
+
+const BITMAP_WORDS: usize = (u16::MAX as usize + 1) / u64::BITS as usize;
+const SPARSE_LIMIT: usize = BITMAP_WORDS * std::mem::size_of::<u64>() / std::mem::size_of::<u16>();
 
 const SERIES: u32 = 64;
 
@@ -57,6 +61,19 @@ fn live_bytes() -> usize {
     LIVE.load(Ordering::Relaxed)
 }
 
+fn postings_for(family: fn(u32) -> ChannelKey) -> BTreeMap<(String, String), PostingList> {
+    let mut postings = BTreeMap::new();
+    for id in 0..SERIES {
+        for (key, value) in family(id).tags() {
+            postings
+                .entry((key.clone(), value.clone()))
+                .or_insert_with(PostingList::new)
+                .insert(SeriesId(id));
+        }
+    }
+    postings
+}
+
 fn dictionary_for(family: fn(u32) -> ChannelKey) -> TagDictionary {
     let mut dictionary = TagDictionary::default();
     for id in 0..SERIES {
@@ -98,4 +115,8 @@ fn measures_memory_per_series_for_low_and_high_cardinality() {
     let high_dict = dictionary_for(high_channel).encode().unwrap();
     assert!(high_dict.len() > low_dict.len());
     assert!(low_dict.starts_with(b"BTD1"));
+    assert_eq!(postings_for(low_channel).len(), 2);
+    assert_eq!(postings_for(high_channel).len(), SERIES as usize);
+    assert_eq!(SPARSE_LIMIT, 4096);
+    assert_eq!(BITMAP_WORDS, 1024);
 }
