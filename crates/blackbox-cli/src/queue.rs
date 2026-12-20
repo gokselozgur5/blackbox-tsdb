@@ -98,6 +98,18 @@ impl FrameQueue {
         }
     }
 
+    pub fn try_pop(&self) -> Option<Option<IngestSample>> {
+        let mut frames = self.frames.lock().expect("ingest queue");
+        if let Some(sample) = frames.pop_front() {
+            self.changed.notify_all();
+            return Some(Some(sample));
+        }
+        if *self.closed.lock().expect("ingest queue") {
+            return Some(None);
+        }
+        None
+    }
+
     pub fn wait_for_len(&self, target: usize) {
         let mut frames = self.frames.lock().expect("ingest queue");
         while frames.len() < target {
