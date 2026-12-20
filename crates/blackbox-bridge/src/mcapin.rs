@@ -257,11 +257,17 @@ struct Recording {
 }
 
 fn parse_recording(bytes: &[u8]) -> Result<Recording, McapInError> {
-    if bytes.len() < 16 || &bytes[..8] != MAGIC || &bytes[bytes.len() - 8..] != MAGIC {
+    if bytes.len() < 8 || &bytes[..8] != MAGIC {
         return Err(McapInError::Magic);
     }
+    let trailer = bytes.len() >= 16 && &bytes[bytes.len() - 8..] == MAGIC;
+    let end = if trailer {
+        bytes.len() - 8
+    } else {
+        bytes.len()
+    };
     let mut cur = Cursor {
-        bytes: &bytes[8..bytes.len() - 8],
+        bytes: &bytes[8..end],
         pos: 0,
     };
     let (opcode, _) = read_record(&mut cur)?;
@@ -294,6 +300,9 @@ fn parse_recording(bytes: &[u8]) -> Result<Recording, McapInError> {
     }
     if !saw_footer || cur.remaining() != 0 {
         return Err(McapInError::Malformed);
+    }
+    if !trailer {
+        return Err(McapInError::Magic);
     }
     let mut schemas = HashMap::new();
     let mut channels = HashMap::new();
