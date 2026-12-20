@@ -1,3 +1,8 @@
+use blackbox_wal::{
+    CallResult, InjectedFault, RecordingIo, Sample, SeriesId, StorageCall, WalAppender,
+};
+use std::io::ErrorKind;
+
 // Independently archived WAL v1 bytes. Little-endian, not produced by the crate.
 const HEADER: [u8; 16] = *b"BWAL\x01\0\0\0\0\0\0\0\0\0\0\0";
 const FRAME_A: [u8; 26] = [
@@ -5,6 +10,17 @@ const FRAME_A: [u8; 26] = [
 ];
 const FRAME_B: [u8; 26] = [
     0xad, 0xae, 0xe3, 0x5c, 8, 0, 7, 0, 0, 0, 43, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xf8, 0x3f,
+];
+const SERIES: SeriesId = SeriesId(7);
+const SAMPLES: [Sample; 2] = [
+    Sample {
+        t_ns: 42,
+        value: f64::from_bits(0x8000_0000_0000_0000),
+    },
+    Sample {
+        t_ns: 43,
+        value: f64::from_bits(0x3ff8_0000_0000_0000),
+    },
 ];
 
 struct MemoryWal {
