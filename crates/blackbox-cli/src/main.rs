@@ -90,6 +90,7 @@ fn run_range(args: &[OsString]) -> ExitCode {
         io::stdout().lock(),
     ) {
         Ok(()) => ExitCode::SUCCESS,
+        Err(error) if error.is_broken_pipe() => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("{error}");
             ExitCode::FAILURE
