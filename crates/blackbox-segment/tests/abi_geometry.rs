@@ -1,4 +1,7 @@
-use blackbox_segment::directory::ENTRY_LEN;
+use blackbox_segment::{
+    blocks::SeriesId,
+    directory::{DirectoryEntry, ENTRY_LEN},
+};
 
 fn independent_entry(
     series_id: u32,
@@ -42,4 +45,22 @@ fn independent_layout_places_offset_and_length_in_the_last_eight_bytes() {
     let bytes = independent_entry(1, 1, 0, 0, 32, 8);
     assert_same_bytes("offset field", &bytes[24..28], &32u32.to_le_bytes());
     assert_same_bytes("length field", &bytes[28..32], &8u32.to_le_bytes());
+}
+
+#[test]
+fn field_limit_descriptors_round_trip_against_independent_bytes() {
+    let cases = [
+        (0, 1, 0, 0, 32, 1),
+        (u32::MAX, u32::MAX, i64::MIN, i64::MAX, u32::MAX - 1, 1),
+        (1, u32::MAX, i64::MAX, i64::MAX, 32, u32::MAX),
+    ];
+    for (series, count, min_t, max_t, offset, len) in cases {
+        let expected = independent_entry(series, count, min_t, max_t, offset, len);
+        let decoded = DirectoryEntry::from_bytes(expected);
+        assert_eq!(decoded.series_id, SeriesId(series));
+        assert_eq!(decoded.sample_count, count);
+        assert_eq!((decoded.min_t_ns, decoded.max_t_ns), (min_t, max_t));
+        assert_eq!((decoded.offset, decoded.len), (offset, len));
+        assert_same_bytes("limit entry", &decoded.to_bytes(), &expected);
+    }
 }
