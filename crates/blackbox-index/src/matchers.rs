@@ -65,6 +65,14 @@ impl TagIndex {
     pub fn select(&self, predicates: &[TagPredicate]) -> Vec<SeriesId> {
         select_maps(&self.series, &self.postings, &self.ids, predicates)
     }
+
+    pub(crate) fn freeze(&self) -> crate::view::FrozenIndex {
+        crate::view::FrozenIndex {
+            series: self.series.clone(),
+            postings: self.postings.clone(),
+            ids: self.ids.clone(),
+        }
+    }
 }
 
 pub(crate) fn select_maps(
