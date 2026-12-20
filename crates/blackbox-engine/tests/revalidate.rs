@@ -248,3 +248,28 @@ fn rejects_a_generation_change_before_output_completion() {
         Err(PublishCompactionError::StaleSnapshot)
     ));
 }
+
+#[test]
+fn keeps_the_newer_manifest_and_removes_unpublished_output() {
+    let fixture = Fixture::new();
+    let engine = fixture.overlapping();
+    let original_z = fs::read(fixture.0.join("z.seg")).unwrap();
+    let original_a = fs::read(fixture.0.join("a.seg")).unwrap();
+    let destination = fixture.0.join("stale.seg");
+    let _ = compact_while_generation_changes(&fixture, &engine, destination.clone());
+    let newer = fs::read(fixture.0.join("new.seg")).unwrap();
+    assert_eq!(fs::read(fixture.0.join("z.seg")).unwrap(), original_z);
+    assert_eq!(fs::read(fixture.0.join("a.seg")).unwrap(), original_a);
+    assert_eq!(newer, image(&[&[(3, 5.0)]]));
+    assert!(!destination.exists());
+    assert!(!destination.with_extension("seg.tmp").exists());
+    let live = engine.snapshot().unwrap();
+    let names: Vec<_> = live
+        .levels()
+        .unwrap()
+        .into_iter()
+        .map(|segment| segment.sealed.path.file_name().unwrap().to_owned())
+        .collect();
+    assert_eq!(names, ["z.seg", "a.seg", "new.seg"]);
+    assert_eq!(replay(&live).last().copied(), Some((3, 5.0f64.to_bits())));
+}
