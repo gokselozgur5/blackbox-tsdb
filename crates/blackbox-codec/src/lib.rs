@@ -40,4 +40,4 @@ mod unwindow;
 pub use unwindow::{UnwindowError, XorDecoder};
 
 mod chunks;
-pub use chunks::ChunkError;
+pub use chunks::{decode_chunks, ChunkError};
