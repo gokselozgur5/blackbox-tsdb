@@ -89,6 +89,45 @@ impl ClientStaging {
         *self.held.lock().expect("client staging")
     }
 
+    pub fn is_closed(&self) -> bool {
+        *self.budget.inner.closed.lock().expect("staging budget")
+    }
+
+    pub fn wait_timeout(&self, timeout: std::time::Duration) {
+        let used = self.budget.inner.used.lock().expect("staging budget");
+        let _ = self
+            .budget
+            .inner
+            .changed
+            .wait_timeout(used, timeout)
+            .expect("staging budget");
+    }
+
+    /// Reserves up to `want` bytes when room is immediately available.
+    pub fn try_reserve_upto(&self, want: usize) -> Option<usize> {
+        let want = want.max(1);
+        let inner = &self.budget.inner;
+        if *inner.closed.lock().expect("staging budget") {
+            return Some(0);
+        }
+        let mut used = inner.used.lock().expect("staging budget");
+        let mut held = self.held.lock().expect("client staging");
+        let room = inner
+            .client_limit
+            .saturating_sub(*held)
+            .min(inner.total.saturating_sub(*used));
+        if room == 0 {
+            return None;
+        }
+        let take = want.min(room);
+        *held += take;
+        *used += take;
+        drop(held);
+        drop(used);
+        inner.changed.notify_all();
+        Some(take)
+    }
+
     /// Reserves up to `want` bytes, waiting until at least one byte fits.
     pub fn reserve_upto(&self, want: usize) -> usize {
         let want = want.max(1);
