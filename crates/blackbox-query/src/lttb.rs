@@ -32,6 +32,14 @@ impl std::error::Error for LttbError {}
 /// Returns [`LttbError::ThresholdTooSmall`] when `threshold < 3` and the
 /// input is longer than `threshold`.
 pub fn downsample(samples: &[Sample], threshold: usize) -> Result<Vec<Sample>, LttbError> {
-    let _ = threshold;
-    Ok(samples.iter().copied().take(0).collect())
+    if samples.len() <= threshold {
+        return Ok(samples.to_vec());
+    }
+    if threshold < 3 {
+        return Err(LttbError::ThresholdTooSmall {
+            threshold,
+            samples: samples.len(),
+        });
+    }
+    Ok(Vec::new())
 }
