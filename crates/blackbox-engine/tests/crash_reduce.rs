@@ -75,7 +75,10 @@ fn inconsistent_oracle_retains_the_observed_bytes() {
     let signature = inconsistent_oracle(&fixture.0, &events).unwrap();
     assert_eq!(signature.kind, "oracle-mismatch");
     assert_eq!(signature.observed, b"acked-sample");
-    assert_eq!(fs::read(fixture.0.join("data.wal")).unwrap(), b"acked-sample");
+    assert_eq!(
+        fs::read(fixture.0.join("data.wal")).unwrap(),
+        b"acked-sample"
+    );
 }
 
 fn write(path: &str, bytes: &[u8]) -> CrashEvent {

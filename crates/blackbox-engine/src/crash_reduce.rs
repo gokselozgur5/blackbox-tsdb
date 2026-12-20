@@ -76,7 +76,8 @@ pub fn reduce_crash_schedule(
         while index < current.len() {
             let mut candidate = current.clone();
             candidate.remove(index);
-            if file_dependencies_hold(&candidate) && fails(&candidate).as_ref() == Some(&signature) {
+            if file_dependencies_hold(&candidate) && fails(&candidate).as_ref() == Some(&signature)
+            {
                 current = candidate;
                 changed = true;
             } else {
