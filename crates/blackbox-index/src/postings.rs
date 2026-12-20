@@ -94,12 +94,14 @@ impl PostingList {
     pub fn seek(&self, start: SeriesId) -> impl Iterator<Item = SeriesId> + '_ {
         let high = (start.0 >> 16) as u16;
         let low = start.0 as u16;
-        self.containers.range(high..).flat_map(move |(&key, container)| {
-            record_container_read();
-            let from = if key == high { low } else { 0 };
-            container
-                .iter_from(from)
-                .map(move |member| SeriesId((u32::from(key) << 16) | u32::from(member)))
-        })
+        self.containers
+            .range(high..)
+            .flat_map(move |(&key, container)| {
+                record_container_read();
+                let from = if key == high { low } else { 0 };
+                container
+                    .iter_from(from)
+                    .map(move |member| SeriesId((u32::from(key) << 16) | u32::from(member)))
+            })
     }
 }
