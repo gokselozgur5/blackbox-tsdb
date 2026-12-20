@@ -102,9 +102,7 @@ fn sustained_buffered_ingest_meets_reference_throughput() {
     let samples = measured.len() as u64;
     let rate = samples as f64 / elapsed.as_secs_f64();
     report_header();
-    println!(
-        "workload=single-thread buffered WAL append reusing one session at queue drain bound"
-    );
+    println!("workload=single-thread buffered WAL append reusing one session at queue drain bound");
     println!(
         "series={SERIES} warmup={WARMUP_PER_SERIES} samples={samples} queue_depth={QUEUE_DEPTH} max_drain_batch={STAGED_DRAIN_BATCH}"
     );
