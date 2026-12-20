@@ -129,6 +129,15 @@ impl Originals {
     }
 }
 
+fn cycle_samples(cycle: i64) -> [(i64, f64); 3] {
+    let base = cycle * 4;
+    [
+        (base + 1, 1.0),
+        (base + 2, 2.0),
+        (base + 3, 3.0),
+    ]
+}
+
 #[test]
 fn encodes_reader_pressure_fixture_blocks() {
     let (entry, encoded) = encode_entry(&[(1, 1.0), (3, 3.0)], 32);
@@ -155,4 +164,29 @@ fn encodes_reader_pressure_fixture_blocks() {
     let mut originals = Originals(Vec::new());
     originals.retain(&fixture.0.join("one.seg"));
     originals.check();
+    assert_eq!(cycle_samples(0), [(1, 1.0), (2, 2.0), (3, 3.0)]);
+}
+
+#[test]
+fn holds_and_releases_overlapping_snapshot_generations() {
+    let fixture = Fixture::new();
+    let engine = Engine::new(Head::new(1, SAMPLES_PER_SERIES));
+    let first = cycle_samples(0);
+    fixture.append(&engine, &first[..2]);
+    let older = engine.snapshot().unwrap();
+    fixture.append(&engine, &first[2..]);
+    let newer = engine.snapshot().unwrap();
+    assert_eq!(older.scan(SERIES, 1, 3).unwrap().len(), 2);
+    assert_eq!(newer.scan(SERIES, 1, 3).unwrap().len(), 3);
+    drop(older);
+    assert_eq!(newer.scan(SERIES, 1, 3).unwrap().len(), 3);
+    fixture.seal(&engine, "gen0.seg", &first);
+    let mut originals = Originals(Vec::new());
+    originals.retain(&fixture.0.join("gen0.seg"));
+    drop(newer);
+    originals.check();
+    assert_eq!(
+        engine.snapshot().unwrap().scan(SERIES, 1, 3).unwrap().len(),
+        3
+    );
 }
