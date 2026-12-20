@@ -22,7 +22,7 @@ impl Snapshot {
         }
 
         let mut output = read_samples(image).map_err(Error::InvalidSegment)?;
-        for values in output.values_mut() {
+        for values in output.values() {
             if values
                 .iter()
                 .any(|(t_ns, _)| crate::tombstone::covers(&self.tombstones, *t_ns))
