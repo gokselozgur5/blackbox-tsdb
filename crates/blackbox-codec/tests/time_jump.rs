@@ -93,7 +93,7 @@ fn encoder_keeps_state_when_delta_overflows_a_representable_time() {
 
 fn append_msb(bytes: &mut Vec<u8>, bit_len: &mut usize, value: u64, width: u8) {
     for offset in (0..width).rev() {
-        if *bit_len % 8 == 0 {
+        if (*bit_len).is_multiple_of(8) {
             bytes.push(0);
         }
         if (value >> offset) & 1 == 1 {
