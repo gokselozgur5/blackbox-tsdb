@@ -269,4 +269,44 @@ impl<B> ReplayIo<B> {
         }
         Ok(recorded.clone())
     }
+
+    fn reject(error: ReplayError) -> io::Error {
+        io::Error::new(ErrorKind::InvalidInput, error)
+    }
+}
+
+impl<B: RepairIo> RepairIo for ReplayIo<B> {
+    fn read_snapshot(&mut self) -> io::Result<Vec<u8>> {
+        let recorded = self
+            .expect(StorageCall::ReadSnapshot)
+            .map_err(Self::reject)?;
+        self.index += 1;
+        match recorded.result {
+            CallResult::Failed(kind) => Err(kind.into()),
+            CallResult::Snapshot(_) => self.inner.read_snapshot(),
+            _ => Err(ErrorKind::InvalidData.into()),
+        }
+    }
+
+    fn truncate(&mut self, len: u64) -> io::Result<()> {
+        let recorded = self
+            .expect(StorageCall::Truncate { len })
+            .map_err(Self::reject)?;
+        self.index += 1;
+        match recorded.result {
+            CallResult::Failed(kind) => Err(kind.into()),
+            CallResult::Ok => self.inner.truncate(len),
+            _ => Err(ErrorKind::InvalidData.into()),
+        }
+    }
+
+    fn sync(&mut self) -> io::Result<()> {
+        let recorded = self.expect(StorageCall::Sync).map_err(Self::reject)?;
+        self.index += 1;
+        match recorded.result {
+            CallResult::Failed(kind) => Err(kind.into()),
+            CallResult::Ok => self.inner.sync(),
+            _ => Err(ErrorKind::InvalidData.into()),
+        }
+    }
 }
