@@ -2,6 +2,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
 
+use blackbox_query::merge::merge;
 use blackbox_segment::blocks::{Sample as BlockSample, SeriesId as BlockSeries};
 use blackbox_segment::footer::SegmentError;
 use blackbox_segment::prune::PruneError;
@@ -112,4 +113,33 @@ fn channel_samples(
         }
     }
     Ok(samples)
+}
+
+/// Stream selected channels in replay order for an inclusive timestamp range.
+pub fn stream_range(
+    dir: &Path,
+    start_ns: i64,
+    end_ns: i64,
+    channels: &[SeriesId],
+    mut out: impl Write,
+) -> Result<(), RangeError> {
+    if start_ns > end_ns {
+        return Err(RangeError::ReversedBounds { start_ns, end_ns });
+    }
+    let segments = load_segments(dir)?;
+    let head = load_head(&dir.join("ingest.wal"))?;
+    let mut sources = Vec::new();
+    for &series in channels {
+        let samples = channel_samples(series, &segments, &head, start_ns, end_ns)?;
+        sources.push((
+            BlockSeries(series.0),
+            samples.into_iter().map(Ok::<_, RangeError>),
+        ));
+    }
+    let merged = merge(sources)?;
+    for item in merged {
+        let (series, sample) = item?;
+        write_row(&mut out, series.0, sample.t_ns, sample.value)?;
+    }
+    Ok(())
 }
