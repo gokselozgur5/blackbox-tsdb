@@ -12,3 +12,4 @@ mod retire;
 mod rewrite;
 pub mod seal;
 pub mod snapshot;
+pub mod tombstone;
