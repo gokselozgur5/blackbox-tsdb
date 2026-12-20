@@ -122,8 +122,10 @@ pub(crate) fn select_maps(
     if predicates.is_empty() {
         return series.keys().copied().collect();
     }
+    let mut order: Vec<&TagPredicate> = predicates.iter().collect();
+    order.sort_by_key(|predicate| estimate(postings, ids, predicate));
     let mut matched: Option<BTreeSet<SeriesId>> = None;
-    for predicate in predicates {
+    for predicate in order {
         let set = evaluate_one(postings, ids, predicate);
         matched = Some(match matched {
             None => set,
@@ -131,6 +133,32 @@ pub(crate) fn select_maps(
         });
     }
     matched.unwrap_or_default().into_iter().collect()
+}
+
+fn estimate(
+    postings: &BTreeMap<(StringId, StringId), PostingList>,
+    ids: &HashMap<String, StringId>,
+    predicate: &TagPredicate,
+) -> usize {
+    match predicate {
+        TagPredicate::Equal { key, value } => list_len(postings, ids, key, value),
+        TagPredicate::AnyOf { key, values } => values
+            .iter()
+            .map(|value| list_len(postings, ids, key, value))
+            .sum(),
+    }
+}
+
+fn list_len(
+    postings: &BTreeMap<(StringId, StringId), PostingList>,
+    ids: &HashMap<String, StringId>,
+    key: &str,
+    value: &str,
+) -> usize {
+    let (Some(&key), Some(&value)) = (ids.get(key), ids.get(value)) else {
+        return 0;
+    };
+    postings.get(&(key, value)).map(PostingList::len).unwrap_or(0)
 }
 
 fn evaluate_one(
