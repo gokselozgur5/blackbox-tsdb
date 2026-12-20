@@ -47,3 +47,27 @@ impl blackbox_wal::AppendIo for MemoryWal {
         Ok(bytes.len())
     }
 }
+
+fn records(bytes: &[u8]) -> Vec<(u32, i64, u64)> {
+    let mut out = Vec::new();
+    let mut offset = HEADER.len();
+    while offset + 26 <= bytes.len() {
+        let series = u32::from_le_bytes(bytes[offset + 6..offset + 10].try_into().unwrap());
+        let t_ns = i64::from_le_bytes(bytes[offset + 10..offset + 18].try_into().unwrap());
+        let bits = u64::from_le_bytes(bytes[offset + 18..offset + 26].try_into().unwrap());
+        out.push((series, t_ns, bits));
+        offset += 26;
+    }
+    out
+}
+
+fn acknowledged_prefix(count: usize) -> Vec<u8> {
+    let mut bytes = HEADER.to_vec();
+    if count > 0 {
+        bytes.extend_from_slice(&FRAME_A);
+    }
+    if count > 1 {
+        bytes.extend_from_slice(&FRAME_B);
+    }
+    bytes
+}
