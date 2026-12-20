@@ -80,6 +80,7 @@ pub struct IngestServer {
     stop: Arc<AtomicBool>,
     live: Arc<LiveQueue>,
     store: Arc<Mutex<IngestStore>>,
+    progress: Arc<SharedProgress>,
     gate: IngestGate,
     sync: SyncGate,
     staging: StagingBudget,
@@ -223,6 +224,14 @@ impl IngestServer {
     ) -> io::Result<Self> {
         let sync = SyncGate::open();
         let store = Arc::new(Mutex::new(IngestStore::open_with_sync(dir, sync.clone())?));
+        let recovered = store.lock().expect("ingest store").accepted().to_vec();
+        let recovered_seq = recovered.len() as u64;
+        let progress = Arc::new(SharedProgress {
+            accepted: Mutex::new(recovered),
+            accepted_seq: AtomicU64::new(recovered_seq),
+            confirmed_seq: AtomicU64::new(recovered_seq),
+            sync_failed: AtomicBool::new(false),
+        });
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let addr = listener.local_addr()?;
         let stop = Arc::new(AtomicBool::new(false));
@@ -253,6 +262,7 @@ impl IngestServer {
             stop,
             live,
             store,
+            progress,
             gate: config.gate,
             sync,
             staging,
