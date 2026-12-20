@@ -15,6 +15,10 @@ mod recovery;
 mod types;
 
 pub use append::{AppendError, WalAppender};
+pub use filesystem::{
+    CallResult, CallSequence, InjectedFault, RecordedCall, RecordingIo, ReplayError, ReplayIo,
+    StorageCall,
+};
 pub use catalog::{CatalogError, SeriesCatalog};
 pub use crc32c::crc32c;
 pub use frame::{decode_sample, encode_sample, WalFrame};
