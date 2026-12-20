@@ -27,3 +27,26 @@ impl From<UnwindowError> for ChunkError {
         Self::Value(error)
     }
 }
+
+impl std::fmt::Display for ChunkError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Timestamp(error) => error.fmt(f),
+            Self::Value(error) => error.fmt(f),
+            Self::CountMismatch { timestamps, values } => write!(
+                f,
+                "timestamp column count {timestamps} differs from value column count {values}"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for ChunkError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Timestamp(error) => Some(error),
+            Self::Value(error) => Some(error),
+            Self::CountMismatch { .. } => None,
+        }
+    }
+}
