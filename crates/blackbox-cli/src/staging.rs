@@ -55,4 +55,23 @@ impl StagingBudget {
             used = self.inner.changed.wait(used).expect("staging budget");
         }
     }
+
+    pub fn client(&self) -> ClientStaging {
+        ClientStaging {
+            budget: self.clone(),
+            held: Mutex::new(0),
+        }
+    }
+}
+
+/// Bytes reserved by one ingest client against the shared ceiling.
+pub struct ClientStaging {
+    budget: StagingBudget,
+    held: Mutex<usize>,
+}
+
+impl ClientStaging {
+    pub fn held(&self) -> usize {
+        *self.held.lock().expect("client staging")
+    }
 }
