@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Weak};
 
@@ -23,6 +23,7 @@ pub struct TagIndex {
     ids: HashMap<String, StringId>,
     published: RefCell<Arc<FrozenIndex>>,
     retired: RefCell<Vec<Weak<FrozenIndex>>>,
+    dirty: Cell<bool>,
 }
 
 impl Default for TagIndex {
@@ -34,6 +35,7 @@ impl Default for TagIndex {
             ids: HashMap::new(),
             published: RefCell::new(Arc::new(FrozenIndex::default())),
             retired: RefCell::new(Vec::new()),
+            dirty: Cell::new(false),
         }
     }
 }
@@ -61,8 +63,27 @@ impl TagIndex {
                 .insert(id);
         }
         self.series.insert(id, tags);
-        self.publish();
+        if self.readers_live() {
+            self.publish();
+        } else {
+            self.dirty.set(true);
+        }
         Ok(())
+    }
+
+    fn readers_live(&self) -> bool {
+        Arc::strong_count(&self.published.borrow()) > 1
+            || self
+                .retired
+                .borrow()
+                .iter()
+                .any(|weak| weak.strong_count() > 0)
+    }
+
+    fn ensure_published(&self) {
+        if self.dirty.get() {
+            self.publish();
+        }
     }
 
     fn publish(&self) {
@@ -71,6 +92,7 @@ impl TagIndex {
         retired.push(Arc::downgrade(&published));
         *published = Arc::new(self.freeze());
         retired.retain(|weak| weak.strong_count() > 0);
+        self.dirty.set(false);
     }
 
     /// Returns whether a retired generation is still held by a reader.
@@ -111,10 +133,12 @@ impl TagIndex {
 
     /// Pins a matcher to the current published generation.
     pub fn view(&self) -> crate::MatcherView {
+        self.ensure_published();
         crate::MatcherView::pin(Arc::clone(&self.published.borrow()))
     }
 
     pub(crate) fn published(&self) -> Arc<FrozenIndex> {
+        self.ensure_published();
         Arc::clone(&self.published.borrow())
     }
 }
