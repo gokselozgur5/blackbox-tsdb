@@ -1,6 +1,7 @@
 use blackbox_query::selection_scan::scan_selection;
 use blackbox_segment::blocks::{encode_block, Sample, SeriesId};
 use blackbox_segment::directory::DirectoryEntry;
+use blackbox_segment::views::IndexedSegmentView;
 
 fn checksum(bytes: &[u8]) -> u32 {
     !bytes.iter().fold(u32::MAX, |crc, &byte| {
@@ -63,4 +64,29 @@ fn visits_matching_series_across_sealed_segments() {
         .map(|(series, sample)| (series.0, sample.t_ns))
         .collect();
     assert_eq!(times, vec![(1, 2), (1, 3)]);
+}
+
+#[test]
+fn empty_match_skips_unrelated_blocks() {
+    let mut bytes = image(&[(1, &[1, 2]), (2, &[1, 2])]);
+    let offset = IndexedSegmentView::open(&bytes)
+        .unwrap()
+        .directory()
+        .entries()
+        .iter()
+        .find(|entry| entry.series_id == SeriesId(2))
+        .unwrap()
+        .offset;
+    bytes[offset as usize] ^= 1;
+    let empty = scan_selection(&[&bytes], &[], 1, 2)
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert!(empty.is_empty());
+    let rows = scan_selection(&[&bytes], &[SeriesId(1)], 1, 2)
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|(series, _)| *series == SeriesId(1)));
 }
