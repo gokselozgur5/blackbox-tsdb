@@ -3,7 +3,7 @@ use crate::{
     queue::{FrameQueue, IngestGate},
     reader::read_sample_staged,
     staging::{ClientStaging, StagingBudget},
-    store::IngestStore,
+    store::{ApplySession, IngestStore},
     sync::SyncGate,
 };
 use std::{
@@ -46,6 +46,23 @@ struct SharedProgress {
     accepted_seq: AtomicU64,
     confirmed_seq: AtomicU64,
     sync_failed: AtomicBool,
+}
+
+impl SharedProgress {
+    fn publish(&self, session: &ApplySession<'_>) {
+        let mut accepted = self.accepted.lock().expect("ingest progress");
+        let start = accepted.len();
+        if start < session.accepted().len() {
+            accepted.extend_from_slice(&session.accepted()[start..]);
+        }
+        drop(accepted);
+        self.accepted_seq
+            .store(session.accepted_seq(), Ordering::SeqCst);
+        self.confirmed_seq
+            .store(session.confirmed_seq(), Ordering::SeqCst);
+        self.sync_failed
+            .store(session.sync_failed(), Ordering::SeqCst);
+    }
 }
 
 #[allow(dead_code)]
