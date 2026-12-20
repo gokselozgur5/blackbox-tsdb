@@ -104,13 +104,19 @@ fn serve_staged(
             },
         };
         gate.wait_until_open();
+        let mut batch = vec![sample];
+        while let Some(Some(next)) = queue.try_pop() {
+            batch.push(next);
+        }
         store
             .lock()
             .expect("ingest store")
-            .append_buffered(sample)?;
-        staging.release(SAMPLE_FRAME_LEN);
-        seq += 1;
-        pending.push(seq);
+            .append_buffered_batch(&batch)?;
+        for _ in &batch {
+            staging.release(SAMPLE_FRAME_LEN);
+            seq += 1;
+            pending.push(seq);
+        }
         if !sync.is_paused() {
             confirm_pending(&mut stream, store, &mut pending)?;
         }
