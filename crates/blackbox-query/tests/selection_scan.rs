@@ -40,8 +40,9 @@ fn image(blocks: &[(u32, &[i64])]) -> Vec<u8> {
     }
     let index = bytes.len();
     bytes.extend(entries.iter().flat_map(|entry| entry.to_bytes()));
+    let crc = checksum(&bytes[index..]);
     bytes.extend((index as u64).to_le_bytes());
-    bytes.extend(checksum(&bytes[index..]).to_le_bytes());
+    bytes.extend(crc.to_le_bytes());
     bytes.extend(b"GESB");
     bytes
 }
