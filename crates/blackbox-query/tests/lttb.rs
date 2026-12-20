@@ -1,3 +1,4 @@
+use blackbox_query::lttb::downsample;
 use blackbox_segment::blocks::Sample;
 
 fn sample(t_ns: i64, value: f64) -> Sample {
@@ -55,4 +56,29 @@ fn reference(samples: &[Sample], threshold: usize) -> Vec<Sample> {
     }
     out.push(samples[samples.len() - 1]);
     out
+}
+
+#[test]
+fn compares_interior_points_with_a_direct_reference_and_keeps_endpoints() {
+    let samples = [
+        sample(0, 1.0),
+        sample(3, 4.0),
+        sample(5, 2.0),
+        sample(9, 8.0),
+        sample(11, 3.0),
+        sample(16, 7.0),
+        sample(18, 0.0),
+        sample(22, 5.0),
+        sample(27, 6.0),
+        sample(30, 2.0),
+    ];
+    let downsampled = downsample(&samples, 5).expect("downsample");
+    assert_eq!(downsampled, reference(&samples, 5));
+    assert_eq!(downsampled[0], samples[0]);
+    assert_eq!(
+        downsampled[downsampled.len() - 1],
+        samples[samples.len() - 1]
+    );
+    assert_eq!(samples[0], sample(0, 1.0));
+    assert_eq!(samples[9], sample(30, 2.0));
 }
