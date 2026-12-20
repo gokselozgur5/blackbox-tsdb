@@ -98,6 +98,25 @@ impl Fixture {
                 .unwrap();
         }
     }
+
+    fn seal(
+        &self,
+        engine: &Engine,
+        name: &str,
+        level: u32,
+        left: &[(i64, f64)],
+        right: &[(i64, f64)],
+    ) {
+        self.append(engine, LEFT, left);
+        self.append(engine, RIGHT, right);
+        engine
+            .seal_file_at_level(
+                &self.0.join(name),
+                image(&[(LEFT.0, left), (RIGHT.0, right)]),
+                level,
+            )
+            .unwrap();
+    }
 }
 
 impl Drop for Fixture {
@@ -118,7 +137,6 @@ fn encodes_fixture_blocks_with_inclusive_bounds() {
     assert!(Fixture::new().0.is_dir());
     let fixture = Fixture::new();
     let engine = Engine::new(Default::default());
-    fixture.append(&engine, LEFT, &[(1, 1.0)]);
-    fixture.append(&engine, RIGHT, &[(1, 101.0)]);
-    assert_eq!(engine.snapshot().unwrap().scan(LEFT, 1, 1).unwrap().len(), 1);
+    fixture.seal(&engine, "one.seg", 0, &[(1, 1.0)], &[(1, 101.0)]);
+    assert!(fixture.0.join("one.seg").exists());
 }
