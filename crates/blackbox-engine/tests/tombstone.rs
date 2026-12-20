@@ -4,13 +4,13 @@ use blackbox_segment::{
     directory::DirectoryEntry,
 };
 use blackbox_wal::{crc32c, LockedWal, Sample, SeriesId, WalAppender, WalHeader};
-
-const SERIES: SeriesId = SeriesId(3);
 use std::{
     fs,
     path::PathBuf,
     sync::atomic::{AtomicU64, Ordering},
 };
+
+const SERIES: SeriesId = SeriesId(3);
 
 fn encode_entry(block: &[(i64, f64)], offset: u32) -> (DirectoryEntry, Vec<u8>) {
     let series_id = BlockSeries(3);
