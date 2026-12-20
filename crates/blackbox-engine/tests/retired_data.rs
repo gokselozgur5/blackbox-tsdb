@@ -226,6 +226,18 @@ fn seed(fixture: &Fixture, engine: &Engine, originals: &mut Originals) -> Stream
     stream
 }
 
+fn remove(engine: &Engine, stream: &mut Stream, start: i64, end: i64) {
+    engine.delete_range(start, end).unwrap();
+    stream.deletions.push((start, end));
+}
+
+fn apply_ranges(engine: &Engine, stream: &mut Stream) {
+    remove(engine, stream, 2, 3);
+    remove(engine, stream, 2, 2);
+    remove(engine, stream, 5, 5);
+    remove(engine, stream, 6, 6);
+}
+
 fn replay(snapshot: &Snapshot, series: SeriesId) -> Vec<(i64, u64)> {
     snapshot
         .scan(series, i64::MIN, i64::MAX)
@@ -311,4 +323,16 @@ fn encodes_fixture_blocks_with_inclusive_bounds() {
     let stream = seed(&fixture, &engine, &mut originals);
     check_scan("seed", &engine, &stream, LEFT);
     check_scan("seed", &engine, &stream, RIGHT);
+}
+
+#[test]
+fn applies_partial_contained_and_adjacent_deletion_ranges() {
+    let fixture = Fixture::new();
+    let engine = Engine::new(Default::default());
+    let mut originals = Originals(Vec::new());
+    let mut stream = seed(&fixture, &engine, &mut originals);
+    apply_ranges(&engine, &mut stream);
+    originals.check("delete");
+    check_scan("delete", &engine, &stream, LEFT);
+    check_scan("delete", &engine, &stream, RIGHT);
 }
