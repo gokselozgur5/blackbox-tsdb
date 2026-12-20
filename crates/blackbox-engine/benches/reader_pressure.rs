@@ -115,6 +115,17 @@ impl Fixture {
     }
 }
 
+fn report_header() {
+    let target = format!("{}-{}", std::env::consts::ARCH, std::env::consts::OS);
+    let build_flags = if cfg!(debug_assertions) {
+        "debug"
+    } else {
+        "release"
+    };
+    println!("target: {target}");
+    println!("build_flags: {build_flags}");
+}
+
 #[test]
 fn reports_target_and_build_flags() {
     let (entry, encoded) = encode_entry(&[(1, 1.0)], 32);
@@ -127,4 +138,5 @@ fn reports_target_and_build_flags() {
     fixture.append(&engine, &[(1, 1.0), (2, 2.0), (3, 3.0)]);
     fixture.seal(&engine, "one.seg", &[(1, 1.0), (2, 2.0), (3, 3.0)]);
     assert!(fixture.0.join("one.seg").is_file());
+    report_header();
 }
