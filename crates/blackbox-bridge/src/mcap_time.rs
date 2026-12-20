@@ -3,6 +3,7 @@
 use crate::mcapin::McapInError;
 use crate::mcapout::McapOutError;
 use blackbox_wal::{ChannelKey, SeriesId};
+use std::collections::HashMap;
 
 /// Clock domain stored in `Sample.t_ns` after MCAP import.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -165,4 +166,46 @@ fn unpack_chunk(body: &[u8]) -> Result<&[u8], McapInError> {
         return Err(McapInError::Malformed);
     }
     Ok(records)
+}
+
+fn read_record<'a>(cur: &mut Cursor<'a>) -> Result<(u8, &'a [u8]), McapInError> {
+    let opcode = cur.take(1).map_err(|_| McapInError::Truncated)?[0];
+    let len = cur.u64()? as usize;
+    let body = if opcode == 0x06 {
+        cur.take(len).map_err(|_| McapInError::TruncatedChunk)?
+    } else {
+        cur.take(len)?
+    };
+    Ok((opcode, body))
+}
+
+fn walk_clocks(
+    bytes: &[u8],
+    channels: &mut HashMap<u16, ChannelKey>,
+    clocks: &mut Vec<PendingClock>,
+) -> Result<(), McapInError> {
+    let mut cur = Cursor { bytes, pos: 0 };
+    while cur.remaining() > 0 {
+        let (opcode, body) = read_record(&mut cur)?;
+        match opcode {
+            0x03 => {
+                let mut schema = Cursor {
+                    bytes: body,
+                    pos: 0,
+                };
+                let _id = schema.u16()?;
+                let _name = schema.string()?;
+                let _encoding = schema.string()?;
+                schema.skip_bytes32()?;
+            }
+            0x04 => {
+                let (id, key) = parse_channel_key(body)?;
+                channels.insert(id, key);
+            }
+            0x05 => clocks.push(parse_pending_clock(body)?),
+            0x06 => walk_clocks(unpack_chunk(body)?, channels, clocks)?,
+            _ => {}
+        }
+    }
+    Ok(())
 }
