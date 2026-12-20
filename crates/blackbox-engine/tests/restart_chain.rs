@@ -47,10 +47,18 @@ fn recover(path: &Path) -> Vec<u8> {
 struct InterruptedWal {
     inner: LockedWal,
     fail_truncate: bool,
+    fail_sync: bool,
+    fail_read: Option<usize>,
+    reads: usize,
+    synced: bool,
 }
 
 impl RepairIo for InterruptedWal {
     fn read_snapshot(&mut self) -> io::Result<Vec<u8>> {
+        self.reads += 1;
+        if self.fail_read == Some(self.reads) {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
         self.inner.read_snapshot()
     }
     fn truncate(&mut self, len: u64) -> io::Result<()> {
@@ -60,17 +68,25 @@ impl RepairIo for InterruptedWal {
         self.inner.truncate(len)
     }
     fn sync(&mut self) -> io::Result<()> {
-        if self.fail_truncate {
-            return self.inner.sync();
+        if self.fail_sync {
+            return Err(io::ErrorKind::Interrupted.into());
         }
-        Err(io::ErrorKind::Interrupted.into())
+        self.inner.sync()?;
+        self.synced = true;
+        Ok(())
     }
     fn repair_sync_required(&self) -> bool {
         self.inner.repair_sync_required()
     }
 }
 
-fn interrupt_sync(path: &Path, original: &[u8], fail_truncate: bool) {
+fn interrupt_repair(
+    path: &Path,
+    original: &[u8],
+    fail_truncate: bool,
+    fail_sync: bool,
+    fail_read: Option<usize>,
+) {
     let file = OpenOptions::new()
         .read(true)
         .write(true)
@@ -79,10 +95,17 @@ fn interrupt_sync(path: &Path, original: &[u8], fail_truncate: bool) {
     let mut wal = InterruptedWal {
         inner: LockedWal::lock(file).unwrap(),
         fail_truncate,
+        fail_sync,
+        fail_read,
+        reads: 0,
+        synced: false,
     };
-    assert!(plan_repair(&mut wal).unwrap().apply().is_err());
+    assert!(plan_repair(&mut wal).and_then(|plan| plan.apply()).is_err());
+    let synced = wal.synced;
     drop(wal);
-    fs::write(path, original).unwrap();
+    if !synced {
+        fs::write(path, original).unwrap();
+    }
 }
 
 struct Fixture(PathBuf);
@@ -151,13 +174,19 @@ fn uninterrupted_recovery_keeps_confirmed_samples() {
 }
 
 #[test]
-fn first_restart_stops_before_repair_sync_then_reopens() {
-    for fail_truncate in [true, false] {
+fn first_restart_stops_at_each_durable_boundary_then_reopens() {
+    let cuts = [
+        (false, false, Some(2)),
+        (true, false, None),
+        (false, true, None),
+        (false, false, Some(3)),
+    ];
+    for (fail_truncate, fail_sync, fail_read) in cuts {
         let fixture = Fixture::new();
         let path = fixture.0.join("tail.wal");
         let original = original_image();
         fs::write(&path, &original).unwrap();
-        interrupt_sync(&path, &original, fail_truncate);
+        interrupt_repair(&path, &original, fail_truncate, fail_sync, fail_read);
         assert_eq!(recover(&path), confirmed_prefix());
     }
 }
