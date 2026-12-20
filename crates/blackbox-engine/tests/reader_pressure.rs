@@ -207,7 +207,9 @@ fn reports_active_and_pinned_bytes_and_plateaus_after_release() {
         let older = engine.snapshot().unwrap();
         fixture.append(&engine, &samples[2..]);
         let newer = engine.snapshot().unwrap();
-        let pinned = observer.reserved_buffer_bytes() - active;
+        let reserved_live = observer.reserved_buffer_bytes();
+        assert_eq!(reserved_live, 2 * GENERATION_BYTES);
+        let pinned = reserved_live - active;
         assert_eq!(pinned, GENERATION_BYTES);
         drop(older);
         fixture.seal(&engine, &format!("gen{cycle}.seg"), &samples);
