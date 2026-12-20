@@ -249,3 +249,36 @@ fn unrestricted_publication_matches_the_independent_history() {
     seal(&mut FileSeal::new(destination.clone()), IMAGE, || ()).unwrap();
     assert_history(&read_segment(&destination));
 }
+
+#[test]
+fn retry_after_freeing_space_publishes_one_valid_segment() {
+    for limit in [40, 80, 108] {
+        let fixture = Fixture::new();
+        let wal = fixture.0.join("head.wal");
+        let destination = fixture.0.join("7.seg");
+        acknowledge(&wal);
+        let original = fs::read(&wal).unwrap();
+        let mut storage = ExhaustingSeal {
+            inner: FileSeal::new(destination.clone()),
+            staging: destination.with_extension("seg.tmp"),
+            writer: None,
+            limit,
+        };
+        assert!(matches!(
+            seal(&mut storage, IMAGE, || panic!("retired while full")),
+            Err(SealError::Write(_))
+        ));
+        assert_bytes("wal", &fs::read(&wal).unwrap(), &original);
+
+        seal(&mut FileSeal::new(destination.clone()), IMAGE, || ()).unwrap();
+        let published: Vec<_> = fs::read_dir(&fixture.0)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("seg"))
+            .collect();
+        assert_eq!(published, [destination.clone()]);
+        assert_bytes("segment", &fs::read(&destination).unwrap(), IMAGE);
+        assert_history(&read_segment(&destination));
+        assert_bytes("wal", &fs::read(&wal).unwrap(), &original);
+    }
+}
