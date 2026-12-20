@@ -128,16 +128,30 @@ fn measure(index: &TagIndex, preds: &[TagPredicate]) -> [u128; 5] {
 #[test]
 fn records_mixed_cardinality_latency_distributions() {
     let (index, _) = catalog();
-    let low = [TagPredicate::Equal {
-        key: "site".into(),
-        value: "a".into(),
-    }];
-    let [min, p50, p90, p99, max] = measure(&index, &low);
+    let compiler = std::process::Command::new(option_env!("RUSTC").unwrap_or("rustc"))
+        .arg("--version")
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+        .unwrap_or_else(|| "unavailable".to_owned());
+    let cases: [(&str, Vec<TagPredicate>); 1] = [(
+        "low",
+        vec![TagPredicate::Equal {
+            key: "site".into(),
+            value: "a".into(),
+        }],
+    )];
+    println!("compiler={compiler}");
     println!(
         "target={}-{} warmup={WARMUP} samples={SAMPLES} series={SERIES} seed={SEED}",
         std::env::consts::ARCH,
         std::env::consts::OS
     );
-    println!("low min={min} p50={p50} p90={p90} p99={p99} max={max} ns");
-    assert!(min <= p50 && p50 <= p90 && p90 <= p99 && p99 <= max);
+    println!("workload=mixed-cardinality site=4 rack=64 device=unique axis=3");
+    for (name, preds) in cases {
+        let [min, p50, p90, p99, max] = measure(&index, &preds);
+        println!("{name} min={min} p50={p50} p90={p90} p99={p99} max={max} ns");
+        assert!(min <= p50 && p50 <= p90 && p90 <= p99 && p99 <= max);
+    }
 }
