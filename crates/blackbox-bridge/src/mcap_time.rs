@@ -1,11 +1,12 @@
 //! Distinct MCAP recording and source timestamps.
 
 use crate::mcapin::{import_mcap, McapInError};
-use crate::mcapout::McapOutError;
+use crate::mcapout::{export_mcap, McapChannel, McapOutError};
 use blackbox_engine::engine::Engine;
+use blackbox_engine::snapshot::Snapshot;
 use blackbox_wal::{AppendIo, ChannelKey, SeriesCatalog, SeriesId, WalAppender};
-use std::collections::HashMap;
-use std::io::Read;
+use std::collections::{HashMap, VecDeque};
+use std::io::{Read, Write};
 
 /// Clock domain stored in `Sample.t_ns` after MCAP import.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -302,4 +303,17 @@ where
     let (channels, pending) = read_pending(&bytes).map_err(McapTimeError::Import)?;
     let n = import_mcap(bytes.as_slice(), catalog, engine, wal).map_err(McapTimeError::Import)?;
     Ok((n, bind_clocks(&channels, pending, catalog)?))
+}
+
+fn clock_queues(
+    clocks: &[MessageClock],
+) -> HashMap<(SeriesId, u64), VecDeque<u64>> {
+    let mut queues = HashMap::new();
+    for clock in clocks {
+        queues
+            .entry((clock.series, clock.log_time))
+            .or_insert_with(VecDeque::new)
+            .push_back(clock.publish_time);
+    }
+    queues
 }
