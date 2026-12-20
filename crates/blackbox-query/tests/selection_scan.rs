@@ -1,3 +1,4 @@
+use blackbox_query::selection_scan::scan_selection;
 use blackbox_segment::blocks::{encode_block, Sample, SeriesId};
 use blackbox_segment::directory::DirectoryEntry;
 
@@ -47,4 +48,19 @@ fn image(blocks: &[(u32, &[i64])]) -> Vec<u8> {
 #[test]
 fn sealed_fixture_has_segment_magic() {
     assert_eq!(&image(&[(1, &[1, 2]), (2, &[3, 4])])[..4], b"BSEG");
+}
+
+#[test]
+fn visits_matching_series_across_sealed_segments() {
+    let first = image(&[(1, &[1, 2]), (2, &[1, 2])]);
+    let second = image(&[(1, &[3, 4]), (3, &[3, 4])]);
+    let rows = scan_selection(&[&first, &second], &[SeriesId(1)], 2, 3)
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    let times: Vec<_> = rows
+        .iter()
+        .map(|(series, sample)| (series.0, sample.t_ns))
+        .collect();
+    assert_eq!(times, vec![(1, 2), (1, 3)]);
 }
