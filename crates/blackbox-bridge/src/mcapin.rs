@@ -148,3 +148,42 @@ fn parse_message(body: &[u8]) -> Result<Message, McapInError> {
         data: body[cur.pos..].to_vec(),
     })
 }
+
+fn crc32_ieee(bytes: &[u8]) -> u32 {
+    let mut crc = 0xffff_ffffu32;
+    for &byte in bytes {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            crc = if crc & 1 == 1 {
+                (crc >> 1) ^ 0xedb8_8320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    !crc
+}
+
+fn unpack_chunk(body: &[u8]) -> Result<&[u8], McapInError> {
+    let mut cur = Cursor {
+        bytes: body,
+        pos: 0,
+    };
+    let _start = cur.u64().map_err(|_| McapInError::TruncatedChunk)?;
+    let _end = cur.u64().map_err(|_| McapInError::TruncatedChunk)?;
+    let uncompressed = cur.u64().map_err(|_| McapInError::TruncatedChunk)?;
+    let crc = cur.u32().map_err(|_| McapInError::TruncatedChunk)?;
+    let compression = cur.string().map_err(|_| McapInError::TruncatedChunk)?;
+    if !compression.is_empty() {
+        return Err(McapInError::UnsupportedCompression);
+    }
+    let n = cur.u64().map_err(|_| McapInError::TruncatedChunk)? as usize;
+    let records = cur.take(n).map_err(|_| McapInError::TruncatedChunk)?;
+    if records.len() as u64 != uncompressed {
+        return Err(McapInError::TruncatedChunk);
+    }
+    if crc != 0 && crc32_ieee(records) != crc {
+        return Err(McapInError::Malformed);
+    }
+    Ok(records)
+}
