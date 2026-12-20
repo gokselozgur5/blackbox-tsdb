@@ -1,6 +1,7 @@
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 
 mod frame;
+mod hangup;
 mod queue;
 mod reader;
 mod segview;
