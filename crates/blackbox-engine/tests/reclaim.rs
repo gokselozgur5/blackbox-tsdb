@@ -2,11 +2,12 @@ use blackbox_engine::engine::Engine;
 use blackbox_segment::{
     blocks::{encode_block, Sample as BlockSample, SeriesId as BlockSeries},
     directory::DirectoryEntry,
+    views::IndexedSegmentView,
 };
 use blackbox_wal::{crc32c, LockedWal, Sample, SeriesId, WalAppender, WalHeader};
 use std::{
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
 
@@ -113,4 +114,26 @@ impl Fixture {
             .seal_file_at_level(&self.0.join(name), image(&[samples]), level)
             .unwrap();
     }
+}
+
+fn read_file(path: &Path) -> Vec<(i64, u64)> {
+    let bytes = fs::read(path).unwrap();
+    IndexedSegmentView::open(&bytes)
+        .unwrap()
+        .scan_series(BlockSeries(SERIES_ID), i64::MIN, i64::MAX)
+        .unwrap()
+        .map(|sample| {
+            let sample = sample.unwrap();
+            (sample.t_ns, sample.value.to_bits())
+        })
+        .collect()
+}
+
+fn replay(snapshot: &blackbox_engine::snapshot::Snapshot) -> Vec<(i64, u64)> {
+    snapshot
+        .scan(SERIES, i64::MIN, i64::MAX)
+        .unwrap()
+        .into_iter()
+        .map(|sample| (sample.t_ns, sample.value.to_bits()))
+        .collect()
 }
