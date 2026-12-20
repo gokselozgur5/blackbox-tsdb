@@ -140,3 +140,35 @@ fn every_split_recovers_the_same_logical_records() {
         }
     }
 }
+
+const UNMATCHED: &str = concat!(
+    "channel,t_ns,value\r\n",
+    "plain,2,-0.0\r\n",
+    "\"plain,3,1.0",
+);
+
+fn unmatched_quote_row(input: &str) -> usize {
+    let offset = input.rfind('"').expect("unmatched quote");
+    input.as_bytes()[..offset]
+        .iter()
+        .filter(|byte| **byte == b'\n')
+        .count()
+        + 1
+}
+
+#[test]
+fn unmatched_quote_reports_physical_source() {
+    let data = UNMATCHED.as_bytes();
+    let row = unmatched_quote_row(UNMATCHED);
+    let want = vec![(2, 2, (-0.0f64).to_bits())];
+    for split in 0..=data.len() {
+        let (engine, result) = import_split(data, split);
+        let got = recovered(&engine);
+        if result != Err(CsvInError::Malformed { row }) || got != want {
+            panic!(
+                "smallest failing split {split} of {}: result {result:?} recovered {got:?} expected row {row} prefix {want:?}",
+                data.len()
+            );
+        }
+    }
+}
