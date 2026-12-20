@@ -1,19 +1,20 @@
+use blackbox_engine::engine::Engine;
 use blackbox_segment::{
     blocks::{encode_block, Sample as BlockSample, SeriesId as BlockSeries},
     directory::DirectoryEntry,
     footer::SegmentView,
 };
-use blackbox_wal::crc32c;
+use blackbox_wal::{crc32c, LockedWal, Sample, SeriesId, WalAppender, WalHeader};
 use std::{
     fs,
     path::PathBuf,
     sync::atomic::{AtomicU64, Ordering},
 };
 
-const SERIES: u32 = 3;
+const SERIES: SeriesId = SeriesId(3);
 
 fn encode_entry(block: &[(i64, f64)], offset: u32) -> (DirectoryEntry, Vec<u8>) {
-    let series_id = BlockSeries(SERIES);
+    let series_id = BlockSeries(SERIES.0);
     let samples: Vec<_> = block
         .iter()
         .map(|&(t_ns, value)| BlockSample { t_ns, value })
@@ -78,10 +79,48 @@ impl Drop for Fixture {
     }
 }
 
+impl Fixture {
+    fn append(&self, engine: &Engine, values: &[(i64, f64)]) {
+        let path = self.0.join("head.wal");
+        if !path.exists() {
+            fs::write(
+                &path,
+                WalHeader {
+                    flags: 0,
+                    created_ns: 0,
+                }
+                .encode(),
+            )
+            .unwrap();
+        }
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)
+            .unwrap();
+        let mut backend = LockedWal::lock(file).unwrap();
+        let mut wal = WalAppender::open(&mut backend).unwrap();
+        for &(t_ns, value) in values {
+            engine
+                .append(&mut wal, SERIES, Sample { t_ns, value })
+                .unwrap();
+        }
+    }
+
+    fn seal(&self, engine: &Engine, name: &str, level: u32, samples: &[(i64, f64)]) {
+        self.append(engine, samples);
+        engine
+            .seal_file_at_level(&self.0.join(name), image(&[samples]), level)
+            .unwrap();
+    }
+}
+
 #[test]
 fn encodes_revalidate_fixture_blocks() {
     let bytes = image(&[&[(2, 1.0), (2, 3.0)]]);
     assert!(SegmentView::open(&bytes).is_ok());
     let fixture = Fixture::new();
-    assert!(fixture.0.is_dir());
+    let engine = Engine::new(Default::default());
+    fixture.seal(&engine, "one.seg", 0, &[(2, 1.0)]);
+    assert!(fixture.0.join("one.seg").is_file());
 }
