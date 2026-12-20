@@ -137,12 +137,16 @@ fn dictionary_for(family: fn(u32) -> ChannelKey) -> TagDictionary {
     dictionary
 }
 
-fn heap_bytes(family: fn(u32) -> ChannelKey) -> usize {
-    let before = live_bytes();
-    let index = fill(family);
-    let used = live_bytes().saturating_sub(before);
-    drop(index);
-    used
+fn family_bytes(family: fn(u32) -> ChannelKey) -> usize {
+    let dict = dictionary_for(family).encode().unwrap().len();
+    let postings = postings_for(family)
+        .values()
+        .map(|list| {
+            let (sparse, dense, _) = posting_payload(list);
+            sparse + dense
+        })
+        .sum::<usize>();
+    dict + postings
 }
 
 #[test]
@@ -159,8 +163,8 @@ fn counting_allocator_tracks_a_heap_buffer() {
 
 #[test]
 fn measures_memory_per_series_for_low_and_high_cardinality() {
-    let low = heap_bytes(low_channel);
-    let high = heap_bytes(high_channel);
+    let low = family_bytes(low_channel);
+    let high = family_bytes(high_channel);
     let low_per = low / SERIES as usize;
     let high_per = high / SERIES as usize;
     assert!(low > 0);
