@@ -397,3 +397,12 @@ where
     }
     Ok(recording.messages.len())
 }
+
+pub(crate) struct InspectedChannel {
+    pub channel_id: u16,
+    pub schema_id: u16,
+    pub schema_name: String,
+    pub schema_encoding: String,
+    pub schema_data: Vec<u8>,
+    pub key: ChannelKey,
+}
