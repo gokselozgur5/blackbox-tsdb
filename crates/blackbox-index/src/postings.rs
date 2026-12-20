@@ -87,11 +87,19 @@ impl PostingList {
 
     /// Iterates over identifiers in ascending order.
     pub fn iter(&self) -> impl Iterator<Item = SeriesId> + '_ {
-        self.containers.iter().flat_map(|(&high, container)| {
+        self.seek(SeriesId(0))
+    }
+
+    /// Iterates identifiers greater than or equal to `start`.
+    pub fn seek(&self, start: SeriesId) -> impl Iterator<Item = SeriesId> + '_ {
+        let high = (start.0 >> 16) as u16;
+        let low = start.0 as u16;
+        self.containers.range(high..).flat_map(move |(&key, container)| {
             record_container_read();
+            let from = if key == high { low } else { 0 };
             container
-                .iter()
-                .map(move |low| SeriesId((u32::from(high) << 16) | u32::from(low)))
+                .iter_from(from)
+                .map(move |member| SeriesId((u32::from(key) << 16) | u32::from(member)))
         })
     }
 }
