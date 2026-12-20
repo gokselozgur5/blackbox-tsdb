@@ -35,3 +35,40 @@ pub enum CsvInError {
     UnknownChannel { row: usize },
     Write { row: usize },
 }
+
+fn parse_records(input: &str) -> Result<Vec<Vec<String>>, CsvInError> {
+    let mut records = Vec::new();
+    let mut fields = Vec::new();
+    let mut field = String::new();
+    let mut chars = input.chars().peekable();
+    let mut quoted = false;
+    let mut row = 1usize;
+    while let Some(ch) = chars.next() {
+        match (quoted, ch) {
+            (true, '"') if chars.peek() == Some(&'"') => {
+                chars.next();
+                field.push('"');
+            }
+            (true, '"') => quoted = false,
+            (true, other) => field.push(other),
+            (false, '"') if field.is_empty() => quoted = true,
+            (false, ',') => fields.push(std::mem::take(&mut field)),
+            (false, '\n') => {
+                fields.push(std::mem::take(&mut field));
+                records.push(std::mem::take(&mut fields));
+                row += 1;
+            }
+            (false, '\r') if chars.peek() == Some(&'\n') => {}
+            (false, '"') => return Err(CsvInError::Malformed { row }),
+            (false, other) => field.push(other),
+        }
+    }
+    if quoted {
+        return Err(CsvInError::Malformed { row });
+    }
+    if !field.is_empty() || !fields.is_empty() {
+        fields.push(field);
+        records.push(fields);
+    }
+    Ok(records)
+}
