@@ -224,6 +224,42 @@ impl IngestServer {
     pub fn wait_for_staging_at_most(&self, target: usize) {
         self.staging.wait_until_at_most(target);
     }
+
+    pub fn pause_sync(&self) {
+        self.sync.pause();
+    }
+
+    pub fn resume_sync(&self) {
+        self.sync.resume();
+    }
+
+    pub fn fail_next_sync(&self) {
+        self.sync.fail_next();
+    }
+
+    pub fn accepted_seq(&self) -> u64 {
+        self.store.lock().expect("ingest store").accepted_seq()
+    }
+
+    pub fn confirmed_seq(&self) -> u64 {
+        self.store.lock().expect("ingest store").confirmed_seq()
+    }
+
+    pub fn sync_failed(&self) -> bool {
+        self.store.lock().expect("ingest store").sync_failed()
+    }
+
+    pub fn wait_for_accepted(&self, target: u64) {
+        while self.accepted_seq() < target {
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    pub fn wait_for_sync_failure(&self) {
+        while !self.sync_failed() {
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
 }
 
 fn spawn_worker(
