@@ -70,6 +70,26 @@ impl Snapshot {
     pub fn deletion_ranges(&self) -> Vec<crate::tombstone::TimeRange> {
         self.tombstones.iter().map(|marker| marker.range).collect()
     }
+
+    pub(crate) fn overlaps_live_data(
+        &self,
+        range: crate::tombstone::TimeRange,
+    ) -> Result<bool, SegmentError> {
+        if self.head.has_timestamp_in(range.start_ns, range.end_ns) {
+            return Ok(true);
+        }
+        for segment in self.sealed.iter() {
+            let samples = crate::rewrite::read_samples(&segment.image)?;
+            if samples
+                .values()
+                .flatten()
+                .any(|(t_ns, _)| range.contains(*t_ns))
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
 }
 
 /// A snapshot range could not be read.
