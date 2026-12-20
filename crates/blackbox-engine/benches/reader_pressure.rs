@@ -3,6 +3,11 @@ use blackbox_segment::{
     directory::DirectoryEntry,
 };
 use blackbox_wal::crc32c;
+use std::{
+    fs,
+    path::PathBuf,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 const SERIES_ID: u32 = 3;
 
@@ -51,10 +56,32 @@ fn image(blocks: &[&[(i64, f64)]]) -> Vec<u8> {
     bytes
 }
 
+struct Fixture(PathBuf);
+
+impl Fixture {
+    fn new() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "blackbox-reader-pressure-bench-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed),
+        ));
+        fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
 #[test]
 fn reports_target_and_build_flags() {
     let (entry, encoded) = encode_entry(&[(1, 1.0)], 32);
     assert_eq!(entry.offset, 32);
     assert_eq!(entry.len, encoded.len() as u32);
     assert!(image(&[&[(1, 1.0)]]).starts_with(b"BSEG"));
+    assert!(Fixture::new().0.is_dir());
 }
