@@ -86,6 +86,16 @@ fn fresh_destination(
     Ok(())
 }
 
+fn discard_unpublished(path: &std::path::Path) -> Result<(), Error> {
+    use crate::seal::SealError;
+
+    for candidate in [path.to_path_buf(), path.with_extension("seg.tmp")] {
+        crate::retire::unlink_file(&candidate)
+            .map_err(|error| Error::Storage(SealError::Inspect(error)))?;
+    }
+    Ok(())
+}
+
 fn replace_segments(
     mut snapshot: Snapshot,
     slot: usize,
@@ -155,7 +165,14 @@ impl super::Engine {
             storage_path: None,
         });
         let (next, retired) = replace_segments(current, slot, selected, Arc::clone(&output));
+        drop(pending);
         seal(storage, &output.image, || ()).map_err(Error::Storage)?;
+        let mut pending = self.writer.lock().map_err(|_| Error::Poisoned)?;
+        let live = self.snapshot().map_err(|_| Error::Poisoned)?;
+        if !Arc::ptr_eq(&basis.sealed, &live.sealed) {
+            discard_unpublished(output.path.as_deref().unwrap())?;
+            return Err(Error::StaleSnapshot);
+        }
         *self.state.lock().map_err(|_| Error::Poisoned)? = next;
         pending.extend(retired);
         Ok(())
