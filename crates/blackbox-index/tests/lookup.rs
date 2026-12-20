@@ -1,4 +1,4 @@
-use blackbox_index::TagIndex;
+use blackbox_index::{TagIndex, TagPredicate};
 use blackbox_wal::{ChannelKey, SeriesId};
 
 const SERIES: u32 = 100_000;
@@ -38,9 +38,44 @@ fn catalog() -> (TagIndex, Vec<(SeriesId, ChannelKey)>) {
     (index, rows)
 }
 
+fn scan(rows: &[(SeriesId, ChannelKey)], preds: &[TagPredicate]) -> Vec<SeriesId> {
+    rows.iter()
+        .filter(|(_, ch)| {
+            preds.iter().all(|pred| {
+                ch.tags().iter().any(|(key, value)| match pred {
+                    TagPredicate::Equal {
+                        key: want_key,
+                        value: want,
+                    } => key == want_key && value == want,
+                    TagPredicate::AnyOf {
+                        key: want_key,
+                        values,
+                    } => key == want_key && values.iter().any(|want| want == value),
+                })
+            })
+        })
+        .map(|(id, _)| *id)
+        .collect()
+}
+
 #[test]
 fn seeded_catalog_indexes_one_hundred_thousand_series() {
     let (index, rows) = catalog();
     assert_eq!(rows.len(), SERIES as usize);
     assert_eq!(index.select(&[]).len(), SERIES as usize);
+}
+
+#[test]
+fn mixed_cardinality_lookup_matches_a_full_scan() {
+    let (index, rows) = catalog();
+    let low = [TagPredicate::Equal {
+        key: "site".into(),
+        value: "a".into(),
+    }];
+    let high = [TagPredicate::Equal {
+        key: "device".into(),
+        value: "d123".into(),
+    }];
+    assert_eq!(index.select(&low), scan(&rows, &low));
+    assert_eq!(index.select(&high), scan(&rows, &high));
 }
