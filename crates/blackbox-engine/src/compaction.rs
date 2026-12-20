@@ -29,6 +29,29 @@ impl fmt::Display for CompactionError<'_> {
 
 impl std::error::Error for CompactionError<'_> {}
 
+/// Outcome of planning a rewrite under an explicit output budget.
+#[derive(Debug, PartialEq, Eq)]
+pub enum OutputCompaction<'a> {
+    Rewrite(CompactionPlan<'a>),
+    Deferred(CompactionDeferral),
+}
+
+/// Why a compaction rewrite was not started.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CompactionDeferral {
+    OutputBudget,
+    NoCandidate,
+}
+
+impl fmt::Display for CompactionDeferral {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::OutputBudget => f.write_str("replacement exceeds the output budget"),
+            Self::NoCandidate => f.write_str("no complete overlapping group is available"),
+        }
+    }
+}
+
 /// Choose the earliest complete overlapping group that fits the input byte limit.
 ///
 /// The caller supplies a consistent inventory of published files, including
