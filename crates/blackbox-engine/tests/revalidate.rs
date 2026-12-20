@@ -301,3 +301,15 @@ fn keeps_the_newer_manifest_and_removes_unpublished_output() {
     assert_eq!(names, ["z.seg", "a.seg", "new.seg"]);
     assert_eq!(replay(&live).last().copied(), Some((3, 5.0f64.to_bits())));
 }
+
+#[test]
+fn keeps_an_append_visible_after_compaction_output() {
+    let fixture = Fixture::new();
+    let engine = fixture.overlapping();
+    let destination = fixture.0.join("compacted.seg");
+    let _ = compact_while_appending(&fixture, &engine, destination);
+    let live = engine.snapshot().unwrap();
+    assert!(replay(&live)
+        .iter()
+        .any(|&(t_ns, bits)| t_ns == 3 && bits == 5.0f64.to_bits()));
+}
