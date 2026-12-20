@@ -1,6 +1,8 @@
 //! Bounded length-prefixed telemetry batch decoder.
 
-use blackbox_wal::{Sample, SeriesId};
+use blackbox_engine::engine::Engine;
+use blackbox_wal::{AppendIo, Sample, SeriesId, WalAppender};
+use std::io::Read;
 
 /// Bytes in the little-endian length prefix.
 pub const FRAME_PREFIX_LEN: usize = 4;
@@ -103,4 +105,31 @@ pub fn decode_batch(payload: &[u8]) -> Result<Vec<FramedSample>, FrameError> {
         })?);
     }
     Ok(samples)
+}
+
+/// Decode framed batches from `input` and write each sample through the engine.
+///
+/// Complete samples stay durable when a later length or truncation error stops
+/// the stream.
+pub fn ingest_framed<R: Read, B: AppendIo + ?Sized>(
+    mut input: R,
+    engine: &Engine,
+    wal: &mut WalAppender<'_, B>,
+) -> Result<usize, FrameError> {
+    let mut decoder = FrameDecoder::new();
+    let mut accepted = 0usize;
+    let mut chunk = [0u8; 7];
+    loop {
+        let n = input.read(&mut chunk).map_err(|_| FrameError::Io)?;
+        if n == 0 {
+            decoder.finish()?;
+            return Ok(accepted);
+        }
+        for sample in decoder.push(&chunk[..n])? {
+            engine
+                .append(wal, sample.series, sample.sample)
+                .map_err(|_| FrameError::Write)?;
+            accepted += 1;
+        }
+    }
 }
