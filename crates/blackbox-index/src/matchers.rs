@@ -205,12 +205,17 @@ fn contains(
     value: &str,
     id: SeriesId,
 ) -> bool {
-    let (Some(&key), Some(&value)) = (ids.get(key), ids.get(value)) else {
-        return false;
-    };
-    postings
-        .get(&(key, value))
-        .is_some_and(|list| list.contains(id))
+    posting_list(postings, ids, key, value).is_some_and(|list| list.contains(id))
+}
+
+fn posting_list<'a>(
+    postings: &'a BTreeMap<(StringId, StringId), PostingList>,
+    ids: &HashMap<String, StringId>,
+    key: &str,
+    value: &str,
+) -> Option<&'a PostingList> {
+    let (&key, &value) = (ids.get(key)?, ids.get(value)?);
+    postings.get(&(key, value))
 }
 
 fn list_len(
@@ -219,11 +224,7 @@ fn list_len(
     key: &str,
     value: &str,
 ) -> usize {
-    let (Some(&key), Some(&value)) = (ids.get(key), ids.get(value)) else {
-        return 0;
-    };
-    postings
-        .get(&(key, value))
+    posting_list(postings, ids, key, value)
         .map(PostingList::len)
         .unwrap_or(0)
 }
@@ -251,11 +252,7 @@ fn ids_for(
     key: &str,
     value: &str,
 ) -> BTreeSet<SeriesId> {
-    let (Some(&key), Some(&value)) = (ids.get(key), ids.get(value)) else {
-        return BTreeSet::new();
-    };
-    postings
-        .get(&(key, value))
+    posting_list(postings, ids, key, value)
         .map(|list| list.iter().collect())
         .unwrap_or_default()
 }
