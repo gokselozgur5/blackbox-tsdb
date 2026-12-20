@@ -20,6 +20,7 @@ pub(crate) struct PublishedSegment {
 pub struct Snapshot {
     pub(crate) head: Arc<Head>,
     pub(crate) sealed: Arc<Vec<Arc<PublishedSegment>>>,
+    pub(crate) tombstones: Arc<Vec<crate::tombstone::Marker>>,
 }
 
 impl Snapshot {
@@ -47,14 +48,27 @@ impl Snapshot {
                 .map_err(ScanError::Range)?;
             for sample in samples {
                 let sample = sample.map_err(ScanError::Segment)?;
+                if crate::tombstone::covers(&self.tombstones, sample.t_ns) {
+                    continue;
+                }
                 result.push(Sample {
                     t_ns: sample.t_ns,
                     value: sample.value,
                 });
             }
         }
-        result.extend_from_slice(&head[start..end]);
+        result.extend(
+            head[start..end]
+                .iter()
+                .copied()
+                .filter(|sample| !crate::tombstone::covers(&self.tombstones, sample.t_ns)),
+        );
         Ok(result)
+    }
+
+    /// Deletion ranges visible to this snapshot, in publication order.
+    pub fn deletion_ranges(&self) -> Vec<crate::tombstone::TimeRange> {
+        self.tombstones.iter().map(|marker| marker.range).collect()
     }
 }
 
