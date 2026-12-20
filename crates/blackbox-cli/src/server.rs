@@ -343,6 +343,56 @@ fn finish_client(live: &LiveQueue, client: ApplyClient) {
     live.ready.notify_all();
 }
 
+#[allow(dead_code)]
+fn apply_client(
+    session: &mut ApplySession<'_>,
+    client: &mut ApplyClient,
+    sync: &SyncGate,
+) -> io::Result<bool> {
+    let mut batch = Vec::new();
+    let mut closed = false;
+    loop {
+        match client.queue.try_pop() {
+            Some(Some(sample)) => batch.push(sample),
+            Some(None) => {
+                closed = true;
+                break;
+            }
+            None => break,
+        }
+    }
+    if !batch.is_empty() {
+        session.append_chunks(&batch, batch.len().max(1))?;
+        for _ in &batch {
+            client.staging.release(SAMPLE_FRAME_LEN);
+            client.seq += 1;
+            client.pending.push(client.seq);
+        }
+    }
+    if !sync.is_paused() && (closed || client.queue.is_empty()) && !client.pending.is_empty() {
+        session.barrier()?;
+        let mut bytes = Vec::with_capacity(client.pending.len().saturating_mul(8));
+        for seq in client.pending.drain(..) {
+            bytes.extend_from_slice(&seq.to_le_bytes());
+        }
+        client.stream.write_all(&bytes)?;
+    }
+    if closed {
+        if !client.pending.is_empty() {
+            sync.wait_until_open();
+            session.barrier()?;
+            let mut bytes = Vec::with_capacity(client.pending.len().saturating_mul(8));
+            for seq in client.pending.drain(..) {
+                bytes.extend_from_slice(&seq.to_le_bytes());
+            }
+            client.stream.write_all(&bytes)?;
+        }
+        Ok(true)
+    } else {
+        Ok(false)
+    }
+}
+
 fn spawn_worker(
     listener: TcpListener,
     stop: Arc<AtomicBool>,
