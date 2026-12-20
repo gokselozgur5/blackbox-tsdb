@@ -151,10 +151,11 @@ fn flush_staged_records(
     if staged.is_empty() {
         return Ok(());
     }
-    store
-        .lock()
-        .expect("ingest store")
-        .append_buffered_chunks(staged, STAGED_DRAIN_BATCH)?;
+    let mut ingest = store.lock().expect("ingest store");
+    if !ingest.buffered_session_open() {
+        ingest.begin_buffered_session()?;
+    }
+    ingest.append_buffered_session_chunks(staged, STAGED_DRAIN_BATCH)?;
     staged.clear();
     Ok(())
 }
