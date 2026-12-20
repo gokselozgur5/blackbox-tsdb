@@ -74,6 +74,25 @@ fn postings_for(family: fn(u32) -> ChannelKey) -> BTreeMap<(String, String), Pos
     postings
 }
 
+fn posting_payload(list: &PostingList) -> (usize, usize, usize) {
+    let mut buckets: BTreeMap<u16, usize> = BTreeMap::new();
+    for id in list.iter() {
+        *buckets.entry((id.0 >> 16) as u16).or_default() += 1;
+    }
+    let mut sparse = 0;
+    let mut dense = 0;
+    let mut sparse_ids = 0;
+    for count in buckets.values().copied() {
+        if count <= SPARSE_LIMIT {
+            sparse += count * std::mem::size_of::<u16>();
+            sparse_ids += count;
+        } else {
+            dense += BITMAP_WORDS * std::mem::size_of::<u64>();
+        }
+    }
+    (sparse, dense, sparse_ids)
+}
+
 fn dictionary_for(family: fn(u32) -> ChannelKey) -> TagDictionary {
     let mut dictionary = TagDictionary::default();
     for id in 0..SERIES {
@@ -119,4 +138,7 @@ fn measures_memory_per_series_for_low_and_high_cardinality() {
     assert_eq!(postings_for(high_channel).len(), SERIES as usize);
     assert_eq!(SPARSE_LIMIT, 4096);
     assert_eq!(BITMAP_WORDS, 1024);
+    let (sparse, dense, sparse_ids) =
+        posting_payload(&postings_for(high_channel)[&("device".into(), "d0".into())]);
+    assert_eq!((sparse, dense, sparse_ids), (2, 0, 1));
 }
