@@ -284,7 +284,10 @@ fn keeps_the_newer_manifest_and_removes_unpublished_output() {
     let original_z = fs::read(fixture.0.join("z.seg")).unwrap();
     let original_a = fs::read(fixture.0.join("a.seg")).unwrap();
     let destination = fixture.0.join("stale.seg");
-    let _ = compact_while_generation_changes(&fixture, &engine, destination.clone());
+    assert!(matches!(
+        compact_while_generation_changes(&fixture, &engine, destination.clone()),
+        Err(PublishCompactionError::StaleSnapshot)
+    ));
     let newer = fs::read(fixture.0.join("new.seg")).unwrap();
     assert_eq!(fs::read(fixture.0.join("z.seg")).unwrap(), original_z);
     assert_eq!(fs::read(fixture.0.join("a.seg")).unwrap(), original_a);
