@@ -6,7 +6,7 @@ use crate::{
 };
 use std::{
     io::{self, Write},
-    net::{SocketAddr, TcpListener, TcpStream},
+    net::{Shutdown, SocketAddr, TcpListener, TcpStream},
     path::Path,
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -23,6 +23,7 @@ pub struct IngestConfig {
 
 struct LiveQueue {
     queue: Mutex<Option<Arc<FrameQueue>>>,
+    client: Mutex<Option<TcpStream>>,
     ready: Condvar,
 }
 
@@ -73,6 +74,7 @@ impl IngestServer {
         let stop = Arc::new(AtomicBool::new(false));
         let live = Arc::new(LiveQueue {
             queue: Mutex::new(None),
+            client: Mutex::new(None),
             ready: Condvar::new(),
         });
         let worker = spawn_worker(
@@ -134,7 +136,11 @@ fn spawn_worker(
             let Ok((stream, _)) = listener.accept() else {
                 break;
             };
+            *live.client.lock().expect("ingest client") = stream.try_clone().ok();
             if stop.load(Ordering::SeqCst) {
+                if let Some(client) = live.client.lock().expect("ingest client").take() {
+                    let _ = client.shutdown(Shutdown::Both);
+                }
                 break;
             }
             let queue = Arc::new(FrameQueue::new(limit));
@@ -143,6 +149,7 @@ fn spawn_worker(
             let _ = serve_client(stream, &queue, &store, &gate);
             queue.close();
             *live.queue.lock().expect("ingest queue") = None;
+            *live.client.lock().expect("ingest client") = None;
         }
     })
 }
@@ -153,6 +160,9 @@ impl Drop for IngestServer {
         self.gate.resume();
         if let Some(queue) = self.live.queue.lock().expect("ingest queue").clone() {
             queue.close();
+        }
+        if let Some(client) = self.live.client.lock().expect("ingest client").take() {
+            let _ = client.shutdown(Shutdown::Both);
         }
         let _ = TcpStream::connect(self.addr);
         if let Some(worker) = self.worker.take() {
