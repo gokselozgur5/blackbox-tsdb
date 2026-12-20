@@ -139,3 +139,24 @@ fn scan_bits(engine: &Engine, series: SeriesId) -> Vec<(i64, u64)> {
         .map(|sample| (sample.t_ns, sample.value.to_bits()))
         .collect()
 }
+
+#[test]
+fn reused_channel_ids_keep_distinct_topics_after_sequential_import() {
+    let (mut catalog_io, mut wal_io, engine) = open();
+    assert_eq!(
+        import_one(&imu_recording(), &mut catalog_io, &mut wal_io, &engine),
+        1
+    );
+    assert_eq!(
+        import_one(&gps_recording(), &mut catalog_io, &mut wal_io, &engine),
+        2
+    );
+    let catalog = SeriesCatalog::open(&mut catalog_io).unwrap();
+    let imu = ChannelKey::new("/imu", &[("axis", "x")]).unwrap();
+    let gps = ChannelKey::new("/gps", &[("fix", "3d")]).unwrap();
+    assert_eq!(catalog.get(&imu), Some(SeriesId(0)));
+    assert_eq!(catalog.get(&gps), Some(SeriesId(1)));
+    assert_ne!(catalog.get(&imu), catalog.get(&gps));
+    assert_eq!(scan_bits(&engine, SeriesId(1)), expected_gps());
+    assert_eq!(scan_bits(&engine, SeriesId(0))[0], (100, 1.25f64.to_bits()));
+}
