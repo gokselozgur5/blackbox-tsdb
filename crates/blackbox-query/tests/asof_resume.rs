@@ -57,3 +57,27 @@ fn matches_one_shot_join_and_keeps_last_reference_only_while_eligible() {
     assert_eq!(measured[2], sample(9, 3.0));
     assert_eq!(reference[0], sample(4, 10.0));
 }
+
+#[test]
+fn matches_one_shot_when_future_reference_stays_pending() {
+    let measured = [
+        sample(0, 1.0),
+        sample(5, 2.0),
+        sample(9, 3.0),
+        sample(12, 4.0),
+    ];
+    let reference = [sample(4, 10.0), sample(10, 20.0)];
+    let expected = backward(&measured, &reference, None);
+
+    let mut first = AsofResume::new(None);
+    let mut rows = first.push(&measured[..2], &reference);
+    rows.extend(first.push(&measured[2..], &[]));
+    assert_eq!(rows, expected);
+    assert_eq!(rows[2], row(measured[2], Some(reference[0])));
+
+    let mut second = AsofResume::new(None);
+    let mut rows = second.push(&measured[..1], &reference);
+    rows.extend(second.push(&measured[1..3], &[]));
+    rows.extend(second.push(&measured[3..], &[]));
+    assert_eq!(rows, expected);
+}
