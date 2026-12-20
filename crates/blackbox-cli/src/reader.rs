@@ -1,6 +1,8 @@
 use crate::frame::{decode_payload, IngestSample, SAMPLE_PAYLOAD_LEN};
 use crate::staging::ClientStaging;
 use std::io::{self, Read};
+use std::net::TcpStream;
+use std::time::Duration;
 
 /// Reads one complete length-prefixed sample, or `None` on a clean disconnect.
 pub fn read_sample(input: &mut impl Read, buf: &mut Vec<u8>) -> io::Result<Option<IngestSample>> {
@@ -63,4 +65,51 @@ fn fill(
         buf.extend_from_slice(&tmp[..n]);
     }
     Ok(n)
+}
+
+fn fill_staged(
+    input: &mut TcpStream,
+    buf: &mut Vec<u8>,
+    staging: &ClientStaging,
+) -> io::Result<usize> {
+    let mut tmp = [0; 64];
+    loop {
+        if staging.is_closed() {
+            return Ok(0);
+        }
+        if let Some(cap) = staging.try_reserve_upto(64) {
+            if cap == 0 {
+                return Ok(0);
+            }
+            input.set_read_timeout(None)?;
+            match input.read(&mut tmp[..cap]) {
+                Ok(n) => {
+                    if n < cap {
+                        staging.release(cap - n);
+                    }
+                    if n > 0 {
+                        buf.extend_from_slice(&tmp[..n]);
+                    }
+                    return Ok(n);
+                }
+                Err(error) => {
+                    staging.release(cap);
+                    return Err(error);
+                }
+            }
+        }
+        input.set_read_timeout(Some(Duration::from_millis(25)))?;
+        let mut probe = [0; 1];
+        match input.peek(&mut probe) {
+            Ok(0) => return Ok(0),
+            Ok(_) => staging.wait_timeout(Duration::from_millis(25)),
+            Err(error)
+                if error.kind() == io::ErrorKind::WouldBlock
+                    || error.kind() == io::ErrorKind::TimedOut =>
+            {
+                staging.wait_timeout(Duration::from_millis(25));
+            }
+            Err(error) => return Err(error),
+        }
+    }
 }
