@@ -2,7 +2,7 @@
 
 use crate::mcapin::McapInError;
 use crate::mcapout::McapOutError;
-use blackbox_wal::SeriesId;
+use blackbox_wal::{ChannelKey, SeriesId};
 
 /// Clock domain stored in `Sample.t_ns` after MCAP import.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,4 +88,42 @@ impl<'a> Cursor<'a> {
         }
         Ok(pairs)
     }
+}
+
+struct PendingClock {
+    channel_id: u16,
+    log_time: u64,
+    publish_time: u64,
+}
+
+fn parse_channel_key(body: &[u8]) -> Result<(u16, ChannelKey), McapInError> {
+    let mut cur = Cursor {
+        bytes: body,
+        pos: 0,
+    };
+    let id = cur.u16()?;
+    let _schema_id = cur.u16()?;
+    let topic = cur.string()?;
+    let _encoding = cur.string()?;
+    let metadata = cur.metadata()?;
+    let tags: Vec<(&str, &str)> = metadata
+        .iter()
+        .map(|(key, value)| (key.as_str(), value.as_str()))
+        .collect();
+    let key = ChannelKey::new(&topic, &tags).map_err(|_| McapInError::DuplicateMetadata)?;
+    Ok((id, key))
+}
+
+fn parse_pending_clock(body: &[u8]) -> Result<PendingClock, McapInError> {
+    let mut cur = Cursor {
+        bytes: body,
+        pos: 0,
+    };
+    let channel_id = cur.u16()?;
+    let _sequence = cur.u32()?;
+    Ok(PendingClock {
+        channel_id,
+        log_time: cur.u64()?,
+        publish_time: cur.u64()?,
+    })
 }
