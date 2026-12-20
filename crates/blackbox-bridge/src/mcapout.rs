@@ -1,6 +1,7 @@
 //! MCAP export from engine snapshots.
 
 use blackbox_wal::{ChannelKey, SeriesId};
+use std::io::Write;
 
 /// A catalog channel association used when writing MCAP records.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,4 +34,14 @@ fn put_u64(buf: &mut Vec<u8>, value: u64) {
 fn put_str(buf: &mut Vec<u8>, text: &str) {
     put_u32(buf, text.len() as u32);
     buf.extend_from_slice(text.as_bytes());
+}
+
+fn write_all<W: Write>(out: &mut W, bytes: &[u8]) -> Result<(), McapOutError> {
+    out.write_all(bytes).map_err(|_| McapOutError::Io)
+}
+
+fn write_record<W: Write>(out: &mut W, opcode: u8, body: &[u8]) -> Result<(), McapOutError> {
+    write_all(out, &[opcode])?;
+    write_all(out, &(body.len() as u64).to_le_bytes())?;
+    write_all(out, body)
 }
