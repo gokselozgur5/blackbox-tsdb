@@ -1,4 +1,4 @@
-use blackbox_query::windows::{partition_origin, window, window_origin, Window};
+use blackbox_query::windows::{partition_origin, window, window_origin, Window, WindowError};
 
 fn floor_edges(t_ns: i64, width: i64, origin_ns: i64) -> (i64, i64) {
     let delta = i128::from(t_ns) - i128::from(origin_ns);
@@ -46,4 +46,44 @@ fn compares_shifted_windows_with_floor_division() {
     );
     assert_eq!(timestamps, [-11, -7, -1, 0, 3, 12, 13]);
     assert_eq!(window_origin(9, width, 0), window(9, width));
+}
+
+#[test]
+fn rejects_unrepresentable_edges_before_arithmetic_wraps() {
+    for width in [0, -1, i64::MIN] {
+        assert_eq!(
+            window_origin(0, width, 3),
+            Err(WindowError::NonPositiveWidth { width })
+        );
+    }
+    assert_eq!(
+        window_origin(i64::MAX, 1, 0),
+        Err(WindowError::Overflow {
+            t_ns: i64::MAX,
+            width: 1
+        })
+    );
+    assert_eq!(
+        window_origin(i64::MIN, 3, 0),
+        Err(WindowError::Overflow {
+            t_ns: i64::MIN,
+            width: 3
+        })
+    );
+    assert_eq!(
+        window_origin(i64::MAX, 1, -1),
+        Err(WindowError::Overflow {
+            t_ns: i64::MAX,
+            width: 1
+        })
+    );
+    let timestamps = [0, i64::MAX];
+    assert_eq!(
+        partition_origin(&timestamps, 1, 0),
+        Err(WindowError::Overflow {
+            t_ns: i64::MAX,
+            width: 1
+        })
+    );
+    assert_eq!(timestamps, [0, i64::MAX]);
 }
