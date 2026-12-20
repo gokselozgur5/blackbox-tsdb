@@ -49,3 +49,38 @@ pub fn file_dependencies_hold(events: &[CrashEvent]) -> bool {
     }
     true
 }
+
+/// Drop irrelevant events while the original failure signature still appears.
+///
+/// A candidate removal is kept only when file dependencies remain valid and
+/// the oracle reports the same signature. Returns `None` when the input does
+/// not fail or already violates file dependencies.
+pub fn reduce_crash_schedule(
+    events: &[CrashEvent],
+    mut fails: impl FnMut(&[CrashEvent]) -> Option<FailureSignature>,
+) -> Option<ReplayCase> {
+    let signature = fails(events)?;
+    if !file_dependencies_hold(events) {
+        return None;
+    }
+    let mut current = events.to_vec();
+    let mut changed = true;
+    while changed {
+        changed = false;
+        let mut index = 0;
+        while index < current.len() {
+            let mut candidate = current.clone();
+            candidate.remove(index);
+            if file_dependencies_hold(&candidate) && fails(&candidate).as_ref() == Some(&signature) {
+                current = candidate;
+                changed = true;
+            } else {
+                index += 1;
+            }
+        }
+    }
+    Some(ReplayCase {
+        events: current,
+        signature,
+    })
+}
