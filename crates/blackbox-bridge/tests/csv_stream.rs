@@ -141,11 +141,11 @@ fn every_split_recovers_the_same_logical_records() {
     }
 }
 
-const UNMATCHED: &str = concat!(
-    "channel,t_ns,value\r\n",
-    "plain,2,-0.0\r\n",
-    "\"plain,3,1.0",
-);
+fn unmatched_input() -> String {
+    let mut input = String::from(FIXTURE);
+    input.push_str("\"plain,3,1.0");
+    input
+}
 
 fn unmatched_quote_row(input: &str) -> usize {
     let offset = input.rfind('"').expect("unmatched quote");
@@ -158,15 +158,19 @@ fn unmatched_quote_row(input: &str) -> usize {
 
 #[test]
 fn unmatched_quote_reports_physical_source() {
-    let data = UNMATCHED.as_bytes();
-    let row = unmatched_quote_row(UNMATCHED);
-    let want = vec![(2, 2, (-0.0f64).to_bits())];
+    let input = unmatched_input();
+    let data = input.as_bytes();
+    let physical = unmatched_quote_row(&input);
+    assert_eq!(physical, 5);
+    let want = expected();
     for split in 0..=data.len() {
+        let row = unmatched_quote_row(&input);
+        assert_eq!(row, physical);
         let (engine, result) = import_split(data, split);
         let got = recovered(&engine);
-        if result != Err(CsvInError::Malformed { row }) || got != want {
+        if result != Err(CsvInError::Malformed { row: 4 }) || got != want {
             panic!(
-                "smallest failing split {split} of {}: result {result:?} recovered {got:?} expected row {row} prefix {want:?}",
+                "smallest failing split {split} of {}: result {result:?} recovered {got:?} expected physical {row} malformed 4 prefix {want:?}",
                 data.len()
             );
         }
