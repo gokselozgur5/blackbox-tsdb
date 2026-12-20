@@ -1,6 +1,6 @@
 //! Record and replay WAL storage calls by operation index.
 
-use std::io::ErrorKind;
+use std::{collections::BTreeMap, io::ErrorKind};
 
 /// One storage operation issued against a WAL backend.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -68,5 +68,47 @@ impl CallSequence {
             call,
             result,
         });
+    }
+}
+
+/// A deterministic fault injected at one operation index.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InjectedFault {
+    /// Accept only the first `written` bytes of a write.
+    ShortWrite { written: usize },
+    /// Fail the call and leave the backend unchanged.
+    Fail { kind: ErrorKind },
+}
+
+/// Forwards storage calls to `inner` while recording each outcome.
+pub struct RecordingIo<B> {
+    inner: B,
+    faults: BTreeMap<usize, InjectedFault>,
+    sequence: CallSequence,
+}
+
+impl<B> RecordingIo<B> {
+    /// Records calls against `inner` with no injected faults.
+    pub fn new(inner: B) -> Self {
+        Self {
+            inner,
+            faults: BTreeMap::new(),
+            sequence: CallSequence::default(),
+        }
+    }
+
+    /// Injects `fault` when the call index equals `index`.
+    pub fn inject(&mut self, index: usize, fault: InjectedFault) {
+        self.faults.insert(index, fault);
+    }
+
+    /// Returns the sequence recorded so far.
+    pub fn sequence(&self) -> &CallSequence {
+        &self.sequence
+    }
+
+    /// Returns a mutable reference to the wrapped backend.
+    pub fn inner_mut(&mut self) -> &mut B {
+        &mut self.inner
     }
 }
