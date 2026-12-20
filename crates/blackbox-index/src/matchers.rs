@@ -160,7 +160,7 @@ pub(crate) fn select_maps(
             break;
         }
         matched = Some(match matched {
-            None => evaluate_one(postings, ids, predicate),
+            None => evaluate_one(postings, ids, predicate).into_iter().collect(),
             Some(current) => current
                 .into_iter()
                 .filter(|&id| holds(postings, ids, predicate, id))
@@ -233,17 +233,18 @@ fn evaluate_one(
     postings: &BTreeMap<(StringId, StringId), PostingList>,
     ids: &HashMap<String, StringId>,
     predicate: &TagPredicate,
-) -> BTreeSet<SeriesId> {
+) -> Vec<SeriesId> {
     match predicate {
-        TagPredicate::Equal { key, value } => {
-            ids_for(postings, ids, key, value).into_iter().collect()
-        }
+        TagPredicate::Equal { key, value } => ids_for(postings, ids, key, value),
         TagPredicate::AnyOf { key, values } => {
-            let mut set = BTreeSet::new();
+            let estimate = estimate(postings, ids, predicate);
+            let mut matched = Vec::with_capacity(estimate);
             for value in values {
-                set.extend(ids_for(postings, ids, key, value));
+                matched.extend(ids_for(postings, ids, key, value));
             }
-            set
+            matched.sort_unstable();
+            matched.dedup();
+            matched
         }
     }
 }
