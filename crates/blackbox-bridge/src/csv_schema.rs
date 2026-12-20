@@ -1,5 +1,8 @@
 //! Explicit mapping from CSV source columns to catalog channels.
 
+use blackbox_wal::ChannelKey;
+use std::collections::HashSet;
+
 /// One source column bound to a catalog channel and declared unit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MappedChannel {
@@ -66,4 +69,36 @@ fn find_column(header: &[String], name: &str) -> Result<usize, CsvSchemaError> {
     found.ok_or_else(|| CsvSchemaError::MissingColumn {
         column: name.to_owned(),
     })
+}
+
+struct Resolved {
+    time: usize,
+    channels: Vec<(usize, ChannelKey)>,
+}
+
+fn resolve(header: &[String], mapping: &ColumnMap) -> Result<Resolved, CsvSchemaError> {
+    let mut seen = HashSet::new();
+    for column in header {
+        if !seen.insert(column.as_str()) {
+            return Err(CsvSchemaError::AmbiguousColumn {
+                column: column.clone(),
+            });
+        }
+    }
+    let time = find_column(header, &mapping.time_column)?;
+    let mut used = HashSet::new();
+    used.insert(mapping.time_column.as_str());
+    let mut channels = Vec::new();
+    for mapped in &mapping.channels {
+        if !used.insert(mapped.column.as_str()) {
+            return Err(CsvSchemaError::AmbiguousColumn {
+                column: mapped.column.clone(),
+            });
+        }
+        let index = find_column(header, &mapped.column)?;
+        let key = ChannelKey::new(&mapped.name, &[("unit", mapped.unit.as_str())])
+            .map_err(|_| CsvSchemaError::Catalog)?;
+        channels.push((index, key));
+    }
+    Ok(Resolved { time, channels })
 }
