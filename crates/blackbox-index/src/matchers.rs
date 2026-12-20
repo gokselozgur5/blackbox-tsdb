@@ -126,10 +126,15 @@ pub(crate) fn select_maps(
     order.sort_by_key(|predicate| estimate(postings, ids, predicate));
     let mut matched: Option<BTreeSet<SeriesId>> = None;
     for predicate in order {
-        let set = evaluate_one(postings, ids, predicate);
+        if matched.as_ref().is_some_and(BTreeSet::is_empty) {
+            break;
+        }
         matched = Some(match matched {
-            None => set,
-            Some(current) => current.intersection(&set).copied().collect(),
+            None => evaluate_one(postings, ids, predicate),
+            Some(current) => current
+                .into_iter()
+                .filter(|&id| holds(postings, ids, predicate, id))
+                .collect(),
         });
     }
     matched.unwrap_or_default().into_iter().collect()
@@ -147,6 +152,35 @@ fn estimate(
             .map(|value| list_len(postings, ids, key, value))
             .sum(),
     }
+}
+
+fn holds(
+    postings: &BTreeMap<(StringId, StringId), PostingList>,
+    ids: &HashMap<String, StringId>,
+    predicate: &TagPredicate,
+    id: SeriesId,
+) -> bool {
+    match predicate {
+        TagPredicate::Equal { key, value } => contains(postings, ids, key, value, id),
+        TagPredicate::AnyOf { key, values } => values
+            .iter()
+            .any(|value| contains(postings, ids, key, value, id)),
+    }
+}
+
+fn contains(
+    postings: &BTreeMap<(StringId, StringId), PostingList>,
+    ids: &HashMap<String, StringId>,
+    key: &str,
+    value: &str,
+    id: SeriesId,
+) -> bool {
+    let (Some(&key), Some(&value)) = (ids.get(key), ids.get(value)) else {
+        return false;
+    };
+    postings
+        .get(&(key, value))
+        .is_some_and(|list| list.contains(id))
 }
 
 fn list_len(
