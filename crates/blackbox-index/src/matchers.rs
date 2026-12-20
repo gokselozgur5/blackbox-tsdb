@@ -68,16 +68,26 @@ impl TagIndex {
         }
         let mut matched: Option<BTreeSet<SeriesId>> = None;
         for predicate in predicates {
-            let set = match predicate {
-                TagPredicate::Equal { key, value } => self.ids_for(key, value),
-                TagPredicate::AnyOf { .. } => BTreeSet::new(),
-            };
+            let set = self.evaluate_one(predicate);
             matched = Some(match matched {
                 None => set,
                 Some(current) => current.intersection(&set).copied().collect(),
             });
         }
         matched.unwrap_or_default().into_iter().collect()
+    }
+
+    fn evaluate_one(&self, predicate: &TagPredicate) -> BTreeSet<SeriesId> {
+        match predicate {
+            TagPredicate::Equal { key, value } => self.ids_for(key, value),
+            TagPredicate::AnyOf { key, values } => {
+                let mut set = BTreeSet::new();
+                for value in values {
+                    set.extend(self.ids_for(key, value));
+                }
+                set
+            }
+        }
     }
 
     fn ids_for(&self, key: &str, value: &str) -> BTreeSet<SeriesId> {
