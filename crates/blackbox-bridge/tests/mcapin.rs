@@ -1,4 +1,4 @@
-use blackbox_bridge::mcapin::import_mcap;
+use blackbox_bridge::mcapin::{import_mcap, McapInError};
 use blackbox_engine::{engine::Engine, head::Head};
 use blackbox_wal::{
     AppendIo, ChannelKey, RepairIo, SeriesCatalog, SeriesId, WalAppender, WalHeader,
@@ -137,4 +137,41 @@ fn imports_two_channels_sharing_a_schema_with_distinct_metadata() {
     assert_eq!(xs[0].value.to_bits(), 1.25f64.to_bits());
     assert_eq!(ys[0].t_ns, 101);
     assert_eq!(ys[0].value.to_bits(), (-0.0f64).to_bits());
+}
+
+fn seed(engine: &Engine, wal_io: &mut MemoryWal) {
+    let mut wal = WalAppender::open(wal_io).unwrap();
+    engine
+        .append(
+            &mut wal,
+            SeriesId(9),
+            blackbox_wal::Sample {
+                t_ns: 7,
+                value: 3.5,
+            },
+        )
+        .unwrap();
+}
+
+#[test]
+fn missing_schema_is_reported_before_invalid_messages() {
+    let (mut catalog_io, mut wal_io, engine) = open();
+    seed(&engine, &mut wal_io);
+    let mut inner = channel(1, 7, "/imu", "axis", "x");
+    inner.extend(message(1, 100, 1.25));
+    let recording = finish(chunk(&inner, 100, 100));
+    let err = {
+        let mut catalog = SeriesCatalog::open(&mut catalog_io).unwrap();
+        let mut wal = WalAppender::open(&mut wal_io).unwrap();
+        import_mcap(recording.as_slice(), &mut catalog, &engine, &mut wal).unwrap_err()
+    };
+    assert_eq!(err, McapInError::MissingSchema { schema_id: 7 });
+    let snap = engine.snapshot().unwrap();
+    let kept = snap.scan(SeriesId(9), i64::MIN, i64::MAX).unwrap();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].t_ns, 7);
+    assert!(snap
+        .scan(SeriesId(0), i64::MIN, i64::MAX)
+        .unwrap()
+        .is_empty());
 }
