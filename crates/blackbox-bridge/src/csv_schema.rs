@@ -128,10 +128,12 @@ fn decode_row(
     Ok((t_ns, values))
 }
 
+type DecodedRow = (i64, Vec<f64>);
+
 fn load_mapped<R: Read>(
     mut input: R,
     mapping: &ColumnMap,
-) -> Result<(Resolved, Vec<(i64, Vec<f64>)>), CsvSchemaError> {
+) -> Result<(Resolved, Vec<DecodedRow>), CsvSchemaError> {
     let mut text = String::new();
     input
         .read_to_string(&mut text)
