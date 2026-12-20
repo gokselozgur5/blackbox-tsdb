@@ -35,10 +35,12 @@ impl IngestStore {
             .and_then(|plan| plan.apply())
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}")))?;
         let accepted = decode_accepted(&recovered)?;
+        let engine = Engine::new(Head::default());
+        replay_accepted(&engine, &accepted)?;
         Ok(Self {
             wal_file,
             accepted,
-            engine: Engine::new(Head::default()),
+            engine,
         })
     }
 
@@ -55,6 +57,49 @@ impl IngestStore {
     pub fn accepted(&self) -> &[IngestSample] {
         &self.accepted
     }
+}
+
+struct ReplayWal(Vec<u8>);
+
+impl blackbox_wal::RepairIo for ReplayWal {
+    fn read_snapshot(&mut self) -> io::Result<Vec<u8>> {
+        Ok(self.0.clone())
+    }
+
+    fn truncate(&mut self, len: u64) -> io::Result<()> {
+        self.0.truncate(len as usize);
+        Ok(())
+    }
+
+    fn sync(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl blackbox_wal::AppendIo for ReplayWal {
+    fn write_at_end(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+}
+
+fn replay_accepted(engine: &Engine, accepted: &[IngestSample]) -> io::Result<()> {
+    let mut wal = ReplayWal(
+        WalHeader {
+            flags: 0,
+            created_ns: 0,
+        }
+        .encode()
+        .to_vec(),
+    );
+    let mut appender = WalAppender::open(&mut wal)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}")))?;
+    for record in accepted {
+        engine
+            .append(&mut appender, record.series, record.sample)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}")))?;
+    }
+    Ok(())
 }
 
 fn decode_accepted(bytes: &[u8]) -> io::Result<Vec<IngestSample>> {
