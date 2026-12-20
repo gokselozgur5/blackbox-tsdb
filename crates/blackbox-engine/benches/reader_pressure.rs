@@ -18,6 +18,7 @@ const SAMPLES_PER_SERIES: usize = 4;
 const GENERATION_BYTES: usize = SAMPLES_PER_SERIES * size_of::<Sample>();
 const BUFFER_LIMIT: usize = 4 * GENERATION_BYTES;
 const CYCLES: i64 = 4;
+const SEALED_FILE_BYTES: u64 = 123;
 
 fn encode_entry(block: &[(i64, f64)], offset: u32) -> (DirectoryEntry, Vec<u8>) {
     let series_id = BlockSeries(SERIES_ID);
@@ -163,6 +164,8 @@ fn measures_reader_pressure_under_snapshot_turnover() {
     let mut pinned = 0;
     let mut reserved_live = 0;
     let mut released = Vec::new();
+    let mut sealed_file_bytes = Vec::new();
+    let mut cumulative_sealed = 0;
     for cycle in 0..CYCLES {
         let samples = cycle_samples(cycle);
         fixture.append(&engine, &samples[..2]);
@@ -174,6 +177,12 @@ fn measures_reader_pressure_under_snapshot_turnover() {
         pinned = reserved_live - active;
         drop(older);
         fixture.seal(&engine, &format!("gen{cycle}.seg"), &samples);
+        let sealed_len = fs::metadata(fixture.0.join(format!("gen{cycle}.seg")))
+            .unwrap()
+            .len();
+        assert_eq!(sealed_len, SEALED_FILE_BYTES);
+        cumulative_sealed += sealed_len;
+        sealed_file_bytes.push(cumulative_sealed);
         drop(newer);
         released.push(observer.reserved_buffer_bytes());
     }
@@ -187,8 +196,10 @@ fn measures_reader_pressure_under_snapshot_turnover() {
     println!("pinned_bytes: {pinned}");
     println!("reserved_live_bytes: {reserved_live}");
     println!("released_reserved_bytes: {:?}", released);
+    println!("sealed_file_bytes: {:?}", sealed_file_bytes);
     assert_eq!(active, GENERATION_BYTES);
     assert_eq!(reserved_live, 2 * GENERATION_BYTES);
     assert_eq!(pinned, GENERATION_BYTES);
     assert_eq!(released, vec![0; CYCLES as usize]);
+    assert_eq!(sealed_file_bytes, vec![123, 246, 369, 492]);
 }
