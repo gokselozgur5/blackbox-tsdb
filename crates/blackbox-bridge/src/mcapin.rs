@@ -49,4 +49,29 @@ impl<'a> Cursor<'a> {
         raw.copy_from_slice(self.take(8)?);
         Ok(u64::from_le_bytes(raw))
     }
+
+    fn string(&mut self) -> Result<String, McapInError> {
+        let n = self.u32()? as usize;
+        let bytes = self.take(n)?;
+        String::from_utf8(bytes.to_vec()).map_err(|_| McapInError::Malformed)
+    }
+
+    fn bytes32(&mut self) -> Result<&'a [u8], McapInError> {
+        let n = self.u32()? as usize;
+        self.take(n)
+    }
+
+    fn metadata(&mut self) -> Result<Vec<(String, String)>, McapInError> {
+        let n = self.u32()? as usize;
+        let body = self.take(n)?;
+        let mut inner = Cursor {
+            bytes: body,
+            pos: 0,
+        };
+        let mut pairs = Vec::new();
+        while inner.remaining() > 0 {
+            pairs.push((inner.string()?, inner.string()?));
+        }
+        Ok(pairs)
+    }
 }
