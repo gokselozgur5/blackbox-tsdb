@@ -93,6 +93,15 @@ impl TagIndex {
             ids: self.ids.clone(),
         }
     }
+
+    /// Pins a matcher to the current published generation.
+    pub fn view(&self) -> crate::MatcherView {
+        crate::MatcherView::pin(Arc::clone(&self.published))
+    }
+
+    pub(crate) fn published(&self) -> Arc<FrozenIndex> {
+        Arc::clone(&self.published)
+    }
 }
 
 pub(crate) fn select_maps(
