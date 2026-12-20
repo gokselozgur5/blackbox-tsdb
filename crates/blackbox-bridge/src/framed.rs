@@ -32,6 +32,7 @@ pub enum FrameError {
 #[derive(Debug, Default)]
 pub struct FrameDecoder {
     buf: Vec<u8>,
+    pending: Option<FrameError>,
 }
 
 impl FrameDecoder {
@@ -42,12 +43,18 @@ impl FrameDecoder {
 
     /// Append `chunk` and return samples from newly completed batches.
     pub fn push(&mut self, chunk: &[u8]) -> Result<Vec<FramedSample>, FrameError> {
+        if let Some(error) = self.pending.take() {
+            return Err(error);
+        }
         self.buf.extend_from_slice(chunk);
         self.take_ready()
     }
 
     /// Surface a truncated final message when leftover bytes remain.
     pub fn finish(&self) -> Result<(), FrameError> {
+        if let Some(error) = &self.pending {
+            return Err(error.clone());
+        }
         if self.buf.is_empty() {
             Ok(())
         } else {
@@ -61,20 +68,35 @@ impl FrameDecoder {
             if self.buf.len() < FRAME_PREFIX_LEN {
                 return Ok(samples);
             }
-            let len = u32::from_le_bytes(
-                self.buf[..FRAME_PREFIX_LEN]
-                    .try_into()
-                    .map_err(|_| FrameError::Malformed { len: 0 })?,
-            );
+            let len = match self.buf[..FRAME_PREFIX_LEN].try_into() {
+                Ok(prefix) => u32::from_le_bytes(prefix),
+                Err(_) => return self.fail(samples, FrameError::Malformed { len: 0 }),
+            };
             if len > MAX_FRAME_LEN {
-                return Err(FrameError::Oversized { len });
+                return self.fail(samples, FrameError::Oversized { len });
             }
             let total = FRAME_PREFIX_LEN.saturating_add(len as usize);
             if self.buf.len() < total {
                 return Ok(samples);
             }
-            samples.extend(decode_batch(&self.buf[FRAME_PREFIX_LEN..total])?);
+            match decode_batch(&self.buf[FRAME_PREFIX_LEN..total]) {
+                Ok(batch) => samples.extend(batch),
+                Err(error) => return self.fail(samples, error),
+            }
             self.buf.drain(..total);
+        }
+    }
+
+    fn fail(
+        &mut self,
+        samples: Vec<FramedSample>,
+        error: FrameError,
+    ) -> Result<Vec<FramedSample>, FrameError> {
+        if samples.is_empty() {
+            Err(error)
+        } else {
+            self.pending = Some(error);
+            Ok(samples)
         }
     }
 }
