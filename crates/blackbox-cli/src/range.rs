@@ -87,23 +87,26 @@ fn load_segments(dir: &Path) -> Result<Vec<Vec<u8>>, RangeError> {
     Ok(images)
 }
 
-fn channel_samples(
+fn channel_cursors(
     series: SeriesId,
     segments: &[Vec<u8>],
     head: &[(SeriesId, Sample)],
     start_ns: i64,
     end_ns: i64,
-) -> Result<Vec<BlockSample>, RangeError> {
-    let mut samples = Vec::new();
+) -> Result<Vec<Vec<BlockSample>>, RangeError> {
+    let mut cursors = Vec::new();
     for image in segments {
         let view = IndexedSegmentView::open(image).map_err(RangeError::InvalidSegment)?;
         let scan = view
             .scan_series(BlockSeries(series.0), start_ns, end_ns)
             .map_err(RangeError::Range)?;
+        let mut samples = Vec::new();
         for sample in scan {
             samples.push(sample.map_err(RangeError::InvalidSegment)?);
         }
+        cursors.push(samples);
     }
+    let mut samples = Vec::new();
     for &(id, sample) in head {
         if id == series && sample.t_ns >= start_ns && sample.t_ns <= end_ns {
             samples.push(BlockSample {
@@ -112,7 +115,8 @@ fn channel_samples(
             });
         }
     }
-    Ok(samples)
+    cursors.push(samples);
+    Ok(cursors)
 }
 
 /// Stream selected channels in replay order for an inclusive timestamp range.
@@ -130,11 +134,12 @@ pub fn stream_range(
     let head = load_head(&dir.join("ingest.wal"))?;
     let mut sources = Vec::new();
     for &series in channels {
-        let samples = channel_samples(series, &segments, &head, start_ns, end_ns)?;
-        sources.push((
-            BlockSeries(series.0),
-            samples.into_iter().map(Ok::<_, RangeError>),
-        ));
+        for samples in channel_cursors(series, &segments, &head, start_ns, end_ns)? {
+            sources.push((
+                BlockSeries(series.0),
+                samples.into_iter().map(Ok::<_, RangeError>),
+            ));
+        }
     }
     let merged = merge(sources)?;
     for item in merged {
