@@ -8,7 +8,8 @@ use std::{
     net::TcpStream,
     path::PathBuf,
     sync::atomic::{AtomicUsize, Ordering},
-    time::Instant,
+    thread,
+    time::{Duration, Instant},
 };
 
 fn fixture() -> PathBuf {
@@ -124,10 +125,36 @@ fn start_ingest(dir: &std::path::Path) -> IngestServer {
 #[test]
 fn ingest_reports_configured_queue_depth_and_sync_policy() {
     let dir = fixture();
-    let server = start_ingest(&dir);
+    let gate = IngestGate::paused();
+    let server = IngestServer::start(
+        &dir,
+        IngestConfig {
+            buffer_frames: QUEUE_DEPTH,
+            gate: gate.clone(),
+        },
+    )
+    .unwrap();
+    let mut client = TcpStream::connect(server.addr()).unwrap();
+    let writer = thread::spawn(move || {
+        for record in records(1, 0, QUEUE_DEPTH as i64 + 4) {
+            client
+                .write_all(&encode_frame(record.series, record.sample))
+                .unwrap();
+        }
+    });
+    let started = Instant::now();
+    while server.queued_frames() < QUEUE_DEPTH {
+        assert!(started.elapsed() < Duration::from_secs(2));
+        thread::sleep(Duration::from_millis(5));
+    }
+    let observed = server.queued_frames();
     report_header();
-    println!("queue_depth={QUEUE_DEPTH} sync_policy={SYNC_POLICY}");
-    assert_eq!(QUEUE_DEPTH, 8);
+    println!("queue_depth={QUEUE_DEPTH} observed_queue={observed}");
+    println!("sync_policy={SYNC_POLICY}");
+    assert!(observed <= QUEUE_DEPTH);
+    assert_eq!(observed, QUEUE_DEPTH);
+    gate.resume();
+    writer.join().unwrap();
     drop(server);
     fs::remove_dir_all(dir).unwrap();
 }
