@@ -213,11 +213,21 @@ fn counts_original_payload_bytes_over_a_fixed_ingest_history() {
     assert_eq!(payload_bytes(&[FLUSH_A, FLUSH_B]), 6 * PAYLOAD_BYTES);
     assert_eq!(read_series(&fixture.0.join("a.seg")), FLUSH_A);
     assert_eq!(read_series(&fixture.0.join("b.seg")), FLUSH_B);
-    let rewritten = compact(&fixture, &engine, "out1.seg");
+    let mut rewritten = compact(&fixture, &engine, "out1.seg");
     originals.check();
-    assert_eq!(
-        rewritten,
-        fs::metadata(fixture.0.join("out1.seg")).unwrap().len()
-    );
-    assert_ne!(rewritten, payload_bytes(&[FLUSH_A, FLUSH_B]));
+    fixture.seal(&engine, "c.seg", 0, FLUSH_C);
+    originals.retain(&fixture.0.join("c.seg"));
+    rewritten += compact(&fixture, &engine, "out2.seg");
+    originals.check();
+    fixture.seal(&engine, "d.seg", 0, FLUSH_D);
+    originals.retain(&fixture.0.join("d.seg"));
+    rewritten += compact(&fixture, &engine, "out3.seg");
+    originals.check();
+    let expected = ["out1.seg", "out2.seg", "out3.seg"]
+        .into_iter()
+        .map(|name| fs::metadata(fixture.0.join(name)).unwrap().len())
+        .sum::<u64>();
+    assert_eq!(rewritten, expected);
+    assert_eq!(payload_bytes(&history), 11 * PAYLOAD_BYTES);
+    assert_ne!(rewritten, payload_bytes(&history));
 }
