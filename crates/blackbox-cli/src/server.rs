@@ -110,7 +110,8 @@ fn serve_staged(
         let reader_staging = Arc::clone(&staging);
         Some(thread::spawn(move || {
             let mut buf = Vec::new();
-            while let Ok(Some(sample)) = read_sample_staged(&mut reader, &mut buf, &reader_staging) {
+            while let Ok(Some(sample)) = read_sample_staged(&mut reader, &mut buf, &reader_staging)
+            {
                 if !reader_queue.push(sample) {
                     break;
                 }
