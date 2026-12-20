@@ -1,8 +1,27 @@
+use std::cell::Cell;
 use std::collections::{btree_map::Entry, BTreeMap};
 
 use blackbox_wal::SeriesId;
 
 use crate::container::Container;
+
+thread_local! {
+    static CONTAINER_READS: Cell<usize> = const { Cell::new(0) };
+}
+
+fn record_container_read() {
+    CONTAINER_READS.with(|reads| reads.set(reads.get() + 1));
+}
+
+/// Returns container reads recorded on this thread.
+pub fn container_reads() -> usize {
+    CONTAINER_READS.with(Cell::get)
+}
+
+/// Clears container reads recorded on this thread.
+pub fn reset_container_reads() {
+    CONTAINER_READS.with(|reads| reads.set(0));
+}
 
 /// An in-memory, compressed set of series identifiers.
 #[derive(Clone, Debug, Default)]
@@ -55,7 +74,10 @@ impl PostingList {
     pub fn contains(&self, id: SeriesId) -> bool {
         self.containers
             .get(&((id.0 >> 16) as u16))
-            .is_some_and(|container| container.contains(id.0 as u16))
+            .is_some_and(|container| {
+                record_container_read();
+                container.contains(id.0 as u16)
+            })
     }
 
     /// Returns the number of occupied 16-bit containers.
@@ -66,6 +88,7 @@ impl PostingList {
     /// Iterates over identifiers in ascending order.
     pub fn iter(&self) -> impl Iterator<Item = SeriesId> + '_ {
         self.containers.iter().flat_map(|(&high, container)| {
+            record_container_read();
             container
                 .iter()
                 .map(move |low| SeriesId((u32::from(high) << 16) | u32::from(low)))
