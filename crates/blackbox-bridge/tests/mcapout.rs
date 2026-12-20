@@ -1,5 +1,6 @@
+use blackbox_bridge::mcapin::import_mcap;
 use blackbox_engine::{engine::Engine, head::Head};
-use blackbox_wal::{AppendIo, RepairIo, WalAppender, WalHeader};
+use blackbox_wal::{AppendIo, RepairIo, SeriesCatalog, WalAppender, WalHeader};
 use std::io;
 
 struct MemoryWal(Vec<u8>);
@@ -44,4 +45,15 @@ fn append(engine: &Engine, wal_io: &mut MemoryWal, series: u32, t_ns: i64, value
             blackbox_wal::Sample { t_ns, value },
         )
         .unwrap();
+}
+
+fn import_recording(recording: &[u8]) -> (MemoryWal, Engine) {
+    let mut catalog_io = MemoryWal(Vec::new());
+    let (mut wal_io, engine) = open();
+    {
+        let mut catalog = SeriesCatalog::open(&mut catalog_io).unwrap();
+        let mut wal = WalAppender::open(&mut wal_io).unwrap();
+        import_mcap(recording, &mut catalog, &engine, &mut wal).unwrap();
+    }
+    (catalog_io, engine)
 }
