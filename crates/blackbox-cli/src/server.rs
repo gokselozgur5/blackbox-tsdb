@@ -540,19 +540,24 @@ fn read_staged_client(reader: &mut TcpStream, queue: &FrameQueue, staging: &Clie
         if staging.is_closed() {
             return;
         }
-        match staging.try_reserve_upto(tmp.len()) {
-            Some(0) => return,
-            Some(cap) => match reader.read(&mut tmp[..cap]) {
-                Ok(0) => return staging.release(cap),
-                Ok(n) => {
-                    staging.release(cap - n);
-                    buf.extend_from_slice(&tmp[..n]);
-                }
-                Err(error) if retry_staged_read(&error) => staging.release(cap),
-                Err(_) => return staging.release(cap),
+        match reader.peek(&mut tmp[..1]) {
+            Ok(0) => return,
+            Ok(_) => match staging.try_reserve_upto(tmp.len()) {
+                Some(0) => return,
+                Some(cap) => match reader.read(&mut tmp[..cap]) {
+                    Ok(0) => return staging.release(cap),
+                    Ok(n) => {
+                        staging.release(cap - n);
+                        buf.extend_from_slice(&tmp[..n]);
+                    }
+                    Err(error) if retry_staged_read(&error) => staging.release(cap),
+                    Err(_) => return staging.release(cap),
+                },
+                None if peer_hung_up(reader).unwrap_or(true) => return,
+                None => staging.wait_timeout(Duration::from_millis(25)),
             },
-            None if peer_hung_up(reader).unwrap_or(true) => return,
-            None => staging.wait_timeout(Duration::from_millis(25)),
+            Err(error) if retry_staged_read(&error) => {}
+            Err(_) => return,
         }
     }
 }
