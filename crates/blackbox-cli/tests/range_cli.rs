@@ -179,3 +179,45 @@ fn streams_two_channels_across_head_and_segment_against_replay() {
     assert_eq!(output.stdout, expected);
     assert!(!expected.is_empty());
 }
+
+#[test]
+fn rejects_inverted_bounds_before_writing_output() {
+    let fixture = Fixture::create();
+    write_segment(
+        &fixture.0.join("sealed.seg"),
+        &[(SeriesId(3), sample(10, 1.0))],
+    );
+    write_wal(
+        &fixture.0.join("ingest.wal"),
+        &[(SeriesId(3), sample(20, 2.0))],
+    );
+    let output = run_range(&fixture.0, "30", "10", &["3", "7"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("query start 30 exceeds end 10"), "{stderr}");
+}
+
+#[test]
+fn closed_output_pipe_exits_cleanly() {
+    let fixture = Fixture::create();
+    write_segment(
+        &fixture.0.join("sealed.seg"),
+        &[(SeriesId(3), sample(10, 1.0))],
+    );
+    write_wal(
+        &fixture.0.join("ingest.wal"),
+        &[(SeriesId(3), sample(20, 2.0))],
+    );
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let child = Command::new(env!("CARGO_BIN_EXE_blackbox-cli"))
+        .args(["range", fixture.0.to_str().unwrap(), "10", "20", "3"])
+        .stdout(writer)
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert!(output.stderr.is_empty());
+}
