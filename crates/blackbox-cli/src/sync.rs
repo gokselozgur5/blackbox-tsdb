@@ -4,6 +4,7 @@ use std::sync::{Arc, Condvar, Mutex};
 #[derive(Clone)]
 pub struct SyncGate {
     paused: Arc<(Mutex<bool>, Condvar)>,
+    fail_next: Arc<Mutex<bool>>,
 }
 
 impl SyncGate {
@@ -18,6 +19,7 @@ impl SyncGate {
     fn new(paused: bool) -> Self {
         Self {
             paused: Arc::new((Mutex::new(paused), Condvar::new())),
+            fail_next: Arc::new(Mutex::new(false)),
         }
     }
 
@@ -39,5 +41,16 @@ impl SyncGate {
         while *paused {
             paused = self.paused.1.wait(paused).expect("sync gate");
         }
+    }
+
+    pub fn fail_next(&self) {
+        *self.fail_next.lock().expect("sync gate") = true;
+    }
+
+    pub(crate) fn take_fail(&self) -> bool {
+        let mut fail = self.fail_next.lock().expect("sync gate");
+        let armed = *fail;
+        *fail = false;
+        armed
     }
 }
