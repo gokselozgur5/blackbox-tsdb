@@ -1,4 +1,4 @@
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 
 /// Shared byte ceiling for partial frames and queued ingest samples.
 #[derive(Clone)]
@@ -10,6 +10,7 @@ struct Inner {
     total: usize,
     client_limit: usize,
     used: Mutex<usize>,
+    changed: Condvar,
 }
 
 impl StagingBudget {
@@ -26,11 +27,32 @@ impl StagingBudget {
                 total,
                 client_limit,
                 used: Mutex::new(0),
+                changed: Condvar::new(),
             }),
         }
     }
 
+    /// Ceiling that does not constrain a single public `serve_client` call.
+    pub fn unbounded() -> Self {
+        Self::new(usize::MAX, usize::MAX)
+    }
+
     pub fn used(&self) -> usize {
         *self.inner.used.lock().expect("staging budget")
+    }
+
+    pub fn total(&self) -> usize {
+        self.inner.total
+    }
+
+    pub fn client_limit(&self) -> usize {
+        self.inner.client_limit
+    }
+
+    pub fn wait_for_used(&self, target: usize) {
+        let mut used = self.inner.used.lock().expect("staging budget");
+        while *used < target {
+            used = self.inner.changed.wait(used).expect("staging budget");
+        }
     }
 }
