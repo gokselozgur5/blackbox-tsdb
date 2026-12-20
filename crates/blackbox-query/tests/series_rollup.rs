@@ -40,6 +40,14 @@ fn compares_mixed_replay_to_separate_per_series_scans() {
         assert_eq!(actual, per_series(&mixed, series, 10));
     }
     assert_eq!(rows.len(), 4);
+    assert_eq!(rows[0].1.min, 1.0);
+    assert_eq!(rows[0].1.max, 3.0);
+    assert_eq!(rows[1].1.min, 5.0);
+    assert_eq!(rows[1].1.max, 5.0);
+    assert_eq!(rows[2].1.min, 100.0);
+    assert_eq!(rows[2].1.max, 100.0);
+    assert_eq!(rows[3].1.min, 2.0);
+    assert_eq!(rows[3].1.max, 8.0);
 }
 
 #[test]
