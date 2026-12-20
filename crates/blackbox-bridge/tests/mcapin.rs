@@ -1,4 +1,8 @@
-use blackbox_wal::{AppendIo, RepairIo};
+use blackbox_bridge::mcapin::import_mcap;
+use blackbox_engine::{engine::Engine, head::Head};
+use blackbox_wal::{
+    AppendIo, ChannelKey, RepairIo, SeriesCatalog, SeriesId, WalAppender, WalHeader,
+};
 use std::io;
 
 struct MemoryWal(Vec<u8>);
@@ -97,4 +101,40 @@ fn compact_two_channels() -> Vec<u8> {
     inner.extend(message(1, 100, 1.25));
     inner.extend(message(2, 101, -0.0));
     finish(chunk(&inner, 100, 101))
+}
+
+fn open() -> (MemoryWal, MemoryWal, Engine) {
+    let header = WalHeader {
+        flags: 0,
+        created_ns: 0,
+    };
+    (
+        MemoryWal(Vec::new()),
+        MemoryWal(header.encode().to_vec()),
+        Engine::new(Head::new(4, 8)),
+    )
+}
+
+#[test]
+fn imports_two_channels_sharing_a_schema_with_distinct_metadata() {
+    let (mut catalog_io, mut wal_io, engine) = open();
+    let recording = compact_two_channels();
+    let n = {
+        let mut catalog = SeriesCatalog::open(&mut catalog_io).unwrap();
+        let mut wal = WalAppender::open(&mut wal_io).unwrap();
+        import_mcap(recording.as_slice(), &mut catalog, &engine, &mut wal).unwrap()
+    };
+    assert_eq!(n, 2);
+    let catalog = SeriesCatalog::open(&mut catalog_io).unwrap();
+    let ax = ChannelKey::new("/imu", &[("axis", "x")]).unwrap();
+    let ay = ChannelKey::new("/imu", &[("axis", "y")]).unwrap();
+    assert_eq!(catalog.get(&ax), Some(SeriesId(0)));
+    assert_eq!(catalog.get(&ay), Some(SeriesId(1)));
+    let snap = engine.snapshot().unwrap();
+    let xs = snap.scan(SeriesId(0), i64::MIN, i64::MAX).unwrap();
+    let ys = snap.scan(SeriesId(1), i64::MIN, i64::MAX).unwrap();
+    assert_eq!(xs[0].t_ns, 100);
+    assert_eq!(xs[0].value.to_bits(), 1.25f64.to_bits());
+    assert_eq!(ys[0].t_ns, 101);
+    assert_eq!(ys[0].value.to_bits(), (-0.0f64).to_bits());
 }
