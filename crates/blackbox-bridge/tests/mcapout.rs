@@ -122,3 +122,19 @@ fn preserves_channel_associations_ordering_payloads_and_timestamps() {
     assert_eq!(ys[0].value.to_bits(), (-0.0f64).to_bits());
     assert_eq!(xs[1].value.to_bits(), 0x7ff8_0000_0000_0001);
 }
+
+#[test]
+fn empty_recording_is_valid_mcap() {
+    let (_wal_io, engine) = open();
+    let mut recording = Vec::new();
+    let n = export_mcap(&mut recording, &engine.snapshot().unwrap(), &[]).unwrap();
+    assert_eq!(n, 0);
+    assert_eq!(&recording[..8], b"\x89MCAP0\r\n");
+    assert_eq!(&recording[recording.len() - 8..], b"\x89MCAP0\r\n");
+    let (_catalog_io, imported) = import_recording(&recording);
+    let snap = imported.snapshot().unwrap();
+    assert!(snap
+        .scan(SeriesId(0), i64::MIN, i64::MAX)
+        .unwrap()
+        .is_empty());
+}
