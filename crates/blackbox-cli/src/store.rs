@@ -1,4 +1,5 @@
 use crate::frame::IngestSample;
+use crate::sync::SyncGate;
 use blackbox_engine::{engine::Engine, head::Head};
 use blackbox_wal::{
     decode_sample, plan_repair, AppendIo, LockedWal, RepairIo, WalAppender, WalHeader, WAL_HEADER_LEN,
@@ -11,6 +12,7 @@ use std::{
 
 struct SyncWal {
     inner: LockedWal,
+    defer: bool,
 }
 
 impl RepairIo for SyncWal {
@@ -23,6 +25,9 @@ impl RepairIo for SyncWal {
     }
 
     fn sync(&mut self) -> io::Result<()> {
+        if self.defer {
+            return Ok(());
+        }
         self.inner.sync()
     }
 
@@ -41,11 +46,17 @@ impl AppendIo for SyncWal {
 pub struct IngestStore {
     wal_file: SyncWal,
     accepted: Vec<IngestSample>,
+    confirmed: u64,
     engine: Engine,
+    sync: SyncGate,
 }
 
 impl IngestStore {
     pub fn open(dir: &Path) -> io::Result<Self> {
+        Self::open_with_sync(dir, SyncGate::open())
+    }
+
+    pub fn open_with_sync(dir: &Path, sync: SyncGate) -> io::Result<Self> {
         fs::create_dir_all(dir)?;
         let path = dir.join("ingest.wal");
         if !path.exists() {
@@ -62,6 +73,7 @@ impl IngestStore {
         let file = OpenOptions::new().read(true).append(true).open(&path)?;
         let mut wal_file = SyncWal {
             inner: LockedWal::lock(file)?,
+            defer: false,
         };
         let recovered = plan_repair(&mut wal_file)
             .and_then(|plan| plan.apply())
@@ -69,25 +81,60 @@ impl IngestStore {
         let accepted = decode_accepted(&recovered)?;
         let engine = Engine::new(Head::default());
         replay_accepted(&engine, &accepted)?;
+        let confirmed = accepted.len() as u64;
         Ok(Self {
             wal_file,
             accepted,
+            confirmed,
             engine,
+            sync,
         })
     }
 
     pub fn append(&mut self, record: IngestSample) -> io::Result<()> {
+        self.append_buffered(record)?;
+        self.barrier()
+    }
+
+    pub fn append_buffered(&mut self, record: IngestSample) -> io::Result<()> {
+        self.wal_file.defer = true;
         let mut wal = WalAppender::open(&mut self.wal_file)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}")))?;
         self.engine
             .append(&mut wal, record.series, record.sample)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}")))?;
+        self.wal_file.defer = false;
         self.accepted.push(record);
+        Ok(())
+    }
+
+    pub fn barrier(&mut self) -> io::Result<()> {
+        self.sync.wait_until_open();
+        if self.sync.take_fail() {
+            return Err(io::Error::other(format!(
+                "ingest sync failed after confirmed sequence {}",
+                self.confirmed
+            )));
+        }
+        self.wal_file.inner.sync()?;
+        self.confirmed = self.accepted.len() as u64;
         Ok(())
     }
 
     pub fn accepted(&self) -> &[IngestSample] {
         &self.accepted
+    }
+
+    pub fn accepted_seq(&self) -> u64 {
+        self.accepted.len() as u64
+    }
+
+    pub fn confirmed_seq(&self) -> u64 {
+        self.confirmed
+    }
+
+    pub fn sync_gate(&self) -> SyncGate {
+        self.sync.clone()
     }
 }
 
