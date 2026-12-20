@@ -122,3 +122,17 @@ fn spawn_worker(
         }
     })
 }
+
+impl Drop for IngestServer {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        self.gate.resume();
+        if let Some(queue) = self.live.queue.lock().expect("ingest queue").clone() {
+            queue.close();
+        }
+        let _ = TcpStream::connect(self.addr);
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
