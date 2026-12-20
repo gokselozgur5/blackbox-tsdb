@@ -1,7 +1,8 @@
 //! Explicit mapping from CSV source columns to catalog channels.
 
 use crate::csvin::{parse_records, CsvInError};
-use blackbox_wal::ChannelKey;
+use blackbox_engine::engine::Engine;
+use blackbox_wal::{AppendIo, ChannelKey, Sample, SeriesCatalog, WalAppender};
 use std::collections::HashSet;
 use std::io::Read;
 
@@ -149,4 +150,42 @@ fn load_mapped<R: Read>(
         decoded.push(decode_row(&resolved, &fields, width, row)?);
     }
     Ok((resolved, decoded))
+}
+
+/// Import a wide CSV through an explicit column mapping.
+///
+/// Header columns may appear in any order. Mapping and header checks run
+/// before any catalog registration. Timestamps stay integer nanoseconds.
+pub fn import_mapped_csv<R, C, B>(
+    input: R,
+    mapping: &ColumnMap,
+    catalog: &mut SeriesCatalog<'_, C>,
+    engine: &Engine,
+    wal: &mut WalAppender<'_, B>,
+) -> Result<usize, CsvSchemaError>
+where
+    R: Read,
+    C: AppendIo + ?Sized,
+    B: AppendIo + ?Sized,
+{
+    let (resolved, decoded) = load_mapped(input, mapping)?;
+    let mut ids = Vec::new();
+    for (_, key) in &resolved.channels {
+        ids.push(
+            catalog
+                .register(key.clone())
+                .map_err(|_| CsvSchemaError::Catalog)?,
+        );
+    }
+    let mut accepted = 0usize;
+    for (t_ns, values) in decoded {
+        let row = accepted + 2;
+        for (series, value) in ids.iter().copied().zip(values) {
+            engine
+                .append(wal, series, Sample { t_ns, value })
+                .map_err(|_| CsvSchemaError::Write { row })?;
+        }
+        accepted += 1;
+    }
+    Ok(accepted)
 }
