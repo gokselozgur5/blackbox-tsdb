@@ -38,3 +38,15 @@ impl ColumnMap {
         });
     }
 }
+
+/// A mapped CSV import could not finish.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CsvSchemaError {
+    Io,
+    Header,
+    MissingColumn { column: String },
+    AmbiguousColumn { column: String },
+    Malformed { row: usize },
+    Catalog,
+    Write { row: usize },
+}
