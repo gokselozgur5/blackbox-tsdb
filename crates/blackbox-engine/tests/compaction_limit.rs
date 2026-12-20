@@ -157,7 +157,13 @@ fn plans_uneven_rewrite_under_temporary_storage_budget() {
         other => panic!("expected a rewrite plan, got {other:?}"),
     };
     engine
-        .compact_file(&pinned, &plan, &fixture.0.join("output.seg"), output.clone())
+        .compact_file_with_output_limit(
+            &pinned,
+            &plan,
+            &fixture.0.join("output.seg"),
+            output.clone(),
+            budget,
+        )
         .unwrap();
     assert_eq!(replay(&engine.snapshot().unwrap()), replay(&pinned));
     assert_eq!(fs::read(fixture.0.join("output.seg")).unwrap(), output);
