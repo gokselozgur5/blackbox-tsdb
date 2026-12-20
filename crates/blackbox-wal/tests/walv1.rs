@@ -1,4 +1,9 @@
-use blackbox_wal::{decode_sample, encode_sample, Sample, SeriesId, WalHeader, WAL_HEADER_LEN};
+use std::{fs, fs::OpenOptions};
+
+use blackbox_wal::{
+    decode_sample, encode_sample, LockedWal, RepairIo, Sample, SeriesId, WalAppender, WalHeader,
+    WAL_HEADER_LEN,
+};
 
 // Independently archived WAL v1 header. Little-endian, not produced by the crate.
 const HEADER: [u8; WAL_HEADER_LEN] = [
@@ -74,4 +79,36 @@ fn serialized_frames_match_archived_fixtures() {
         assert_eq!(decoded.value.to_bits(), bits);
         assert_eq!(consumed, fixture.len());
     }
+}
+
+#[test]
+fn reopens_a_previously_written_archived_log() {
+    let dir = std::env::temp_dir().join(format!("blackbox-walv1-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("samples.wal");
+    let archived = [HEADER.as_slice(), FRAME_A.as_slice(), FRAME_B.as_slice()].concat();
+    fs::write(&path, &archived).unwrap();
+
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&path)
+        .unwrap();
+    let mut wal = LockedWal::lock(file).unwrap();
+    WalAppender::open(&mut wal).unwrap();
+    let bytes = wal.read_snapshot().unwrap();
+    assert_bytes("reopened log", &bytes, &archived);
+
+    let mut offset = WAL_HEADER_LEN;
+    for (t_ns, bits) in [(42, 0x8000_0000_0000_0000), (43, 0x3ff8_0000_0000_0000)] {
+        let (series, sample, consumed) = decode_sample(&bytes[offset..], offset as u64).unwrap();
+        assert_eq!(series, SeriesId(7));
+        assert_eq!(sample.t_ns, t_ns);
+        assert_eq!(sample.value.to_bits(), bits);
+        offset += consumed;
+    }
+    assert_eq!(offset, bytes.len());
+    drop(wal);
+    fs::remove_file(&path).unwrap();
+    fs::remove_dir(&dir).unwrap();
 }
