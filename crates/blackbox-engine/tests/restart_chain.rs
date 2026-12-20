@@ -44,30 +44,42 @@ fn recover(path: &Path) -> Vec<u8> {
     plan_repair(&mut wal).unwrap().apply().unwrap()
 }
 
-struct InterruptedWal(LockedWal);
+struct InterruptedWal {
+    inner: LockedWal,
+    fail_truncate: bool,
+}
 
 impl RepairIo for InterruptedWal {
     fn read_snapshot(&mut self) -> io::Result<Vec<u8>> {
-        self.0.read_snapshot()
+        self.inner.read_snapshot()
     }
     fn truncate(&mut self, len: u64) -> io::Result<()> {
-        self.0.truncate(len)
+        if self.fail_truncate {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        self.inner.truncate(len)
     }
     fn sync(&mut self) -> io::Result<()> {
+        if self.fail_truncate {
+            return self.inner.sync();
+        }
         Err(io::ErrorKind::Interrupted.into())
     }
     fn repair_sync_required(&self) -> bool {
-        self.0.repair_sync_required()
+        self.inner.repair_sync_required()
     }
 }
 
-fn interrupt_sync(path: &Path, original: &[u8]) {
+fn interrupt_sync(path: &Path, original: &[u8], fail_truncate: bool) {
     let file = OpenOptions::new()
         .read(true)
         .write(true)
         .open(path)
         .unwrap();
-    let mut wal = InterruptedWal(LockedWal::lock(file).unwrap());
+    let mut wal = InterruptedWal {
+        inner: LockedWal::lock(file).unwrap(),
+        fail_truncate,
+    };
     assert!(plan_repair(&mut wal).unwrap().apply().is_err());
     drop(wal);
     fs::write(path, original).unwrap();
@@ -140,10 +152,12 @@ fn uninterrupted_recovery_keeps_confirmed_samples() {
 
 #[test]
 fn first_restart_stops_before_repair_sync_then_reopens() {
-    let fixture = Fixture::new();
-    let path = fixture.0.join("tail.wal");
-    let original = original_image();
-    fs::write(&path, &original).unwrap();
-    interrupt_sync(&path, &original);
-    assert_eq!(recover(&path), confirmed_prefix());
+    for fail_truncate in [true, false] {
+        let fixture = Fixture::new();
+        let path = fixture.0.join("tail.wal");
+        let original = original_image();
+        fs::write(&path, &original).unwrap();
+        interrupt_sync(&path, &original, fail_truncate);
+        assert_eq!(recover(&path), confirmed_prefix());
+    }
 }
