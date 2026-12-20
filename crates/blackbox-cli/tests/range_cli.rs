@@ -1,8 +1,12 @@
+use blackbox_query::merge::merge;
 use blackbox_segment::{
     blocks::{encode_block, Sample as BlockSample, SeriesId as BlockSeries},
     directory::DirectoryEntry,
+    views::IndexedSegmentView,
 };
-use blackbox_wal::{crc32c, encode_sample, Sample, SeriesId, WalHeader};
+use blackbox_wal::{
+    crc32c, decode_sample, encode_sample, Sample, SeriesId, WalHeader, WAL_HEADER_LEN,
+};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -97,4 +101,43 @@ fn run_range(dir: &Path, start: &str, end: &str, series: &[&str]) -> Output {
     command.args(["range", dir.to_str().unwrap(), start, end]);
     command.args(series);
     command.output().unwrap()
+}
+
+fn replay_rows(
+    segment: &[u8],
+    wal: &[u8],
+    channels: &[u32],
+    start_ns: i64,
+    end_ns: i64,
+) -> Vec<u8> {
+    let view = IndexedSegmentView::open(segment).unwrap();
+    let mut sources = Vec::new();
+    for &id in channels {
+        let mut samples = Vec::new();
+        for sample in view.scan_series(BlockSeries(id), start_ns, end_ns).unwrap() {
+            let sample = sample.unwrap();
+            samples.push(Ok::<_, ()>(BlockSample {
+                t_ns: sample.t_ns,
+                value: sample.value,
+            }));
+        }
+        let mut offset = WAL_HEADER_LEN;
+        while offset < wal.len() {
+            let (series, sample, consumed) = decode_sample(&wal[offset..], offset as u64).unwrap();
+            if series.0 == id && sample.t_ns >= start_ns && sample.t_ns <= end_ns {
+                samples.push(Ok(BlockSample {
+                    t_ns: sample.t_ns,
+                    value: sample.value,
+                }));
+            }
+            offset += consumed;
+        }
+        sources.push((BlockSeries(id), samples.into_iter()));
+    }
+    let mut out = Vec::new();
+    for item in merge(sources).unwrap() {
+        let (series, sample) = item.unwrap();
+        out.extend(row(series.0, sample.t_ns, sample.value));
+    }
+    out
 }
