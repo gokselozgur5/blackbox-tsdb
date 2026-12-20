@@ -209,3 +209,50 @@ fn walk_clocks(
     }
     Ok(())
 }
+
+const MAGIC: &[u8] = b"\x89MCAP0\r\n";
+
+fn read_pending(
+    bytes: &[u8],
+) -> Result<(HashMap<u16, ChannelKey>, Vec<PendingClock>), McapInError> {
+    if bytes.len() < 8 || &bytes[..8] != MAGIC {
+        return Err(McapInError::Magic);
+    }
+    let trailer = bytes.len() >= 16 && &bytes[bytes.len() - 8..] == MAGIC;
+    let end = if trailer {
+        bytes.len() - 8
+    } else {
+        bytes.len()
+    };
+    let mut cur = Cursor {
+        bytes: &bytes[8..end],
+        pos: 0,
+    };
+    let (opcode, _) = read_record(&mut cur)?;
+    if opcode != 0x01 {
+        return Err(McapInError::Malformed);
+    }
+    let data_start = cur.pos;
+    let mut saw_end = false;
+    while cur.remaining() > 0 {
+        let (opcode, _) = read_record(&mut cur)?;
+        if opcode == 0x0f {
+            saw_end = true;
+            break;
+        }
+        if opcode == 0x02 {
+            return Err(McapInError::Malformed);
+        }
+    }
+    if !saw_end {
+        return Err(McapInError::Truncated);
+    }
+    if !trailer {
+        return Err(McapInError::Magic);
+    }
+    let data = &bytes[8 + data_start..8 + cur.pos];
+    let mut channels = HashMap::new();
+    let mut clocks = Vec::new();
+    walk_clocks(data, &mut channels, &mut clocks)?;
+    Ok((channels, clocks))
+}
