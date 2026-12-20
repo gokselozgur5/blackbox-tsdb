@@ -1,4 +1,4 @@
-use blackbox_engine::engine::Engine;
+use blackbox_engine::{engine::Engine, snapshot::Snapshot};
 use blackbox_segment::{
     blocks::{encode_block, Sample as BlockSample, SeriesId as BlockSeries},
     directory::DirectoryEntry,
@@ -177,6 +177,23 @@ impl Originals {
     }
 }
 
+fn replay(snapshot: &Snapshot, series: SeriesId) -> Vec<(i64, u64)> {
+    snapshot
+        .scan(series, i64::MIN, i64::MAX)
+        .unwrap()
+        .into_iter()
+        .map(|sample| (sample.t_ns, sample.value.to_bits()))
+        .collect()
+}
+
+fn check_scan(op: &str, engine: &Engine, stream: &Stream, series: SeriesId) {
+    let got = replay(&engine.snapshot().unwrap(), series);
+    let expected = stream.visible(series);
+    if let Some(detail) = first_mismatch(&got, &expected) {
+        fail(op, &detail);
+    }
+}
+
 fn fail(op: &str, detail: &str) -> ! {
     panic!("smallest mismatching input ({op}): {detail}");
 }
@@ -233,4 +250,7 @@ fn encodes_fixture_blocks_with_inclusive_bounds() {
     let mut originals = Originals(Vec::new());
     originals.retain(&fixture.0.join("one.seg"));
     originals.check("retain");
+    stream.deletions.clear();
+    check_scan("scan", &engine, &stream, LEFT);
+    check_scan("scan", &engine, &stream, RIGHT);
 }
