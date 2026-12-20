@@ -161,6 +161,23 @@ impl Stream {
     }
 }
 
+fn fail(op: &str, detail: &str) -> ! {
+    panic!("smallest mismatching input ({op}): {detail}");
+}
+
+fn first_mismatch(got: &[(i64, u64)], expected: &[(i64, u64)]) -> Option<String> {
+    let limit = got.len().min(expected.len());
+    for index in 0..limit {
+        if got[index] != expected[index] {
+            return Some(format!(
+                "index {index} got {:?} expected {:?}",
+                got[index], expected[index]
+            ));
+        }
+    }
+    (got.len() != expected.len()).then(|| format!("len {} expected {}", got.len(), expected.len()))
+}
+
 impl Drop for Fixture {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
@@ -194,4 +211,7 @@ fn encodes_fixture_blocks_with_inclusive_bounds() {
     stream.deletions.push((1, 1));
     assert!(stream.visible(LEFT).is_empty());
     assert!(stream.visible(RIGHT).is_empty());
+    if let Some(detail) = first_mismatch(&stream.visible(LEFT), &[]) {
+        fail("filter", &detail);
+    }
 }
