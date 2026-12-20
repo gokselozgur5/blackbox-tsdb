@@ -1,5 +1,7 @@
 //! MCAP import into catalog registrations and engine writes.
 
+use std::collections::HashMap;
+
 /// An MCAP import could not finish.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum McapInError {
@@ -199,4 +201,49 @@ fn read_record<'a>(cur: &mut Cursor<'a>) -> Result<(u8, &'a [u8]), McapInError> 
         cur.take(len)?
     };
     Ok((opcode, body))
+}
+
+fn walk_records(
+    bytes: &[u8],
+    schemas: &mut HashMap<u16, Schema>,
+    channels: &mut HashMap<u16, Channel>,
+    messages: &mut Vec<Message>,
+) -> Result<(), McapInError> {
+    let mut cur = Cursor { bytes, pos: 0 };
+    while cur.remaining() > 0 {
+        let (opcode, body) = read_record(&mut cur)?;
+        match opcode {
+            0x03 => insert_schema(schemas, parse_schema(body)?)?,
+            0x04 => insert_channel(channels, parse_channel(body)?)?,
+            0x05 => messages.push(parse_message(body)?),
+            0x06 => walk_records(unpack_chunk(body)?, schemas, channels, messages)?,
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn insert_schema(schemas: &mut HashMap<u16, Schema>, schema: Schema) -> Result<(), McapInError> {
+    match schemas.get(&schema.id) {
+        Some(prev) if prev != &schema => Err(McapInError::Malformed),
+        Some(_) => Ok(()),
+        None => {
+            schemas.insert(schema.id, schema);
+            Ok(())
+        }
+    }
+}
+
+fn insert_channel(
+    channels: &mut HashMap<u16, Channel>,
+    channel: Channel,
+) -> Result<(), McapInError> {
+    match channels.get(&channel.id) {
+        Some(prev) if prev != &channel => Err(McapInError::Malformed),
+        Some(_) => Ok(()),
+        None => {
+            channels.insert(channel.id, channel);
+            Ok(())
+        }
+    }
 }
