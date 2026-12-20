@@ -16,6 +16,7 @@ const SERIES: SeriesId = SeriesId(SERIES_ID);
 const SAMPLES_PER_SERIES: usize = 4;
 const GENERATION_BYTES: usize = SAMPLES_PER_SERIES * size_of::<Sample>();
 const BUFFER_LIMIT: usize = 4 * GENERATION_BYTES;
+const CYCLES: i64 = 4;
 
 fn encode_entry(block: &[(i64, f64)], offset: u32) -> (DirectoryEntry, Vec<u8>) {
     let series_id = BlockSeries(SERIES_ID);
@@ -199,17 +200,25 @@ fn reports_active_and_pinned_bytes_and_plateaus_after_release() {
     let observer = Head::with_buffer_limit(1, SAMPLES_PER_SERIES, BUFFER_LIMIT);
     let engine = Engine::new(observer.clone());
     let fixture = Fixture::new();
-    fixture.append(&engine, &cycle_samples(0)[..2]);
-    let active = observer.reserved_buffer_bytes();
-    assert_eq!(active, GENERATION_BYTES);
-    let older = engine.snapshot().unwrap();
-    fixture.append(&engine, &cycle_samples(0)[2..]);
-    let newer = engine.snapshot().unwrap();
-    let held = observer.reserved_buffer_bytes();
-    let pinned = held - active;
-    assert_eq!(held, 2 * GENERATION_BYTES);
-    assert_eq!(pinned, GENERATION_BYTES);
-    drop(older);
-    drop(newer);
-    assert_eq!(observer.reserved_buffer_bytes(), active);
+    let mut originals = Originals(Vec::new());
+    let mut released = Vec::new();
+    for cycle in 0..CYCLES {
+        let samples = cycle_samples(cycle);
+        fixture.append(&engine, &samples[..2]);
+        let active = observer.reserved_buffer_bytes();
+        assert_eq!(active, GENERATION_BYTES);
+        let older = engine.snapshot().unwrap();
+        fixture.append(&engine, &samples[2..]);
+        let newer = engine.snapshot().unwrap();
+        let pinned = observer.reserved_buffer_bytes() - active;
+        assert_eq!(pinned, GENERATION_BYTES);
+        drop(older);
+        fixture.seal(&engine, &format!("gen{cycle}.seg"), &samples);
+        originals.retain(&fixture.0.join(format!("gen{cycle}.seg")));
+        assert_eq!(observer.reserved_buffer_bytes(), GENERATION_BYTES);
+        drop(newer);
+        released.push(observer.reserved_buffer_bytes());
+        originals.check();
+    }
+    assert_eq!(released, vec![0; CYCLES as usize]);
 }
