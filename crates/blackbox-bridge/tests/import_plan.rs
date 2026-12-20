@@ -1,4 +1,5 @@
-use blackbox_wal::{AppendIo, ChannelKey, RepairIo, SeriesCatalog, WalHeader};
+use blackbox_bridge::import_plan::plan_mcap;
+use blackbox_wal::{AppendIo, ChannelKey, RepairIo, SeriesCatalog, SeriesId, WalHeader};
 use std::io;
 
 struct MemoryWal(Vec<u8>);
@@ -95,4 +96,34 @@ fn open() -> (MemoryWal, MemoryWal) {
         created_ns: 0,
     };
     (MemoryWal(Vec::new()), MemoryWal(header.encode().to_vec()))
+}
+
+#[test]
+fn lists_new_and_existing_identities_with_sample_bounds() {
+    let (mut catalog_io, wal_io) = open();
+    let axis_x = ChannelKey::new("/imu", &[("axis", "x")]).unwrap();
+    let axis_y = ChannelKey::new("/imu", &[("axis", "y")]).unwrap();
+    {
+        let mut catalog = SeriesCatalog::open(&mut catalog_io).unwrap();
+        catalog.register(axis_x.clone()).unwrap();
+    }
+    let catalog_before = catalog_io.0.clone();
+    let wal_before = wal_io.0.clone();
+    let plan = {
+        let catalog = SeriesCatalog::open(&mut catalog_io).unwrap();
+        plan_mcap(mixed_recording().as_slice(), &catalog).unwrap()
+    };
+    assert_eq!(plan.channels.len(), 2);
+    assert_eq!(plan.channels[0].key, axis_x);
+    assert_eq!(plan.channels[0].series, Some(SeriesId(0)));
+    assert_eq!(plan.channels[0].min_t_ns, Some(100));
+    assert_eq!(plan.channels[0].max_t_ns, Some(150));
+    assert_eq!(plan.channels[0].samples, 2);
+    assert_eq!(plan.channels[1].key, axis_y);
+    assert_eq!(plan.channels[1].series, None);
+    assert_eq!(plan.channels[1].min_t_ns, Some(101));
+    assert_eq!(plan.channels[1].max_t_ns, Some(101));
+    assert_eq!(plan.channels[1].samples, 1);
+    assert_eq!(catalog_io.0, catalog_before);
+    assert_eq!(wal_io.0, wal_before);
 }
