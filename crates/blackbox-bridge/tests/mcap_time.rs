@@ -1,4 +1,9 @@
-use blackbox_wal::{AppendIo, RepairIo};
+use blackbox_bridge::mcap_time::{export_mcap_retaining_clocks, import_mcap_retaining_clocks};
+use blackbox_bridge::mcapout::McapChannel;
+use blackbox_engine::{engine::Engine, head::Head};
+use blackbox_wal::{
+    AppendIo, ChannelKey, RepairIo, SeriesCatalog, SeriesId, WalAppender, WalHeader,
+};
 use std::io;
 
 struct MemoryWal(Vec<u8>);
@@ -104,4 +109,23 @@ fn message_clocks(bytes: &[u8]) -> Vec<(u64, u64)> {
         }
     }
     clocks
+}
+
+fn open() -> (MemoryWal, MemoryWal, Engine) {
+    let header = WalHeader {
+        flags: 0,
+        created_ns: 0,
+    };
+    (
+        MemoryWal(Vec::new()),
+        MemoryWal(header.encode().to_vec()),
+        Engine::new(Head::new(4, 8)),
+    )
+}
+
+fn imu_channel() -> McapChannel {
+    McapChannel {
+        key: ChannelKey::new("/imu", &[("axis", "x")]).unwrap(),
+        series: SeriesId(0),
+    }
 }
