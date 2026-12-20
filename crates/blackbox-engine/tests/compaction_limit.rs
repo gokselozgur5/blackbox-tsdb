@@ -108,4 +108,22 @@ impl Fixture {
                 .unwrap();
         }
     }
+
+    fn seal(&self, engine: &Engine, name: &str, level: u32, samples: &[(i64, f64)]) {
+        self.append(engine, samples);
+        engine
+            .seal_file_at_level(&self.0.join(name), image(&[samples]), level)
+            .unwrap();
+    }
+
+    fn overlapping(&self) -> Engine {
+        let engine = Engine::new(Default::default());
+        self.seal(&engine, "z.seg", 0, FIRST);
+        self.seal(&engine, "a.seg", 1, SECOND);
+        engine
+    }
+}
+
+fn replacement() -> Vec<u8> {
+    image(&[&[FIRST, SECOND].concat()])
 }
