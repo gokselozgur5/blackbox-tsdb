@@ -144,3 +144,27 @@ fn rejects_unknown_format_revision_without_modifying_the_file() {
     fs::remove_file(&path).unwrap();
     fs::remove_dir(&dir).unwrap();
 }
+
+#[test]
+fn detects_changed_byte_order() {
+    let mut swapped_header = HEADER;
+    swapped_header[4..6].copy_from_slice(&1u16.to_be_bytes());
+    assert_eq!(first_failing_offset(&swapped_header, &HEADER), Some(4));
+    assert_eq!(u16::from_be_bytes([HEADER[4], HEADER[5]]), 256);
+    assert_eq!(
+        WalHeader::decode(&swapped_header),
+        Err(StorageError::UnsupportedVersion(256)),
+    );
+
+    let mut swapped_frame = FRAME_B;
+    swapped_frame[18..].reverse();
+    assert_eq!(first_failing_offset(&swapped_frame, &FRAME_B), Some(18));
+    assert_eq!(
+        u64::from_be_bytes(FRAME_B[18..].try_into().unwrap()),
+        0x0000_0000_0000_f83f,
+    );
+    assert!(matches!(
+        decode_sample(&swapped_frame, 16),
+        Err(StorageError::CorruptFrame { offset: 16, .. }),
+    ));
+}
