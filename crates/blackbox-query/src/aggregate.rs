@@ -42,3 +42,25 @@ impl From<WindowError> for AggregateError {
         Self::Window(error)
     }
 }
+
+fn start(window: Window, value: f64) -> WindowAggregate {
+    WindowAggregate {
+        window,
+        min: value,
+        max: value,
+        sum: value,
+        count: 1,
+    }
+}
+
+fn observe(row: &mut WindowAggregate, value: f64) {
+    row.count += 1;
+    row.sum += value;
+    if row.min.is_nan() || value.is_nan() {
+        row.min = f64::NAN;
+        row.max = f64::NAN;
+    } else {
+        row.min = row.min.min(value);
+        row.max = row.max.max(value);
+    }
+}
