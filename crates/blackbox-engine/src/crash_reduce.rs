@@ -30,3 +30,22 @@ pub struct ReplayCase {
     pub events: Vec<CrashEvent>,
     pub signature: FailureSignature,
 }
+
+/// Return false when a kept read or sync has no preceding write of the same path.
+pub fn file_dependencies_hold(events: &[CrashEvent]) -> bool {
+    let mut written = std::collections::BTreeSet::new();
+    for event in events {
+        match event {
+            CrashEvent::Write { path, .. } => {
+                written.insert(path.as_str());
+            }
+            CrashEvent::Sync { path } | CrashEvent::Read { path } => {
+                if !written.contains(path.as_str()) {
+                    return false;
+                }
+            }
+            CrashEvent::Crash | CrashEvent::Recover => {}
+        }
+    }
+    true
+}
