@@ -117,12 +117,19 @@ fn serve_staged(
             pending.push(seq);
         }
         if !sync.is_paused() {
-            confirm_pending(&mut stream, store, &mut pending)?;
+            let wait_started = std::time::Instant::now();
+            while queue.is_empty() && wait_started.elapsed() < Duration::from_micros(200) {
+                thread::yield_now();
+            }
+            if queue.is_empty() {
+                confirm_pending(&mut stream, store, &mut pending)?;
+            }
         }
     }
     sync.wait_until_open();
     flush_staged_records(store, &mut staged)?;
     confirm_pending(&mut stream, store, &mut pending)?;
+    store.lock().expect("ingest store").end_buffered_session()?;
     let _ = reader.join();
     Ok(())
 }
@@ -136,9 +143,11 @@ fn confirm_pending(
         return Ok(());
     }
     store.lock().expect("ingest store").barrier()?;
+    let mut bytes = Vec::with_capacity(pending.len().saturating_mul(8));
     for seq in pending.drain(..) {
-        stream.write_all(&seq.to_le_bytes())?;
+        bytes.extend_from_slice(&seq.to_le_bytes());
     }
+    stream.write_all(&bytes)?;
     Ok(())
 }
 
@@ -303,6 +312,7 @@ fn spawn_worker(
             let Ok((stream, _)) = listener.accept() else {
                 break;
             };
+            let _ = stream.set_nodelay(true);
             if let Ok(client) = stream.try_clone() {
                 live.clients.lock().expect("ingest client").push(client);
             }
