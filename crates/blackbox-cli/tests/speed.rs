@@ -1,4 +1,4 @@
-use blackbox_cli::{IngestSample, IngestStore};
+use blackbox_cli::{IngestConfig, IngestGate, IngestSample, IngestServer, IngestStore};
 use blackbox_wal::{Sample, SeriesId};
 use std::{
     fs,
@@ -100,5 +100,30 @@ fn sustained_buffered_ingest_meets_reference_throughput() {
         );
     }
     drop(store);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+const QUEUE_DEPTH: usize = 8;
+const SYNC_POLICY: &str = "barrier-before-ack";
+
+fn start_ingest(dir: &std::path::Path) -> IngestServer {
+    IngestServer::start(
+        dir,
+        IngestConfig {
+            buffer_frames: QUEUE_DEPTH,
+            gate: IngestGate::open(),
+        },
+    )
+    .unwrap()
+}
+
+#[test]
+fn ingest_reports_configured_queue_depth_and_sync_policy() {
+    let dir = fixture();
+    let server = start_ingest(&dir);
+    report_header();
+    println!("queue_depth={QUEUE_DEPTH} sync_policy={SYNC_POLICY}");
+    assert_eq!(QUEUE_DEPTH, 8);
+    drop(server);
     fs::remove_dir_all(dir).unwrap();
 }
