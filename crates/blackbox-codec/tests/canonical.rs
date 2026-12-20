@@ -37,6 +37,25 @@ fn read_change(grammar: &mut Grammar<'_>) -> (i64, usize) {
     (change, grammar.pos - start)
 }
 
+fn shortest_width(change: i64) -> usize {
+    match change {
+        0 => 1,
+        -63..=64 => 9,
+        -255..=256 => 12,
+        -2047..=2048 => 16,
+        _ => 68,
+    }
+}
+
+fn encode(timestamps: &[i64]) -> (Vec<u8>, usize) {
+    let mut encoder = blackbox_codec::DeltaEncoder::default();
+    for &timestamp in timestamps {
+        encoder.push(timestamp).unwrap();
+    }
+    let valid = encoder.bit_len();
+    (encoder.finish(), valid)
+}
+
 fn decode(bytes: &[u8], valid: usize) -> Vec<(i64, i64, usize)> {
     let mut grammar = Grammar {
         bytes,
@@ -72,4 +91,20 @@ fn reads_documented_fields_most_significant_bit_first() {
 fn decodes_literal_canonical_bytes_without_the_production_reader() {
     let bytes = [0, 0, 0, 0, 0, 0, 0, 0, 0x50, 0];
     assert_eq!(decode(&bytes, 74), vec![(0, 0, 64), (0, 0, 1), (1, 1, 9)]);
+}
+
+#[test]
+fn traces_shortest_tag_at_every_signed_tier_transition() {
+    let transitions = [
+        -2048, -2047, -256, -255, -64, -63, -1, 0, 1, 64, 65, 256, 257, 2048, 2049,
+    ];
+    for change in transitions {
+        let timestamps = [0, 2048, 4096 + change];
+        let (bytes, valid) = encode(&timestamps);
+        let decoded = decode(&bytes, valid);
+        assert_eq!(decoded[2].0, timestamps[2], "change {change}");
+        for (index, &(_, got, width)) in decoded.iter().enumerate().skip(1) {
+            assert_eq!(width, shortest_width(got), "sample {index} change {got}");
+        }
+    }
 }
