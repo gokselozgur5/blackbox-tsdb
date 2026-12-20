@@ -230,3 +230,31 @@ fn reports_active_and_pinned_bytes_and_plateaus_after_release() {
     assert_eq!(released, vec![0; CYCLES as usize]);
     assert_eq!(sealed_file_bytes, vec![123, 246, 369, 492]);
 }
+
+#[test]
+fn holds_sealed_snapshot_across_next_seal() {
+    let observer = Head::with_buffer_limit(1, SAMPLES_PER_SERIES, BUFFER_LIMIT);
+    let engine = Engine::new(observer.clone());
+    let fixture = Fixture::new();
+    let mut originals = Originals(Vec::new());
+    let first = cycle_samples(0);
+    fixture.append(&engine, &first);
+    fixture.seal(&engine, "gen0.seg", &first);
+    originals.retain(&fixture.0.join("gen0.seg"));
+    let held = engine.snapshot().unwrap();
+    assert_eq!(held.scan(SERIES, 1, 12).unwrap().len(), 3);
+    assert_eq!(observer.reserved_buffer_bytes(), 0);
+    let second = cycle_samples(1);
+    fixture.append(&engine, &second);
+    fixture.seal(&engine, "gen1.seg", &second);
+    originals.retain(&fixture.0.join("gen1.seg"));
+    assert_eq!(held.scan(SERIES, 1, 12).unwrap().len(), 3);
+    assert_eq!(observer.reserved_buffer_bytes(), 0);
+    assert_eq!(
+        engine.snapshot().unwrap().scan(SERIES, 1, 12).unwrap().len(),
+        6
+    );
+    drop(held);
+    assert_eq!(observer.reserved_buffer_bytes(), 0);
+    originals.check();
+}
