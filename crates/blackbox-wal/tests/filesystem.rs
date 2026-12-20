@@ -1,0 +1,47 @@
+use blackbox_wal::LockedWal;
+use std::{
+    fs::{self, OpenOptions},
+    io::ErrorKind,
+    path::PathBuf,
+    sync::atomic::{AtomicUsize, Ordering},
+};
+
+struct Fixture(PathBuf);
+
+impl Fixture {
+    fn new() -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        loop {
+            let n = NEXT.fetch_add(1, Ordering::Relaxed);
+            let dir =
+                std::env::temp_dir().join(format!("blackbox-wal-fs-{}-{n}", std::process::id()));
+            match fs::create_dir(&dir) {
+                Ok(()) => {
+                    OpenOptions::new().write(true).create_new(true).open(dir.join("wal")).unwrap();
+                    return Self(dir);
+                }
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+                Err(error) => panic!("cannot create filesystem fixture: {error}"),
+            }
+        }
+    }
+
+    fn lock(&self) -> LockedWal {
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(self.0.join("wal"))
+            .unwrap();
+        LockedWal::lock(file).unwrap()
+    }
+
+    fn bytes(&self) -> Vec<u8> {
+        fs::read(self.0.join("wal")).unwrap()
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
