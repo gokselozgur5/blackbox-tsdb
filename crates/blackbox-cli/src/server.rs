@@ -1,4 +1,5 @@
 use crate::{
+    frame::IngestSample,
     queue::{FrameQueue, IngestGate},
     reader::read_sample,
     store::IngestStore,
@@ -94,6 +95,29 @@ impl IngestServer {
 
     pub fn addr(&self) -> SocketAddr {
         self.addr
+    }
+
+    pub fn queued_frames(&self) -> usize {
+        self.live
+            .queue
+            .lock()
+            .expect("ingest queue")
+            .as_ref()
+            .map_or(0, |queue| queue.len())
+    }
+
+    pub fn wait_for_queued(&self, target: usize) {
+        let mut slot = self.live.queue.lock().expect("ingest queue");
+        while slot.is_none() {
+            slot = self.live.ready.wait(slot).expect("ingest queue");
+        }
+        let queue = Arc::clone(slot.as_ref().expect("live queue"));
+        drop(slot);
+        queue.wait_for_len(target);
+    }
+
+    pub fn accepted(&self) -> Vec<IngestSample> {
+        self.store.lock().expect("ingest store").accepted().to_vec()
     }
 }
 
