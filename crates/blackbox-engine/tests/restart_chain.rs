@@ -1,8 +1,8 @@
-use blackbox_wal::{decode_sample, WalHeader, WAL_HEADER_LEN};
-use std::fs;
+use blackbox_wal::{decode_sample, plan_repair, LockedWal, WalHeader, WAL_HEADER_LEN};
+use std::fs::{self, OpenOptions};
 #[cfg(unix)]
 use std::os::unix::fs::DirBuilderExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -31,6 +31,16 @@ fn decode_samples(bytes: &[u8]) -> Vec<(u32, i64, u64)> {
         offset += consumed;
     }
     samples
+}
+
+fn recover(path: &Path) -> Vec<u8> {
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .unwrap();
+    let mut wal = LockedWal::lock(file).unwrap();
+    plan_repair(&mut wal).unwrap().apply().unwrap()
 }
 
 struct Fixture(PathBuf);
@@ -84,4 +94,16 @@ fn original_image_keeps_one_confirmed_sample() {
     assert_eq!(retained, original);
     assert_eq!(decode_samples(&confirmed_prefix()), EXPECTED);
     assert_eq!(retained, original_image());
+}
+
+#[test]
+fn uninterrupted_recovery_keeps_confirmed_samples() {
+    let fixture = Fixture::new();
+    let path = fixture.0.join("tail.wal");
+    let original = original_image();
+    fs::write(&path, &original).unwrap();
+    let recovered = recover(&path);
+    assert_eq!(recovered, confirmed_prefix(), "original {original:?}");
+    assert_eq!(decode_samples(&recovered), EXPECTED);
+    assert_eq!(fs::read(&path).unwrap(), confirmed_prefix());
 }
