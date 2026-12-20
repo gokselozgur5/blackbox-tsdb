@@ -56,6 +56,40 @@ fn encode(timestamps: &[i64]) -> (Vec<u8>, usize) {
     (encoder.finish(), valid)
 }
 
+fn mismatch(timestamps: &[i64]) -> Option<String> {
+    let (bytes, valid) = encode(timestamps);
+    let decoded = decode(&bytes, valid);
+    if decoded.len() != timestamps.len() {
+        return Some(format!("decoded {} of {}", decoded.len(), timestamps.len()));
+    }
+    for (index, (&want, &(got, change, width))) in timestamps.iter().zip(&decoded).enumerate() {
+        if got != want {
+            return Some(format!("sample {index}: {got} != {want}"));
+        }
+        if index > 0 && width != shortest_width(change) {
+            return Some(format!(
+                "sample {index}: {width} > {}",
+                shortest_width(change)
+            ));
+        }
+    }
+    None
+}
+
+fn retain_smallest(timestamps: &[i64]) {
+    if mismatch(timestamps).is_none() {
+        return;
+    }
+    for end in 1..=timestamps.len() {
+        if let Some(detail) = mismatch(&timestamps[..end]) {
+            panic!(
+                "smallest mismatch at {end}: {:?} ({detail})",
+                &timestamps[..end]
+            );
+        }
+    }
+}
+
 fn decode(bytes: &[u8], valid: usize) -> Vec<(i64, i64, usize)> {
     let mut grammar = Grammar {
         bytes,
@@ -106,5 +140,6 @@ fn traces_shortest_tag_at_every_signed_tier_transition() {
         for (index, &(_, got, width)) in decoded.iter().enumerate().skip(1) {
             assert_eq!(width, shortest_width(got), "sample {index} change {got}");
         }
+        retain_smallest(&timestamps);
     }
 }
