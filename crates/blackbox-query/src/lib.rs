@@ -4,6 +4,7 @@
 pub mod aggregate;
 pub mod asof;
 pub mod asof_resume;
+pub mod compensated;
 pub mod merge;
 pub mod selection_scan;
 pub mod series_rollup;
