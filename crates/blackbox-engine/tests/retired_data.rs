@@ -184,6 +184,48 @@ impl Originals {
     }
 }
 
+fn bits(samples: &[(i64, f64)]) -> Vec<(i64, u64)> {
+    samples
+        .iter()
+        .map(|&(t_ns, value)| (t_ns, value.to_bits()))
+        .collect()
+}
+
+fn seed(fixture: &Fixture, engine: &Engine, originals: &mut Originals) -> Stream {
+    let layout = [
+        (
+            "deep.seg",
+            2,
+            &[(1, 1.0), (2, 2.0), (3, 3.0), (4, 4.0)][..],
+            &[(1, 101.0), (2, 102.0), (4, 104.0)][..],
+        ),
+        (
+            "mid.seg",
+            1,
+            &[(3, 30.0), (4, 40.0), (5, 5.0), (6, 6.0)][..],
+            &[(4, 140.0), (6, 106.0)][..],
+        ),
+        (
+            "top.seg",
+            0,
+            &[(5, 50.0), (6, 60.0), (7, 7.0), (8, 8.0)][..],
+            &[(6, 160.0), (8, 108.0)][..],
+        ),
+    ];
+    let mut stream = Stream::default();
+    for (name, level, left, right) in layout {
+        fixture.seal(engine, name, level, left, right);
+        let path = fixture.0.join(name);
+        originals.retain(&path);
+        stream.files.push(File {
+            path,
+            left: bits(left),
+            right: bits(right),
+        });
+    }
+    stream
+}
+
 fn replay(snapshot: &Snapshot, series: SeriesId) -> Vec<(i64, u64)> {
     snapshot
         .scan(series, i64::MIN, i64::MAX)
@@ -263,4 +305,10 @@ fn encodes_fixture_blocks_with_inclusive_bounds() {
     stream.deletions.clear();
     check_scan("scan", &engine, &stream, LEFT);
     check_scan("scan", &engine, &stream, RIGHT);
+    let engine = Engine::new(Default::default());
+    let fixture = Fixture::new();
+    let mut originals = Originals(Vec::new());
+    let stream = seed(&fixture, &engine, &mut originals);
+    check_scan("seed", &engine, &stream, LEFT);
+    check_scan("seed", &engine, &stream, RIGHT);
 }
