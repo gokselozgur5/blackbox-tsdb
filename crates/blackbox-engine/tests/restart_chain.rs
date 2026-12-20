@@ -1,5 +1,6 @@
-use blackbox_wal::{decode_sample, plan_repair, LockedWal, WalHeader, WAL_HEADER_LEN};
+use blackbox_wal::{decode_sample, plan_repair, LockedWal, RepairIo, WalHeader, WAL_HEADER_LEN};
 use std::fs::{self, OpenOptions};
+use std::io;
 #[cfg(unix)]
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
@@ -41,6 +42,35 @@ fn recover(path: &Path) -> Vec<u8> {
         .unwrap();
     let mut wal = LockedWal::lock(file).unwrap();
     plan_repair(&mut wal).unwrap().apply().unwrap()
+}
+
+struct InterruptedWal(LockedWal);
+
+impl RepairIo for InterruptedWal {
+    fn read_snapshot(&mut self) -> io::Result<Vec<u8>> {
+        self.0.read_snapshot()
+    }
+    fn truncate(&mut self, len: u64) -> io::Result<()> {
+        self.0.truncate(len)
+    }
+    fn sync(&mut self) -> io::Result<()> {
+        Err(io::ErrorKind::Interrupted.into())
+    }
+    fn repair_sync_required(&self) -> bool {
+        self.0.repair_sync_required()
+    }
+}
+
+fn interrupt_sync(path: &Path, original: &[u8]) {
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .unwrap();
+    let mut wal = InterruptedWal(LockedWal::lock(file).unwrap());
+    assert!(plan_repair(&mut wal).unwrap().apply().is_err());
+    drop(wal);
+    fs::write(path, original).unwrap();
 }
 
 struct Fixture(PathBuf);
@@ -106,4 +136,14 @@ fn uninterrupted_recovery_keeps_confirmed_samples() {
     assert_eq!(recovered, confirmed_prefix(), "original {original:?}");
     assert_eq!(decode_samples(&recovered), EXPECTED);
     assert_eq!(fs::read(&path).unwrap(), confirmed_prefix());
+}
+
+#[test]
+fn first_restart_stops_before_repair_sync_then_reopens() {
+    let fixture = Fixture::new();
+    let path = fixture.0.join("tail.wal");
+    let original = original_image();
+    fs::write(&path, &original).unwrap();
+    interrupt_sync(&path, &original);
+    assert_eq!(recover(&path), confirmed_prefix());
 }
