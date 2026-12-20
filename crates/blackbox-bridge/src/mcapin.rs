@@ -187,3 +187,16 @@ fn unpack_chunk(body: &[u8]) -> Result<&[u8], McapInError> {
     }
     Ok(records)
 }
+
+const MAGIC: &[u8] = b"\x89MCAP0\r\n";
+
+fn read_record<'a>(cur: &mut Cursor<'a>) -> Result<(u8, &'a [u8]), McapInError> {
+    let opcode = cur.take(1).map_err(|_| McapInError::Truncated)?[0];
+    let len = cur.u64()? as usize;
+    let body = if opcode == 0x06 {
+        cur.take(len).map_err(|_| McapInError::TruncatedChunk)?
+    } else {
+        cur.take(len)?
+    };
+    Ok((opcode, body))
+}
