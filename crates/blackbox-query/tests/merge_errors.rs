@@ -38,11 +38,24 @@ fn replay(order: [Src; 2]) -> (Vec<(SeriesId, Sample)>, Option<&'static str>) {
     (prefix, None)
 }
 
+fn independent_want() -> (Vec<(SeriesId, Sample)>, Option<&'static str>) {
+    let err = if LOW.0 < HIGH.0 { LOW.2 } else { HIGH.2 };
+    (expected_prefix(), Some(err))
+}
+
 #[test]
 fn permuted_source_order_keeps_the_same_first_error() {
-    let err = if LOW.0 < HIGH.0 { LOW.2 } else { HIGH.2 };
-    let want = (expected_prefix(), Some(err));
+    let want = independent_want();
     for order in [[LOW, HIGH], [HIGH, LOW]] {
         assert_eq!(replay(order), want);
+    }
+}
+
+#[test]
+fn every_run_keeps_the_same_error_and_emitted_prefix() {
+    let want = independent_want();
+    for _ in 0..8 {
+        assert_eq!(replay([LOW, HIGH]), want);
+        assert_eq!(replay([HIGH, LOW]), want);
     }
 }
