@@ -63,3 +63,29 @@ pub fn serve_client(
     let _ = reader.join();
     Ok(())
 }
+
+fn spawn_worker(
+    listener: TcpListener,
+    stop: Arc<AtomicBool>,
+    live: Arc<LiveQueue>,
+    store: Arc<Mutex<IngestStore>>,
+    gate: IngestGate,
+    limit: usize,
+) -> JoinHandle<()> {
+    thread::spawn(move || {
+        while !stop.load(Ordering::SeqCst) {
+            let Ok((stream, _)) = listener.accept() else {
+                break;
+            };
+            if stop.load(Ordering::SeqCst) {
+                break;
+            }
+            let queue = Arc::new(FrameQueue::new(limit));
+            *live.queue.lock().expect("ingest queue") = Some(Arc::clone(&queue));
+            live.ready.notify_all();
+            let _ = serve_client(stream, &queue, &store, &gate);
+            queue.close();
+            *live.queue.lock().expect("ingest queue") = None;
+        }
+    })
+}
