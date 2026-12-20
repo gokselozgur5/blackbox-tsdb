@@ -168,7 +168,6 @@ fn serve_staged(
     sync.wait_until_open();
     flush_staged_records(store, &mut staged)?;
     confirm_pending(&mut stream, store, &mut pending)?;
-    store.lock().expect("ingest store").end_buffered_session()?;
     if let Some(reader) = reader {
         let _ = reader.join();
     }
@@ -202,10 +201,7 @@ fn flush_staged_records(
         return Ok(());
     }
     let mut ingest = store.lock().expect("ingest store");
-    if !ingest.buffered_session_open() {
-        ingest.begin_buffered_session()?;
-    }
-    ingest.append_buffered_session_chunks(staged, STAGED_DRAIN_BATCH)?;
+    ingest.append_buffered_chunks(staged, STAGED_DRAIN_BATCH)?;
     staged.clear();
     Ok(())
 }
