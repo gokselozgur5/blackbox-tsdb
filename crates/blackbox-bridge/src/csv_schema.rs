@@ -102,3 +102,25 @@ fn resolve(header: &[String], mapping: &ColumnMap) -> Result<Resolved, CsvSchema
     }
     Ok(Resolved { time, channels })
 }
+
+fn decode_row(
+    resolved: &Resolved,
+    fields: &[String],
+    width: usize,
+    row: usize,
+) -> Result<(i64, Vec<f64>), CsvSchemaError> {
+    if fields.len() != width {
+        return Err(CsvSchemaError::Malformed { row });
+    }
+    let t_ns = fields[resolved.time]
+        .parse::<i64>()
+        .map_err(|_| CsvSchemaError::Malformed { row })?;
+    let mut values = Vec::with_capacity(resolved.channels.len());
+    for (index, _) in &resolved.channels {
+        let value = fields[*index]
+            .parse::<f64>()
+            .map_err(|_| CsvSchemaError::Malformed { row })?;
+        values.push(value);
+    }
+    Ok((t_ns, values))
+}
