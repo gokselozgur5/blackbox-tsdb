@@ -44,20 +44,18 @@ impl SyncWal {
         pending.clear();
         Ok(())
     }
-}
 
-impl RepairIo for SyncWal {
-    fn read_snapshot(&mut self) -> io::Result<Vec<u8>> {
+    fn read_snapshot_shared(&self) -> io::Result<Vec<u8>> {
         self.flush_pending()?;
         self.lock_inner().read_snapshot()
     }
 
-    fn truncate(&mut self, len: u64) -> io::Result<()> {
+    fn truncate_shared(&self, len: u64) -> io::Result<()> {
         self.flush_pending()?;
         self.lock_inner().truncate(len)
     }
 
-    fn sync(&mut self) -> io::Result<()> {
+    fn sync_shared(&self) -> io::Result<()> {
         if self.defer.load(Ordering::SeqCst) {
             return Ok(());
         }
@@ -65,13 +63,7 @@ impl RepairIo for SyncWal {
         self.lock_inner().sync()
     }
 
-    fn repair_sync_required(&self) -> bool {
-        self.lock_inner().repair_sync_required()
-    }
-}
-
-impl AppendIo for SyncWal {
-    fn write_at_end(&mut self, bytes: &[u8]) -> io::Result<usize> {
+    fn write_at_end_shared(&self, bytes: &[u8]) -> io::Result<usize> {
         if self.defer.load(Ordering::SeqCst) {
             self.pending
                 .lock()
@@ -81,6 +73,30 @@ impl AppendIo for SyncWal {
         }
         self.flush_pending()?;
         self.lock_inner().write_at_end(bytes)
+    }
+}
+
+impl RepairIo for SyncWal {
+    fn read_snapshot(&mut self) -> io::Result<Vec<u8>> {
+        self.read_snapshot_shared()
+    }
+
+    fn truncate(&mut self, len: u64) -> io::Result<()> {
+        self.truncate_shared(len)
+    }
+
+    fn sync(&mut self) -> io::Result<()> {
+        self.sync_shared()
+    }
+
+    fn repair_sync_required(&self) -> bool {
+        self.lock_inner().repair_sync_required()
+    }
+}
+
+impl AppendIo for SyncWal {
+    fn write_at_end(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.write_at_end_shared(bytes)
     }
 }
 
