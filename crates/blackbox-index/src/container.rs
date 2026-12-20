@@ -81,11 +81,21 @@ impl Container {
     }
 
     pub(crate) fn iter(&self) -> impl Iterator<Item = u16> + '_ {
-        let (ids, words): (&[u16], &[u64]) = match self {
-            Self::Sparse(ids) => (ids, &[]),
-            Self::Dense { words, .. } => (&[], words),
+        self.iter_from(0)
+    }
+
+    pub(crate) fn iter_from(&self, start: u16) -> impl Iterator<Item = u16> + '_ {
+        let sparse_start = match self {
+            Self::Sparse(ids) => ids.partition_point(|&id| id < start),
+            Self::Dense { .. } => 0,
         };
-        ids.iter().copied().chain(bitmap_members(words))
+        let (ids, words, dense_start): (&[u16], &[u64], u16) = match self {
+            Self::Sparse(ids) => (&ids[sparse_start..], &[], 0),
+            Self::Dense { words, .. } => (&[], words, start),
+        };
+        ids.iter()
+            .copied()
+            .chain(bitmap_members_from(words, dense_start))
     }
 }
 
