@@ -26,3 +26,44 @@ fn sample(t_ns: i64) -> Sample {
         value: t_ns as f64,
     }
 }
+
+#[test]
+fn slow_engine_keeps_buffer_bounded_and_acks_in_order() {
+    let dir = fixture();
+    let gate = IngestGate::paused();
+    let server = IngestServer::start(
+        &dir,
+        IngestConfig {
+            buffer_frames: 2,
+            gate: gate.clone(),
+        },
+    )
+    .unwrap();
+    let mut client = TcpStream::connect(server.addr()).unwrap();
+    let writer = thread::spawn({
+        let mut client = client.try_clone().unwrap();
+        move || {
+            for t_ns in 0..6 {
+                client
+                    .write_all(&encode_frame(SeriesId(1), sample(t_ns)))
+                    .unwrap();
+            }
+        }
+    });
+    server.wait_for_queued(2);
+    assert!(server.queued_frames() <= 2);
+    client.set_nonblocking(true).unwrap();
+    let mut ack = [0; 8];
+    assert!(client.read(&mut ack).is_err());
+    client.set_nonblocking(false).unwrap();
+    gate.resume();
+    writer.join().unwrap();
+    for expected in 1..=6u64 {
+        client.read_exact(&mut ack).unwrap();
+        assert_eq!(u64::from_le_bytes(ack), expected);
+    }
+    assert_eq!(server.accepted().len(), 6);
+    drop(client);
+    drop(server);
+    fs::remove_dir_all(dir).unwrap();
+}
