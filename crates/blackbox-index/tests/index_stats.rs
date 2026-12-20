@@ -209,4 +209,11 @@ fn reconciles_encoded_sizes_and_reports_sparse_identifier_cost() {
     assert_eq!(sparse_ids, SERIES as usize);
     assert_eq!(sparse, sparse_ids * 2);
     assert!(sparse / sparse_ids > 0);
+    let mut dense_list = PostingList::new();
+    for id in 0..5000 {
+        dense_list.insert(SeriesId(id));
+    }
+    let (dense_sparse, dense_bytes, dense_sparse_ids) = posting_payload(&dense_list);
+    assert_eq!((dense_sparse, dense_bytes, dense_sparse_ids), (0, 8192, 0));
+    assert!(sparse / sparse_ids > dense_bytes / 5000);
 }
