@@ -2,7 +2,7 @@
 
 use crate::mcapin::McapInError;
 use crate::mcapout::McapOutError;
-use blackbox_wal::{ChannelKey, SeriesId};
+use blackbox_wal::{AppendIo, ChannelKey, SeriesCatalog, SeriesId};
 use std::collections::HashMap;
 
 /// Clock domain stored in `Sample.t_ns` after MCAP import.
@@ -255,4 +255,26 @@ fn read_pending(
     let mut clocks = Vec::new();
     walk_clocks(data, &mut channels, &mut clocks)?;
     Ok((channels, clocks))
+}
+
+fn bind_clocks(
+    channels: &HashMap<u16, ChannelKey>,
+    pending: Vec<PendingClock>,
+    catalog: &SeriesCatalog<'_, impl AppendIo + ?Sized>,
+) -> Result<Vec<MessageClock>, McapTimeError> {
+    let mut clocks = Vec::new();
+    for clock in pending {
+        let key = channels
+            .get(&clock.channel_id)
+            .ok_or(McapTimeError::Import(McapInError::Malformed))?;
+        let series = catalog
+            .get(key)
+            .ok_or(McapTimeError::Import(McapInError::Catalog))?;
+        clocks.push(MessageClock {
+            series,
+            log_time: clock.log_time,
+            publish_time: clock.publish_time,
+        });
+    }
+    Ok(clocks)
 }
