@@ -141,3 +141,41 @@ fn replay_rows(
     }
     out
 }
+
+fn sample(t_ns: i64, value: f64) -> Sample {
+    Sample { t_ns, value }
+}
+
+#[test]
+fn streams_two_channels_across_head_and_segment_against_replay() {
+    let fixture = Fixture::create();
+    let sealed = [
+        (SeriesId(3), sample(10, 1.0)),
+        (SeriesId(7), sample(10, 2.0)),
+        (SeriesId(9), sample(10, 9.0)),
+        (SeriesId(3), sample(20, 3.0)),
+        (SeriesId(7), sample(20, 4.0)),
+    ];
+    let head = [
+        (SeriesId(3), sample(20, 5.0)),
+        (SeriesId(7), sample(30, 6.0)),
+        (SeriesId(3), sample(30, 7.0)),
+        (SeriesId(9), sample(30, 8.0)),
+    ];
+    let segment_path = fixture.0.join("sealed.seg");
+    let wal_path = fixture.0.join("ingest.wal");
+    write_segment(&segment_path, &sealed);
+    write_wal(&wal_path, &head);
+    let expected = replay_rows(
+        &fs::read(&segment_path).unwrap(),
+        &fs::read(&wal_path).unwrap(),
+        &[3, 7],
+        10,
+        30,
+    );
+    let output = run_range(&fixture.0, "10", "30", &["3", "7"]);
+    assert_eq!(output.status.code(), Some(0));
+    assert!(output.stderr.is_empty());
+    assert_eq!(output.stdout, expected);
+    assert!(!expected.is_empty());
+}
