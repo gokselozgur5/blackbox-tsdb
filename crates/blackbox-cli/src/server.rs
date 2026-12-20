@@ -471,6 +471,11 @@ fn spawn_apply(
                 if failed.is_some() {
                     break;
                 }
+                if sync.is_paused() {
+                    sync.wait_timeout(Duration::from_millis(5));
+                } else if live_clients.iter().all(|client| client.queue.is_empty()) {
+                    thread::yield_now();
+                }
             }
             for client in live_clients.drain(..) {
                 finish_client(&live, client);
