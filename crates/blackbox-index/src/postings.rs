@@ -5,7 +5,7 @@ use blackbox_wal::SeriesId;
 use crate::container::Container;
 
 /// An in-memory, compressed set of series identifiers.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct PostingList {
     containers: BTreeMap<u16, Container>,
 }
