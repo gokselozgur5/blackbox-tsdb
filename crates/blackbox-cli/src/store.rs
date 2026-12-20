@@ -13,20 +13,25 @@ use std::{
 };
 
 struct SyncWal {
-    inner: LockedWal,
+    inner: Mutex<LockedWal>,
     defer: bool,
     pending: Mutex<Vec<u8>>,
 }
 
 impl SyncWal {
-    fn flush_pending(&mut self) -> io::Result<()> {
+    fn lock_inner(&self) -> std::sync::MutexGuard<'_, LockedWal> {
+        self.inner.lock().expect("ingest wal")
+    }
+
+    fn flush_pending(&self) -> io::Result<()> {
         let mut pending = self.pending.lock().expect("ingest wal buffer");
         if pending.is_empty() {
             return Ok(());
         }
         let mut remaining = pending.as_slice();
+        let mut inner = self.lock_inner();
         while !remaining.is_empty() {
-            match self.inner.write_at_end(remaining) {
+            match inner.write_at_end(remaining) {
                 Ok(0) => return Err(io::Error::from(io::ErrorKind::WriteZero)),
                 Ok(written) => remaining = &remaining[written..],
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
@@ -41,12 +46,12 @@ impl SyncWal {
 impl RepairIo for SyncWal {
     fn read_snapshot(&mut self) -> io::Result<Vec<u8>> {
         self.flush_pending()?;
-        self.inner.read_snapshot()
+        self.lock_inner().read_snapshot()
     }
 
     fn truncate(&mut self, len: u64) -> io::Result<()> {
         self.flush_pending()?;
-        self.inner.truncate(len)
+        self.lock_inner().truncate(len)
     }
 
     fn sync(&mut self) -> io::Result<()> {
@@ -54,11 +59,11 @@ impl RepairIo for SyncWal {
             return Ok(());
         }
         self.flush_pending()?;
-        self.inner.sync()
+        self.lock_inner().sync()
     }
 
     fn repair_sync_required(&self) -> bool {
-        self.inner.repair_sync_required()
+        self.lock_inner().repair_sync_required()
     }
 }
 
@@ -72,7 +77,7 @@ impl AppendIo for SyncWal {
             return Ok(bytes.len());
         }
         self.flush_pending()?;
-        self.inner.write_at_end(bytes)
+        self.lock_inner().write_at_end(bytes)
     }
 }
 
@@ -108,7 +113,7 @@ impl IngestStore {
         }
         let file = OpenOptions::new().read(true).append(true).open(&path)?;
         let mut wal_file = SyncWal {
-            inner: LockedWal::lock(file)?,
+            inner: Mutex::new(LockedWal::lock(file)?),
             defer: false,
             pending: Mutex::new(Vec::new()),
         };
