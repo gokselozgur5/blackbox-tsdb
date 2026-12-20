@@ -277,3 +277,26 @@ fn compact(fixture: &Fixture, engine: &Engine, store: &mut Store, dest: &str) ->
     });
     true
 }
+
+struct Pin {
+    snapshot: blackbox_engine::snapshot::Snapshot,
+    visible: Vec<(i64, u64)>,
+}
+
+fn pin(engine: &Engine, store: &Store) -> Pin {
+    Pin {
+        snapshot: engine.snapshot().unwrap(),
+        visible: store.visible(),
+    }
+}
+
+fn check_pin(step: usize, op: &str, held: &Pin) {
+    let got = replay(&held.snapshot);
+    if got != held.visible {
+        fail(
+            step,
+            op,
+            &format!("pinned scan {got:?} expected {:?}", held.visible),
+        );
+    }
+}
