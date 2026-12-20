@@ -1,6 +1,6 @@
 #![cfg(unix)]
 
-use blackbox_engine::seal::{Destination, FileSeal, SealStorage};
+use blackbox_engine::seal::{seal, Destination, FileSeal, SealError, SealStorage};
 use blackbox_wal::{LockedWal, Sample, SeriesId, WalAppender, WalHeader};
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -164,5 +164,51 @@ impl SealStorage for ExhaustingSeal {
 
     fn sync_directory(&mut self) -> io::Result<()> {
         self.inner.sync_directory()
+    }
+}
+
+fn assert_bytes(label: &str, observed: &[u8], expected: &[u8]) {
+    if observed == expected {
+        return;
+    }
+    let mut n = 1;
+    let max = observed.len().max(expected.len());
+    while n < max && observed.get(..n) == expected.get(..n) {
+        n += 1;
+    }
+    panic!(
+        "{label}: smallest mismatch at {n}: observed {:?} expected {:?}",
+        observed.get(..n.min(observed.len())),
+        expected.get(..n.min(expected.len()))
+    );
+}
+
+#[test]
+fn exhausts_space_while_writing_segment_regions() {
+    for (region, limit) in [
+        ("block body", 40),
+        ("directory metadata", 80),
+        ("footer", 108),
+    ] {
+        let fixture = Fixture::new();
+        let wal = fixture.0.join("head.wal");
+        let destination = fixture.0.join("7.seg");
+        acknowledge(&wal);
+        let original = fs::read(&wal).unwrap();
+        let mut storage = ExhaustingSeal {
+            inner: FileSeal::new(destination.clone()),
+            staging: destination.with_extension("seg.tmp"),
+            writer: None,
+            limit,
+        };
+        let result = seal(&mut storage, IMAGE, || panic!("retired {region}"));
+        assert!(
+            matches!(result, Err(SealError::Write(_))),
+            "{region}: {result:?}"
+        );
+        assert!(!destination.exists(), "{region}");
+        assert_bytes(region, &fs::read(&wal).unwrap(), &original);
+        let staged = fs::read(destination.with_extension("seg.tmp")).unwrap();
+        assert_bytes(region, &staged, &IMAGE[..limit]);
     }
 }
