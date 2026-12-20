@@ -78,6 +78,8 @@ const SERIES: u32 = 128;
 const WARMUP_PER_SERIES: i64 = 256;
 const MEASURE_PER_SERIES: i64 = 1536;
 const MIN_SAMPLES_PER_SEC: f64 = 1_000_000.0;
+const QUEUE_DEPTH: usize = 8;
+const MAX_DRAIN_BATCH: usize = QUEUE_DEPTH + 1;
 
 #[test]
 fn sustained_buffered_ingest_meets_reference_throughput() {
@@ -88,14 +90,18 @@ fn sustained_buffered_ingest_meets_reference_throughput() {
     store.append_buffered_batch(&warmup).unwrap();
     store.barrier().unwrap();
     let started = Instant::now();
-    store.append_buffered_batch(&measured).unwrap();
+    store
+        .append_buffered_chunks(&measured, MAX_DRAIN_BATCH)
+        .unwrap();
     store.barrier().unwrap();
     let elapsed = started.elapsed();
     let samples = measured.len() as u64;
     let rate = samples as f64 / elapsed.as_secs_f64();
     report_header();
-    println!("workload=single-thread buffered WAL append and head encoding");
-    println!("series={SERIES} warmup={WARMUP_PER_SERIES} samples={samples}");
+    println!("workload=single-thread buffered WAL append at configured queue drain bound");
+    println!(
+        "series={SERIES} warmup={WARMUP_PER_SERIES} samples={samples} queue_depth={QUEUE_DEPTH} max_drain_batch={MAX_DRAIN_BATCH}"
+    );
     println!("elapsed_ns={} rate={rate:.0}", elapsed.as_nanos());
     assert_eq!(store.accepted().len() as u64, warmup.len() as u64 + samples);
     if !cfg!(debug_assertions) {
@@ -108,7 +114,6 @@ fn sustained_buffered_ingest_meets_reference_throughput() {
     fs::remove_dir_all(dir).unwrap();
 }
 
-const QUEUE_DEPTH: usize = 8;
 const SYNC_POLICY: &str = "barrier-before-ack";
 
 fn start_ingest(dir: &std::path::Path) -> IngestServer {
