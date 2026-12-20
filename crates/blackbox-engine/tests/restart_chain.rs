@@ -50,7 +50,6 @@ struct InterruptedWal {
     fail_sync: bool,
     fail_read: Option<usize>,
     reads: usize,
-    synced: bool,
 }
 
 impl RepairIo for InterruptedWal {
@@ -71,22 +70,14 @@ impl RepairIo for InterruptedWal {
         if self.fail_sync {
             return Err(io::ErrorKind::Interrupted.into());
         }
-        self.inner.sync()?;
-        self.synced = true;
-        Ok(())
+        self.inner.sync()
     }
     fn repair_sync_required(&self) -> bool {
         self.inner.repair_sync_required()
     }
 }
 
-fn interrupt_repair(
-    path: &Path,
-    original: &[u8],
-    fail_truncate: bool,
-    fail_sync: bool,
-    fail_read: Option<usize>,
-) {
+fn interrupt_repair(path: &Path, fail_truncate: bool, fail_sync: bool, fail_read: Option<usize>) {
     let file = OpenOptions::new()
         .read(true)
         .write(true)
@@ -98,14 +89,8 @@ fn interrupt_repair(
         fail_sync,
         fail_read,
         reads: 0,
-        synced: false,
     };
     assert!(plan_repair(&mut wal).and_then(|plan| plan.apply()).is_err());
-    let synced = wal.synced;
-    drop(wal);
-    if !synced {
-        fs::write(path, original).unwrap();
-    }
 }
 
 struct Fixture(PathBuf);
@@ -186,7 +171,7 @@ fn first_restart_stops_at_each_durable_boundary_then_reopens() {
         let path = fixture.0.join("tail.wal");
         let original = original_image();
         fs::write(&path, &original).unwrap();
-        interrupt_repair(&path, &original, fail_truncate, fail_sync, fail_read);
+        interrupt_repair(&path, fail_truncate, fail_sync, fail_read);
         assert_eq!(recover(&path), confirmed_prefix());
     }
 }
@@ -219,7 +204,7 @@ fn interrupted_repair_matches_uninterrupted_recovery() {
         let path = fixture.0.join("tail.wal");
         let original = original_image();
         fs::write(&path, &original).unwrap();
-        interrupt_repair(&path, &original, fail_truncate, fail_sync, fail_read);
+        interrupt_repair(&path, fail_truncate, fail_sync, fail_read);
         let samples = decode_samples(&recover(&path));
         assert_eq!(samples, baseline, "original {original:?}");
         assert_confirmed(&samples, &original);
@@ -232,7 +217,7 @@ fn failed_sync_keeps_truncated_wal_on_the_same_fixture() {
     let path = fixture.0.join("tail.wal");
     let original = original_image();
     fs::write(&path, &original).unwrap();
-    interrupt_repair(&path, &original, false, true, None);
+    interrupt_repair(&path, false, true, None);
     let leftover = fs::read(&path).unwrap();
     assert_eq!(leftover, confirmed_prefix(), "original {original:?}");
     assert_eq!(decode_samples(&recover(&path)), EXPECTED);
