@@ -24,3 +24,19 @@ fn seek_suffix_matches_sorted_set_in_sparse_and_dense_containers() {
         assert!(postings.seek(start).eq(suffix), "{start:?}");
     }
 }
+
+#[test]
+fn seek_allows_absent_start_and_stops_beyond_last_container() {
+    let (postings, expected) = mixed_postings();
+    let absent = SeriesId(1);
+    assert!(!expected.contains(&absent));
+    assert!(postings.seek(absent).eq(expected.range(absent..).copied()));
+
+    let mut bounded = PostingList::new();
+    bounded.insert(SeriesId(10));
+    bounded.insert(SeriesId(65_541));
+    assert!(bounded.seek(SeriesId(11)).eq([SeriesId(65_541)]));
+    assert_eq!(bounded.seek(SeriesId(65_542)).next(), None);
+    assert_eq!(bounded.seek(SeriesId(200_000)).next(), None);
+    assert_eq!(PostingList::new().seek(SeriesId(0)).next(), None);
+}
