@@ -157,13 +157,13 @@ impl IngestStore {
                     .map_err(|error| {
                         io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}"))
                     })?;
-                self.accepted.push(*record);
             }
             Ok(())
         })();
         self.wal_file.defer = false;
         appended?;
         self.wal_file.flush_pending()?;
+        self.accepted.extend(records.iter().copied());
         Ok(())
     }
 
