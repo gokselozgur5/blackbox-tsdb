@@ -137,3 +137,41 @@ fn replay(snapshot: &blackbox_engine::snapshot::Snapshot) -> Vec<(i64, u64)> {
         .map(|sample| (sample.t_ns, sample.value.to_bits()))
         .collect()
 }
+
+#[derive(Clone)]
+struct File {
+    path: PathBuf,
+    samples: Vec<(i64, u64)>,
+}
+
+#[derive(Clone, Default)]
+struct Store {
+    files: Vec<File>,
+    head: Vec<(i64, u64)>,
+    deletions: Vec<(i64, i64)>,
+}
+
+impl Store {
+    fn covers(&self, t_ns: i64) -> bool {
+        self.deletions
+            .iter()
+            .any(|&(start, end)| start <= t_ns && t_ns <= end)
+    }
+
+    fn visible(&self) -> Vec<(i64, u64)> {
+        self.files
+            .iter()
+            .flat_map(|file| file.samples.iter().copied())
+            .chain(self.head.iter().copied())
+            .filter(|&(t_ns, _)| !self.covers(t_ns))
+            .collect()
+    }
+
+    fn overlaps(&self, start: i64, end: i64) -> bool {
+        self.files
+            .iter()
+            .flat_map(|file| file.samples.iter())
+            .chain(self.head.iter())
+            .any(|&(t_ns, _)| start <= t_ns && t_ns <= end)
+    }
+}
