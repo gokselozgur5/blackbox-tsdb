@@ -64,3 +64,14 @@ fn keeps_unmatched_prefixes_and_rejects_future_or_stale_matches() {
     assert_eq!(imu[0].t_ns, 0);
     assert_eq!(gnss[1], sample(10, 20.0));
 }
+
+#[test]
+fn keeps_the_last_right_sample_when_timestamps_tie() {
+    // Tie policy: duplicate right timestamps keep the last sample in input order.
+    let imu = [sample(10, 1.0), sample(11, 2.0)];
+    let gnss = [sample(10, 7.0), sample(10, 8.0), sample(10, 9.0)];
+    let rows = backward(&imu, &gnss, None);
+    assert_eq!(rows[0].right, Some(sample(10, 9.0)));
+    assert_eq!(rows[1].right, Some(sample(10, 9.0)));
+    assert_eq!(gnss[0], sample(10, 7.0));
+}
