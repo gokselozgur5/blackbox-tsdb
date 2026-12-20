@@ -4,14 +4,12 @@ use blackbox_wal::{decode_sample, plan_repair, LockedWal, WalAppender, WalHeader
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Write},
-    path::{Path, PathBuf},
+    path::Path,
 };
 
 /// Durable local ingest store backed by one WAL.
 pub struct IngestStore {
-    path: PathBuf,
     wal_file: LockedWal,
-    recovered: Vec<u8>,
     accepted: Vec<IngestSample>,
     engine: Engine,
 }
@@ -38,9 +36,7 @@ impl IngestStore {
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}")))?;
         let accepted = decode_accepted(&recovered)?;
         Ok(Self {
-            path,
             wal_file,
-            recovered,
             accepted,
             engine: Engine::new(Head::default()),
         })
@@ -54,10 +50,6 @@ impl IngestStore {
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}")))?;
         self.accepted.push(record);
         Ok(())
-    }
-
-    pub fn recovered(&self) -> &[u8] {
-        &self.recovered
     }
 
     pub fn accepted(&self) -> &[IngestSample] {

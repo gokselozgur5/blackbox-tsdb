@@ -102,6 +102,8 @@ fn partial_frame_disconnect_leaves_no_incomplete_sample_after_restart() {
     let accepted = restarted.accepted();
     assert_eq!(accepted.len(), 1);
     assert_eq!(accepted[0].sample, sample(7));
+    let wal = fs::read(dir.join("ingest.wal")).unwrap();
+    assert_eq!(wal.len(), 16 + 26);
     drop(restarted);
     fs::remove_dir_all(dir).unwrap();
 }
