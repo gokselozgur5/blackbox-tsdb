@@ -1,9 +1,11 @@
 //! Distinct MCAP recording and source timestamps.
 
-use crate::mcapin::McapInError;
+use crate::mcapin::{import_mcap, McapInError};
 use crate::mcapout::McapOutError;
-use blackbox_wal::{AppendIo, ChannelKey, SeriesCatalog, SeriesId};
+use blackbox_engine::engine::Engine;
+use blackbox_wal::{AppendIo, ChannelKey, SeriesCatalog, SeriesId, WalAppender};
 use std::collections::HashMap;
+use std::io::Read;
 
 /// Clock domain stored in `Sample.t_ns` after MCAP import.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -277,4 +279,27 @@ fn bind_clocks(
         });
     }
     Ok(clocks)
+}
+
+/// Import an MCAP recording and retain both clock domains.
+///
+/// Query samples keep `log_time`. `publish_time` is returned for later export.
+pub fn import_mcap_retaining_clocks<R, C, B>(
+    mut input: R,
+    catalog: &mut SeriesCatalog<'_, C>,
+    engine: &Engine,
+    wal: &mut WalAppender<'_, B>,
+) -> Result<(usize, Vec<MessageClock>), McapTimeError>
+where
+    R: Read,
+    C: AppendIo + ?Sized,
+    B: AppendIo + ?Sized,
+{
+    let mut bytes = Vec::new();
+    input
+        .read_to_end(&mut bytes)
+        .map_err(|_| McapTimeError::Import(McapInError::Io))?;
+    let (channels, pending) = read_pending(&bytes).map_err(McapTimeError::Import)?;
+    let n = import_mcap(bytes.as_slice(), catalog, engine, wal).map_err(McapTimeError::Import)?;
+    Ok((n, bind_clocks(&channels, pending, catalog)?))
 }
