@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, HashMap};
 
-use blackbox_wal::SeriesId;
+use blackbox_wal::{ChannelKey, SeriesId};
 
-use crate::{PostingList, StringId, TagDictionary, TagRef};
+use crate::{DictionaryError, PostingList, StringId, TagDictionary, TagRef};
 
 /// Equality or set membership on one tag key.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -24,5 +24,40 @@ impl TagIndex {
     /// Creates an empty tag index.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Indexes a series and replaces any previous tags for the same identifier.
+    pub fn insert(&mut self, id: SeriesId, channel: &ChannelKey) -> Result<(), DictionaryError> {
+        let tags = self.dictionary.intern_tags(channel)?;
+        for tag in &tags {
+            if let Ok((key, value)) = self.dictionary.resolve_tag(*tag) {
+                self.ids.insert(key.to_owned(), tag.key);
+                self.ids.insert(value.to_owned(), tag.value);
+            }
+        }
+        self.retract(id);
+        for &tag in &tags {
+            self.postings
+                .entry((tag.key, tag.value))
+                .or_default()
+                .insert(id);
+        }
+        self.series.insert(id, tags);
+        Ok(())
+    }
+
+    fn retract(&mut self, id: SeriesId) {
+        let Some(previous) = self.series.remove(&id) else {
+            return;
+        };
+        for tag in previous {
+            let key = (tag.key, tag.value);
+            if let Some(list) = self.postings.get_mut(&key) {
+                list.remove(id);
+                if list.is_empty() {
+                    self.postings.remove(&key);
+                }
+            }
+        }
     }
 }
