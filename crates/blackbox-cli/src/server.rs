@@ -34,6 +34,7 @@ const DEFAULT_STAGING_BYTES: usize = 16 * 1024 * 1024;
 struct LiveQueue {
     queues: Mutex<Vec<Arc<FrameQueue>>>,
     clients: Mutex<Vec<TcpStream>>,
+    active: Mutex<usize>,
     ready: Condvar,
 }
 
@@ -206,11 +207,23 @@ fn spawn_worker(
                 .lock()
                 .expect("ingest queue")
                 .push(Arc::clone(&queue));
+            *live.active.lock().expect("ingest client") += 1;
             live.ready.notify_all();
-            let _ = serve_staged(stream, &queue, &store, &gate, staging.client());
-            queue.close();
-            live.queues.lock().expect("ingest queue").clear();
-            live.clients.lock().expect("ingest client").clear();
+            let live_client = Arc::clone(&live);
+            let store = Arc::clone(&store);
+            let gate = gate.clone();
+            let client_staging = staging.client();
+            thread::spawn(move || {
+                let _ = serve_staged(stream, &queue, &store, &gate, client_staging);
+                queue.close();
+                live_client
+                    .queues
+                    .lock()
+                    .expect("ingest queue")
+                    .retain(|live_queue| !Arc::ptr_eq(live_queue, &queue));
+                *live_client.active.lock().expect("ingest client") -= 1;
+                live_client.ready.notify_all();
+            });
         }
     })
 }
