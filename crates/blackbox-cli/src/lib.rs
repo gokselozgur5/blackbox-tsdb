@@ -3,6 +3,7 @@
 mod frame;
 mod hangup;
 mod queue;
+mod range;
 mod reader;
 mod segview;
 mod server;
@@ -13,6 +14,7 @@ mod walview;
 
 pub use frame::{decode_payload, encode_frame, IngestSample, SAMPLE_FRAME_LEN, SAMPLE_PAYLOAD_LEN};
 pub use queue::{FrameQueue, IngestGate};
+pub use range::RangeError;
 pub use reader::read_sample;
 pub use segview::{inspect_segment, SegmentInspectError};
 pub use server::{serve_client, IngestConfig, IngestServer, StagingLimit};
