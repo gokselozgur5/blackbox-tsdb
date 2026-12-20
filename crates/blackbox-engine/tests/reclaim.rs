@@ -388,3 +388,44 @@ fn cycles_inserts_removals_compactions_and_snapshot_release() {
     engine.retry_retired().unwrap();
     tick("release", &store, None);
 }
+
+#[test]
+fn reclaims_unreachable_files_and_obsolete_tombstones() {
+    let fixture = Fixture::new();
+    let engine = Engine::new(Default::default());
+    let mut store = Store::default();
+    insert(&fixture, &engine, &mut store, &[(1, 1.0), (2, 2.0)]);
+    seal(&fixture, &engine, &mut store, "a.seg", 1);
+    insert(&fixture, &engine, &mut store, &[(2, 3.0), (3, 4.0)]);
+    seal(&fixture, &engine, &mut store, "b.seg", 0);
+    let held = pin(&engine, &store);
+    remove(&engine, &mut store, 2, 2);
+    assert!(compact(&fixture, &engine, &mut store, "out0.seg"));
+    check_disk(1, "pinned-compact", &fixture, &store, &held.files);
+    check_tombstones(1, "pinned-compact", &engine, &store);
+    drop(held);
+    reclaim(&engine, &mut store);
+    check_scan(2, "reclaim", &engine, &store);
+    check_files(2, "reclaim", &store);
+    check_disk(2, "reclaim", &fixture, &store, &[]);
+    check_tombstones(2, "reclaim", &engine, &store);
+    insert(&fixture, &engine, &mut store, &[(4, 5.0), (5, 6.0)]);
+    seal(&fixture, &engine, &mut store, "c.seg", 1);
+    insert(&fixture, &engine, &mut store, &[(5, 7.0), (6, 8.0)]);
+    seal(&fixture, &engine, &mut store, "d.seg", 0);
+    remove(&engine, &mut store, 5, 5);
+    assert!(compact(&fixture, &engine, &mut store, "out1.seg"));
+    reclaim(&engine, &mut store);
+    check_scan(3, "second-cycle", &engine, &store);
+    check_disk(3, "second-cycle", &fixture, &store, &[]);
+    check_tombstones(3, "second-cycle", &engine, &store);
+    assert_eq!(
+        store.visible(),
+        [
+            (1, 1.0f64.to_bits()),
+            (3, 4.0f64.to_bits()),
+            (4, 5.0f64.to_bits()),
+            (6, 8.0f64.to_bits())
+        ]
+    );
+}
