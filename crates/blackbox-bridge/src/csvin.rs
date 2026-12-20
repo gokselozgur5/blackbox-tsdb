@@ -72,3 +72,23 @@ fn parse_records(input: &str) -> Result<Vec<Vec<String>>, CsvInError> {
     }
     Ok(records)
 }
+
+fn decode_row(
+    schema: &CsvSchema,
+    fields: &[String],
+    row: usize,
+) -> Result<(SeriesId, blackbox_wal::Sample), CsvInError> {
+    let [channel, t_ns, value] = fields else {
+        return Err(CsvInError::Malformed { row });
+    };
+    let series = schema
+        .series(channel)
+        .ok_or(CsvInError::UnknownChannel { row })?;
+    let t_ns = t_ns
+        .parse::<i64>()
+        .map_err(|_| CsvInError::Malformed { row })?;
+    let value = value
+        .parse::<f64>()
+        .map_err(|_| CsvInError::Malformed { row })?;
+    Ok((series, blackbox_wal::Sample { t_ns, value }))
+}
