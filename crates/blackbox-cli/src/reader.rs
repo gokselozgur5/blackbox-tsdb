@@ -50,6 +50,9 @@ fn fill(
 ) -> io::Result<usize> {
     let mut tmp = [0; 64];
     let cap = staging.map_or(64, |staging| staging.reserve_upto(64));
+    if cap == 0 {
+        return Ok(0);
+    }
     let n = input.read(&mut tmp[..cap])?;
     if let Some(staging) = staging {
         if n < cap {
