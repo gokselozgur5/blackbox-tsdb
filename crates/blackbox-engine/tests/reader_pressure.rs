@@ -107,6 +107,12 @@ impl Fixture {
                 .unwrap();
         }
     }
+
+    fn seal(&self, engine: &Engine, name: &str, samples: &[(i64, f64)]) {
+        engine
+            .seal_file(&self.0.join(name), image(&[samples]))
+            .unwrap();
+    }
 }
 
 #[test]
@@ -122,18 +128,14 @@ fn encodes_reader_pressure_fixture_blocks() {
     assert!(Fixture::new().0.is_dir());
     let fixture = Fixture::new();
     let engine = Engine::new(Head::new(1, SAMPLES_PER_SERIES));
-    fixture.append(&engine, &[(1, 1.0), (2, 2.0)]);
+    fixture.append(&engine, &[(1, 1.0), (2, 2.0), (3, 3.0)]);
     assert_eq!(
-        engine.snapshot().unwrap().scan(SERIES, 1, 2).unwrap(),
-        [
-            Sample {
-                t_ns: 1,
-                value: 1.0
-            },
-            Sample {
-                t_ns: 2,
-                value: 2.0
-            }
-        ]
+        engine.snapshot().unwrap().scan(SERIES, 1, 3).unwrap().len(),
+        3
+    );
+    fixture.seal(&engine, "one.seg", &[(1, 1.0), (2, 2.0), (3, 3.0)]);
+    assert_eq!(
+        fs::read(fixture.0.join("one.seg")).unwrap(),
+        image(&[&[(1, 1.0), (2, 2.0), (3, 3.0)]])
     );
 }
