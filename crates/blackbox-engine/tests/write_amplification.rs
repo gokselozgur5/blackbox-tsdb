@@ -1,4 +1,4 @@
-use blackbox_engine::engine::Engine;
+use blackbox_engine::{compaction::plan_compaction, engine::Engine};
 use blackbox_segment::{
     blocks::{encode_block, Sample as BlockSample, SeriesId as BlockSeries},
     directory::DirectoryEntry,
@@ -154,6 +154,27 @@ fn read_series(path: &Path) -> Vec<(i64, f64)> {
         .collect()
 }
 
+fn compact(fixture: &Fixture, engine: &Engine, dest: &str) -> u64 {
+    let pinned = engine.snapshot().unwrap();
+    let inventory = pinned.levels().unwrap();
+    let plan = plan_compaction(&inventory, 0, u64::MAX).unwrap().unwrap();
+    let selected: Vec<_> = plan
+        .inputs
+        .iter()
+        .map(|input| input.sealed.path.to_path_buf())
+        .collect();
+    let merged: Vec<_> = inventory
+        .iter()
+        .filter(|segment| selected.iter().any(|path| path == segment.sealed.path))
+        .flat_map(|segment| read_series(segment.sealed.path))
+        .collect();
+    let path = fixture.0.join(dest);
+    engine
+        .compact_file(&pinned, &plan, &path, image(&[&merged]))
+        .unwrap();
+    fs::metadata(path).unwrap().len()
+}
+
 #[test]
 fn encodes_write_amplification_fixture_blocks() {
     let (entry, encoded) = encode_entry(&[(1, 1.0), (3, 3.0)], 32);
@@ -192,4 +213,11 @@ fn counts_original_payload_bytes_over_a_fixed_ingest_history() {
     assert_eq!(payload_bytes(&[FLUSH_A, FLUSH_B]), 6 * PAYLOAD_BYTES);
     assert_eq!(read_series(&fixture.0.join("a.seg")), FLUSH_A);
     assert_eq!(read_series(&fixture.0.join("b.seg")), FLUSH_B);
+    let rewritten = compact(&fixture, &engine, "out1.seg");
+    originals.check();
+    assert_eq!(
+        rewritten,
+        fs::metadata(fixture.0.join("out1.seg")).unwrap().len()
+    );
+    assert_ne!(rewritten, payload_bytes(&[FLUSH_A, FLUSH_B]));
 }
