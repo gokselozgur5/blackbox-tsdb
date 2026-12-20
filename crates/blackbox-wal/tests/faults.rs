@@ -1,5 +1,5 @@
 use blackbox_wal::{
-    CallResult, InjectedFault, RecordingIo, Sample, SeriesId, StorageCall, WalAppender,
+    plan_repair, CallResult, InjectedFault, RecordingIo, Sample, SeriesId, StorageCall, WalAppender,
 };
 use std::io::ErrorKind;
 
@@ -155,5 +155,38 @@ fn injects_short_writes_interrupts_and_failed_syncs_at_operation_indices() {
                 ),
             }
         }
+    }
+}
+
+#[test]
+fn recovers_acknowledged_records_without_advancing_the_durable_boundary() {
+    let clean = run(None);
+    let mut cases = vec![None];
+    for recorded in clean.wal.sequence().calls() {
+        for fault in faults_for(&recorded.call) {
+            cases.push(Some((recorded.index, fault)));
+        }
+    }
+    for case in cases {
+        let mut outcome = run(case);
+        let expected = acknowledged_prefix(outcome.acknowledged);
+        assert_eq!(
+            outcome.wal.inner_mut().durable,
+            expected,
+            "first failing input: {case:?} durable boundary"
+        );
+        outcome.wal.inner_mut().power_loss();
+        let recovered = plan_repair(outcome.wal.inner_mut())
+            .and_then(|plan| plan.apply())
+            .unwrap_or_else(|err| panic!("first failing input: {case:?} {err:?}"));
+        assert_eq!(
+            recovered, expected,
+            "first failing input: {case:?} recovered bytes"
+        );
+        assert_eq!(
+            records(&recovered),
+            records(&expected),
+            "first failing input: {case:?} recovered records"
+        );
     }
 }
