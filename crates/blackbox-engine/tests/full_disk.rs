@@ -276,7 +276,7 @@ fn retry_after_freeing_space_publishes_one_valid_segment() {
             .map(|entry| entry.unwrap().path())
             .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("seg"))
             .collect();
-        assert_eq!(published, [destination.clone()]);
+        assert_eq!(published.as_slice(), [destination.as_path()]);
         assert_bytes("segment", &fs::read(&destination).unwrap(), IMAGE);
         assert_history(&read_segment(&destination));
         assert_bytes("wal", &fs::read(&wal).unwrap(), &original);
