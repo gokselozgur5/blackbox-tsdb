@@ -94,7 +94,7 @@ pub fn serve_client(
     gate: &IngestGate,
 ) -> io::Result<()> {
     let budget = StagingBudget::unbounded();
-    serve_staged(stream, queue, store, gate, budget.client())
+    serve_staged(stream, queue, store, gate, Arc::new(budget.client()))
 }
 
 fn serve_staged(
@@ -102,11 +102,10 @@ fn serve_staged(
     queue: &Arc<FrameQueue>,
     store: &Mutex<IngestStore>,
     gate: &IngestGate,
-    staging: ClientStaging,
+    staging: Arc<ClientStaging>,
 ) -> io::Result<()> {
     let mut reader = stream.try_clone()?;
     let reader_queue = Arc::clone(queue);
-    let staging = Arc::new(staging);
     let reader_staging = Arc::clone(&staging);
     let reader = thread::spawn(move || {
         let mut buf = Vec::new();
@@ -486,7 +485,7 @@ fn spawn_worker(
             let live_client = Arc::clone(&live);
             let store = Arc::clone(&store);
             let gate = gate.clone();
-            let client_staging = staging.client();
+            let client_staging = Arc::new(staging.client());
             thread::spawn(move || {
                 let _ = serve_staged(stream, &queue, &store, &gate, client_staging);
                 queue.close();
