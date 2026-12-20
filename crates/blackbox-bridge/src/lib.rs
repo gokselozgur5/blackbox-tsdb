@@ -2,5 +2,6 @@
 #![forbid(unsafe_code)]
 
 pub mod csvin;
+pub mod mcap_time;
 pub mod mcapin;
 pub mod mcapout;
