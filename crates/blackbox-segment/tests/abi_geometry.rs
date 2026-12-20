@@ -131,3 +131,24 @@ fn disposable_fixture_retains_the_original_segment_bytes() {
     fs::write(&path, IMAGE).unwrap();
     assert_same_bytes("original fixture", &fs::read(&path).unwrap(), IMAGE);
 }
+
+#[test]
+fn mutated_fixture_rejects_a_wrapping_extent_and_keeps_the_original() {
+    let fixture = Fixture::new();
+    let path = fixture.0.join("original.seg");
+    fs::write(&path, IMAGE).unwrap();
+    let original = fs::read(&path).unwrap();
+    let index = u64::from_le_bytes(
+        original[original.len() - 16..original.len() - 8]
+            .try_into()
+            .unwrap(),
+    ) as usize;
+    let mut mutated = original.clone();
+    mutated[index + 24..index + 28].copy_from_slice(&u32::MAX.to_le_bytes());
+    let directory = &mutated[index..mutated.len() - 16];
+    assert_eq!(
+        BlockDirectory::from_bytes(directory, 32..index as u32),
+        Err(DirectoryError::ExtentOverflow { offset: u32::MAX })
+    );
+    assert_same_bytes("retained original", &fs::read(&path).unwrap(), &original);
+}
