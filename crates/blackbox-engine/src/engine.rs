@@ -41,6 +41,31 @@ impl Engine {
         Ok(state.clone())
     }
 
+    /// Hide an inclusive time range from later snapshots.
+    ///
+    /// Older snapshots keep the samples they already observed. The marker stays
+    /// until those generations release and no remaining data overlaps the range.
+    pub fn delete_range(
+        &self,
+        start_ns: i64,
+        end_ns: i64,
+    ) -> Result<(), crate::tombstone::TombstoneError> {
+        use crate::tombstone::{Marker, TimeRange, TombstoneError};
+
+        if start_ns > end_ns {
+            return Err(TombstoneError::ReversedBounds { start_ns, end_ns });
+        }
+        let _writer = self.writer.lock().map_err(|_| TombstoneError::Poisoned)?;
+        let mut state = self.state.lock().map_err(|_| TombstoneError::Poisoned)?;
+        let mut next = state.clone();
+        Arc::make_mut(&mut next.tombstones).push(Marker {
+            range: TimeRange { start_ns, end_ns },
+            covered: Arc::downgrade(&state.sealed),
+        });
+        *state = next;
+        Ok(())
+    }
+
     /// Publish the retained managed segments and queue expired files for cleanup.
     ///
     /// Supply a nondecreasing watermark in the sample time domain. Segments
