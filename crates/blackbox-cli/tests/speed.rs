@@ -79,6 +79,21 @@ const WARMUP_PER_SERIES: i64 = 256;
 const MEASURE_PER_SERIES: i64 = 1536;
 const MIN_SAMPLES_PER_SEC: f64 = 1_000_000.0;
 const QUEUE_DEPTH: usize = 8;
+const THROUGHPUT_QUEUE: usize = 128;
+const SYNC_POLICY: &str = "barrier-before-ack";
+
+fn write_records(stream: &mut TcpStream, batch: &[IngestSample]) {
+    let mut buf = Vec::with_capacity(batch.len().saturating_mul(24));
+    for record in batch {
+        buf.extend_from_slice(&encode_frame(record.series, record.sample));
+    }
+    stream.write_all(&buf).unwrap();
+}
+
+fn read_acks(stream: &mut TcpStream, count: usize) {
+    let mut ack = vec![0; count.saturating_mul(8)];
+    stream.read_exact(&mut ack).unwrap();
+}
 
 #[test]
 fn sustained_buffered_ingest_meets_reference_throughput() {
@@ -86,41 +101,38 @@ fn sustained_buffered_ingest_meets_reference_throughput() {
     let server = IngestServer::start(
         &dir,
         IngestConfig {
-            buffer_frames: 128,
+            buffer_frames: THROUGHPUT_QUEUE,
             gate: IngestGate::open(),
         },
     )
     .unwrap();
     let mut writer = TcpStream::connect(server.addr()).unwrap();
+    writer.set_nodelay(true).unwrap();
     let mut reader = writer.try_clone().unwrap();
     let warmup = records(SERIES, 0, WARMUP_PER_SERIES);
     let measured = records(SERIES, WARMUP_PER_SERIES, MEASURE_PER_SERIES);
-    for record in &warmup {
-        writer
-            .write_all(&encode_frame(record.series, record.sample))
-            .unwrap();
-    }
-    let mut ack = vec![0; warmup.len() * 8];
-    reader.read_exact(&mut ack).unwrap();
+    write_records(&mut writer, &warmup);
+    read_acks(&mut reader, warmup.len());
     let started = Instant::now();
     let samples = measured.len() as u64;
     let writer_thread = thread::spawn(move || {
-        for record in &measured {
-            writer
-                .write_all(&encode_frame(record.series, record.sample))
-                .unwrap();
-        }
+        write_records(&mut writer, &measured);
     });
-    let mut measured_ack = vec![0; samples as usize * 8];
-    reader.read_exact(&mut measured_ack).unwrap();
+    read_acks(&mut reader, samples as usize);
     writer_thread.join().unwrap();
     let elapsed = started.elapsed();
     let rate = samples as f64 / elapsed.as_secs_f64();
     report_header();
     println!("workload=single-thread unpaused TCP ingest with barrier-before-ack");
-    println!("series={SERIES} warmup={WARMUP_PER_SERIES} samples={samples} queue_depth=128");
+    println!(
+        "series={SERIES} warmup={WARMUP_PER_SERIES} samples={samples} queue_depth={THROUGHPUT_QUEUE}"
+    );
+    println!("sync_policy={SYNC_POLICY}");
     println!("elapsed_ns={} rate={rate:.0}", elapsed.as_nanos());
-    assert_eq!(server.accepted().len() as u64, warmup.len() as u64 + samples);
+    assert_eq!(
+        server.accepted().len() as u64,
+        warmup.len() as u64 + samples
+    );
     if !cfg!(debug_assertions) {
         assert!(
             rate >= MIN_SAMPLES_PER_SEC,
@@ -131,8 +143,6 @@ fn sustained_buffered_ingest_meets_reference_throughput() {
     drop(server);
     fs::remove_dir_all(dir).unwrap();
 }
-
-const SYNC_POLICY: &str = "barrier-before-ack";
 
 fn start_ingest(dir: &std::path::Path) -> IngestServer {
     IngestServer::start(
