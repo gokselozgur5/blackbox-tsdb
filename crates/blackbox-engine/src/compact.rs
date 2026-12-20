@@ -21,7 +21,15 @@ impl Snapshot {
             return Err(Error::InvalidPlan);
         }
 
-        let output = read_samples(image).map_err(Error::InvalidSegment)?;
+        let mut output = read_samples(image).map_err(Error::InvalidSegment)?;
+        for values in output.values_mut() {
+            if values
+                .iter()
+                .any(|(t_ns, _)| crate::tombstone::covers(&self.tombstones, *t_ns))
+            {
+                return Err(Error::ReplayMismatch);
+            }
+        }
         let paths: std::collections::HashSet<_> =
             plan.inputs.iter().map(|input| input.sealed.path).collect();
         let mut segments = Vec::new();
@@ -31,7 +39,12 @@ impl Snapshot {
                 .as_deref()
                 .is_some_and(|path| paths.contains(path));
             let mut samples = read_samples(&segment.image).map_err(Error::InvalidSegment)?;
-            samples.retain(|series, _| output.contains_key(series) || selected);
+            for values in samples.values_mut() {
+                values.retain(|(t_ns, _)| !crate::tombstone::covers(&self.tombstones, *t_ns));
+            }
+            samples.retain(|series, values| {
+                !values.is_empty() && (output.contains_key(series) || selected)
+            });
             segments.push((samples, selected));
         }
         let slot = insertion_slot(&segments, &output).ok_or(Error::ReplayMismatch)?;
