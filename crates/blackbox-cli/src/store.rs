@@ -63,6 +63,11 @@ impl SyncWal {
         self.lock_inner().sync()
     }
 
+    fn durable_sync(&self) -> io::Result<()> {
+        self.flush_pending()?;
+        self.lock_inner().sync()
+    }
+
     fn write_at_end_shared(&self, bytes: &[u8]) -> io::Result<usize> {
         if self.defer.load(Ordering::SeqCst) {
             self.pending
@@ -343,6 +348,43 @@ impl IngestStore {
     pub fn sync_gate(&self) -> SyncGate {
         self.sync.clone()
     }
+
+    pub(crate) fn with_apply_session<R>(
+        &mut self,
+        body: impl FnOnce(&mut ApplySession<'_>) -> io::Result<R>,
+    ) -> io::Result<R> {
+        self.end_buffered_session()?;
+        self.wal_file.defer.store(true, Ordering::SeqCst);
+        let result = (|| {
+            let wal_file = &self.wal_file;
+            let mut handle = WalHandle { wal: wal_file };
+            let mut wal = WalAppender::open(&mut handle).map_err(|error| {
+                io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}"))
+            })?;
+            let mut session = ApplySession {
+                accepted: &mut self.accepted,
+                confirmed: &mut self.confirmed,
+                sync_failed: &mut self.sync_failed,
+                engine: &self.engine,
+                sync: &self.sync,
+                wal_file,
+                wal: &mut wal,
+            };
+            body(&mut session)
+        })();
+        self.wal_file.defer.store(false, Ordering::SeqCst);
+        result
+    }
+}
+
+pub(crate) struct ApplySession<'a> {
+    accepted: &'a mut Vec<IngestSample>,
+    confirmed: &'a mut u64,
+    sync_failed: &'a mut bool,
+    engine: &'a Engine,
+    sync: &'a SyncGate,
+    wal_file: &'a SyncWal,
+    wal: &'a mut WalAppender<'a, WalHandle<'a>>,
 }
 
 struct ReplayWal(Vec<u8>);
