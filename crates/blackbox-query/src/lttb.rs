@@ -12,15 +12,33 @@ pub enum LttbError {
 impl std::fmt::Display for LttbError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match *self {
-            Self::ThresholdTooSmall { threshold, samples } => write!(
-                f,
-                "threshold {threshold} is below 3 for {samples} samples"
-            ),
+            Self::ThresholdTooSmall { threshold, samples } => {
+                write!(f, "threshold {threshold} is below 3 for {samples} samples")
+            }
         }
     }
 }
 
 impl std::error::Error for LttbError {}
+
+fn triangle_area(ax: f64, ay: f64, bx: f64, by: f64, cx: f64, cy: f64) -> f64 {
+    ((ax - cx) * (by - ay) - (ax - bx) * (cy - ay)).abs() * 0.5
+}
+
+fn bucket_avg(samples: &[Sample], start: usize, end: usize) -> (f64, f64) {
+    let len = (end - start) as f64;
+    let x = samples[start..end]
+        .iter()
+        .map(|sample| sample.t_ns as f64)
+        .sum::<f64>()
+        / len;
+    let y = samples[start..end]
+        .iter()
+        .map(|sample| sample.value)
+        .sum::<f64>()
+        / len;
+    (x, y)
+}
 
 /// Downsample an irregular trace by largest triangle area.
 ///
