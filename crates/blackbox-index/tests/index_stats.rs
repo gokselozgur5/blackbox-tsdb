@@ -1,5 +1,26 @@
+use blackbox_index::TagIndex;
+use blackbox_wal::{ChannelKey, SeriesId};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
+
+const SERIES: u32 = 64;
+
+fn low_channel(id: u32) -> ChannelKey {
+    let axis = if id % 2 == 0 { "x" } else { "y" };
+    ChannelKey::new("imu", &[("axis", axis)]).unwrap()
+}
+
+fn high_channel(id: u32) -> ChannelKey {
+    ChannelKey::new("imu", &[("device", &format!("d{id}"))]).unwrap()
+}
+
+fn fill(family: fn(u32) -> ChannelKey) -> TagIndex {
+    let mut index = TagIndex::new();
+    for id in 0..SERIES {
+        index.insert(SeriesId(id), &family(id)).unwrap();
+    }
+    index
+}
 
 struct CountAlloc;
 
@@ -42,4 +63,8 @@ fn counting_allocator_tracks_a_heap_buffer() {
     let buf = vec![0_u8; 4096];
     assert!(live_bytes() >= before + buf.len());
     drop(buf);
+    let low = fill(low_channel);
+    let high = fill(high_channel);
+    assert_eq!(low.select(&[]).len(), SERIES as usize);
+    assert_eq!(high.select(&[]).len(), SERIES as usize);
 }
