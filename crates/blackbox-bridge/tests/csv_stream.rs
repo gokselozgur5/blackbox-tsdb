@@ -67,6 +67,29 @@ fn import_read<R: io::Read>(input: R) -> (Engine, Result<usize, CsvInError>) {
     (engine, result)
 }
 
+struct SplitRead<'a> {
+    data: &'a [u8],
+    split: usize,
+    pos: usize,
+}
+
+impl io::Read for SplitRead<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.pos >= self.data.len() || buf.is_empty() {
+            return Ok(0);
+        }
+        let end = if self.pos < self.split {
+            self.split.min(self.data.len())
+        } else {
+            self.data.len()
+        };
+        let n = (end - self.pos).min(buf.len());
+        buf[..n].copy_from_slice(&self.data[self.pos..self.pos + n]);
+        self.pos += n;
+        Ok(n)
+    }
+}
+
 fn recovered(engine: &Engine) -> Vec<(u32, i64, u64)> {
     let snap = engine.snapshot().unwrap();
     let mut out = Vec::new();
@@ -92,4 +115,28 @@ fn fixture_keeps_quotes_newline_utf8_and_crlf() {
     assert!(FIXTURE.contains('\n') && FIXTURE.contains('\u{03b2}'));
     assert_eq!(schema().series(CHANNEL), Some(SeriesId(1)));
     assert_eq!(expected().len(), 2);
+}
+
+fn import_split(data: &[u8], split: usize) -> (Engine, Result<usize, CsvInError>) {
+    import_read(SplitRead {
+        data,
+        split,
+        pos: 0,
+    })
+}
+
+#[test]
+fn every_split_recovers_the_same_logical_records() {
+    let data = FIXTURE.as_bytes();
+    let want = expected();
+    for split in 0..=data.len() {
+        let (engine, result) = import_split(data, split);
+        let got = recovered(&engine);
+        if result.as_ref().ok().copied() != Some(2) || got != want {
+            panic!(
+                "smallest failing split {split} of {}: result {result:?} recovered {got:?} expected {want:?}",
+                data.len()
+            );
+        }
+    }
 }
