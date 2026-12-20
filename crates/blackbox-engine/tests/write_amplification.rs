@@ -2,6 +2,7 @@ use blackbox_engine::engine::Engine;
 use blackbox_segment::{
     blocks::{encode_block, Sample as BlockSample, SeriesId as BlockSeries},
     directory::DirectoryEntry,
+    views::IndexedSegmentView,
 };
 use blackbox_wal::{crc32c, LockedWal, Sample, SeriesId, WalAppender, WalHeader};
 
@@ -140,6 +141,19 @@ fn payload_bytes(history: &[&[(i64, f64)]]) -> u64 {
         .sum()
 }
 
+fn read_series(path: &Path) -> Vec<(i64, f64)> {
+    let bytes = fs::read(path).unwrap();
+    IndexedSegmentView::open(&bytes)
+        .unwrap()
+        .scan_series(BlockSeries(SERIES.0), i64::MIN, i64::MAX)
+        .unwrap()
+        .map(|sample| {
+            let sample = sample.unwrap();
+            (sample.t_ns, sample.value)
+        })
+        .collect()
+}
+
 #[test]
 fn encodes_write_amplification_fixture_blocks() {
     let (entry, encoded) = encode_entry(&[(1, 1.0), (3, 3.0)], 32);
@@ -176,4 +190,6 @@ fn counts_original_payload_bytes_over_a_fixed_ingest_history() {
     originals.retain(&fixture.0.join("b.seg"));
     originals.check();
     assert_eq!(payload_bytes(&[FLUSH_A, FLUSH_B]), 6 * PAYLOAD_BYTES);
+    assert_eq!(read_series(&fixture.0.join("a.seg")), FLUSH_A);
+    assert_eq!(read_series(&fixture.0.join("b.seg")), FLUSH_B);
 }
