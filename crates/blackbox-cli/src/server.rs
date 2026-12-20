@@ -49,6 +49,12 @@ struct SharedProgress {
 
 impl SharedProgress {
     fn publish(&self, session: &ApplySession<'_>) {
+        if self.accepted_seq.load(Ordering::SeqCst) == session.accepted_seq()
+            && self.confirmed_seq.load(Ordering::SeqCst) == session.confirmed_seq()
+            && self.sync_failed.load(Ordering::SeqCst) == session.sync_failed()
+        {
+            return;
+        }
         let mut accepted = self.accepted.lock().expect("ingest progress");
         let start = accepted.len();
         if start < session.accepted().len() {
