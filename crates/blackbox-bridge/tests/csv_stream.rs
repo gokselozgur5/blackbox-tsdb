@@ -1,6 +1,6 @@
-use blackbox_bridge::csvin::CsvSchema;
+use blackbox_bridge::csvin::{import_csv, CsvInError, CsvSchema};
 use blackbox_engine::{engine::Engine, head::Head};
-use blackbox_wal::{AppendIo, RepairIo, SeriesId, WalHeader};
+use blackbox_wal::{AppendIo, RepairIo, SeriesId, WalAppender, WalHeader};
 use std::io;
 
 struct MemoryWal(Vec<u8>);
@@ -57,9 +57,36 @@ fn schema() -> CsvSchema {
     schema
 }
 
+fn import_read<R: io::Read>(input: R) -> (Engine, Result<usize, CsvInError>) {
+    let (mut backend, engine) = open();
+    let schema = schema();
+    let result = {
+        let mut wal = WalAppender::open(&mut backend).unwrap();
+        import_csv(input, &schema, &engine, &mut wal)
+    };
+    (engine, result)
+}
+
+fn recovered(engine: &Engine) -> Vec<(u32, i64, u64)> {
+    let snap = engine.snapshot().unwrap();
+    let mut out = Vec::new();
+    for series in [SeriesId(1), SeriesId(2)] {
+        for sample in snap.scan(series, i64::MIN, i64::MAX).unwrap() {
+            out.push((series.0, sample.t_ns, sample.value.to_bits()));
+        }
+    }
+    out
+}
+
+#[test]
+fn quoted_fixture_recovers_independent_records() {
+    let (engine, result) = import_read(FIXTURE.as_bytes());
+    assert_eq!(result.unwrap(), 2);
+    assert_eq!(recovered(&engine), expected());
+}
+
 #[test]
 fn fixture_keeps_quotes_newline_utf8_and_crlf() {
-    let _keep = open();
     assert!(FIXTURE.as_bytes().windows(2).any(|pair| pair == b"\r\n"));
     assert!(FIXTURE.contains("\"\""));
     assert!(FIXTURE.contains('\n') && FIXTURE.contains('\u{03b2}'));
