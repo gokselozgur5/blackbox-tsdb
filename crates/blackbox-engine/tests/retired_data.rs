@@ -1,8 +1,9 @@
+use blackbox_engine::engine::Engine;
 use blackbox_segment::{
     blocks::{encode_block, Sample as BlockSample, SeriesId as BlockSeries},
     directory::DirectoryEntry,
 };
-use blackbox_wal::crc32c;
+use blackbox_wal::{crc32c, LockedWal, Sample, SeriesId, WalAppender, WalHeader};
 use std::{
     fs,
     path::PathBuf,
@@ -54,6 +55,9 @@ fn image(blocks: &[(u32, &[(i64, f64)])]) -> Vec<u8> {
     bytes
 }
 
+const LEFT: SeriesId = SeriesId(3);
+const RIGHT: SeriesId = SeriesId(5);
+
 struct Fixture(PathBuf);
 
 impl Fixture {
@@ -66,6 +70,33 @@ impl Fixture {
         ));
         fs::create_dir(&path).unwrap();
         Self(path.canonicalize().unwrap())
+    }
+
+    fn append(&self, engine: &Engine, series: SeriesId, values: &[(i64, f64)]) {
+        let path = self.0.join("head.wal");
+        if !path.exists() {
+            fs::write(
+                &path,
+                WalHeader {
+                    flags: 0,
+                    created_ns: 0,
+                }
+                .encode(),
+            )
+            .unwrap();
+        }
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)
+            .unwrap();
+        let mut backend = LockedWal::lock(file).unwrap();
+        let mut wal = WalAppender::open(&mut backend).unwrap();
+        for &(t_ns, value) in values {
+            engine
+                .append(&mut wal, series, Sample { t_ns, value })
+                .unwrap();
+        }
     }
 }
 
@@ -85,4 +116,9 @@ fn encodes_fixture_blocks_with_inclusive_bounds() {
     assert_eq!(entry.series_id, BlockSeries(3));
     assert!(image(&[(3, &[(1, 1.0), (3, 4.0)])]).starts_with(b"BSEG"));
     assert!(Fixture::new().0.is_dir());
+    let fixture = Fixture::new();
+    let engine = Engine::new(Default::default());
+    fixture.append(&engine, LEFT, &[(1, 1.0)]);
+    fixture.append(&engine, RIGHT, &[(1, 101.0)]);
+    assert_eq!(engine.snapshot().unwrap().scan(LEFT, 1, 1).unwrap().len(), 1);
 }
