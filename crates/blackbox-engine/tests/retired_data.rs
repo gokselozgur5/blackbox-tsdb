@@ -280,7 +280,8 @@ fn compact(fixture: &Fixture, engine: &Engine, stream: &mut Stream, source: u32,
         .unwrap();
     stream.files.retain(|file| !selected.contains(&file.path));
     stream.files.push(File { path, left, right });
-    let live = engine.snapshot().unwrap().levels().unwrap();
+    let next = engine.snapshot().unwrap();
+    let live = next.levels().unwrap();
     stream.files.sort_by_key(|file| {
         live.iter()
             .position(|segment| segment.sealed.path == file.path)
