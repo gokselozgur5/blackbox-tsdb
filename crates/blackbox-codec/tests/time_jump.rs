@@ -1,4 +1,4 @@
-use blackbox_codec::{DeltaDecoder, DeltaEncoder};
+use blackbox_codec::{DeltaDecoder, DeltaEncoder, DeltaError};
 
 fn expected_from_steps(start: i64, steps: &[i64]) -> Vec<i64> {
     let mut timestamps = vec![start];
@@ -60,4 +60,19 @@ fn tiny_positive_deltas_span_the_signed_epoch() {
     assert!(expected.contains(&0));
     assert!(expected.iter().any(|&timestamp| timestamp > 0));
     assert_eq!(round_trip(&expected), expected);
+}
+
+#[test]
+fn encoder_keeps_state_when_delta_overflows_a_representable_time() {
+    assert!(i64::try_from(i128::from(i64::MAX) - i128::from(i64::MIN)).is_err());
+    let mut encoder = DeltaEncoder::default();
+    encoder.push(i64::MIN).unwrap();
+    assert_eq!(encoder.push(i64::MAX), Err(DeltaError::ArithmeticOverflow));
+    encoder.push(-1).unwrap();
+    let valid_bits = encoder.bit_len();
+    let bytes = encoder.finish();
+    let mut decoder = DeltaDecoder::new(&bytes, valid_bits).unwrap();
+    assert_eq!(decoder.next_timestamp(), Ok(Some(i64::MIN)));
+    assert_eq!(decoder.next_timestamp(), Ok(Some(-1)));
+    assert_eq!(decoder.next_timestamp(), Ok(None));
 }
