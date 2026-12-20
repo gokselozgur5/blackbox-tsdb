@@ -194,4 +194,22 @@ impl super::Engine {
             .map_err(|error| Error::Storage(crate::seal::SealError::Inspect(error)))?;
         self.compact_with(basis, plan, &mut crate::seal::FileSeal::new(path), image)
     }
+
+    /// Publish a replacement only when its length fits the output budget.
+    ///
+    /// An oversized image is rejected before any destination write, so every
+    /// original input remains readable.
+    pub fn compact_file_with_output_limit(
+        &self,
+        basis: &Snapshot,
+        plan: &CompactionPlan<'_>,
+        destination: &std::path::Path,
+        image: Vec<u8>,
+        max_output_bytes: u64,
+    ) -> Result<(), Error> {
+        if image.len() as u64 > max_output_bytes {
+            return Err(Error::OutputBudget);
+        }
+        self.compact_file(basis, plan, destination, image)
+    }
 }
