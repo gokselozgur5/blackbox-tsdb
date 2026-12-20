@@ -32,8 +32,8 @@ pub struct StagingLimit {
 const DEFAULT_STAGING_BYTES: usize = 16 * 1024 * 1024;
 
 struct LiveQueue {
-    queue: Mutex<Option<Arc<FrameQueue>>>,
-    client: Mutex<Option<TcpStream>>,
+    queues: Mutex<Vec<Arc<FrameQueue>>>,
+    clients: Mutex<Vec<TcpStream>>,
     ready: Condvar,
 }
 
@@ -115,8 +115,9 @@ impl IngestServer {
         let addr = listener.local_addr()?;
         let stop = Arc::new(AtomicBool::new(false));
         let live = Arc::new(LiveQueue {
-            queue: Mutex::new(None),
-            client: Mutex::new(None),
+            queues: Mutex::new(Vec::new()),
+            clients: Mutex::new(Vec::new()),
+            active: Mutex::new(0),
             ready: Condvar::new(),
         });
         let staging = StagingBudget::new(limit.total_bytes, limit.client_bytes);
@@ -146,20 +147,21 @@ impl IngestServer {
 
     pub fn queued_frames(&self) -> usize {
         self.live
-            .queue
+            .queues
             .lock()
             .expect("ingest queue")
-            .as_ref()
-            .map_or(0, |queue| queue.len())
+            .iter()
+            .map(|queue| queue.len())
+            .sum()
     }
 
     pub fn wait_for_queued(&self, target: usize) {
-        let mut slot = self.live.queue.lock().expect("ingest queue");
-        while slot.is_none() {
-            slot = self.live.ready.wait(slot).expect("ingest queue");
+        let mut queues = self.live.queues.lock().expect("ingest queue");
+        while queues.is_empty() {
+            queues = self.live.ready.wait(queues).expect("ingest queue");
         }
-        let queue = Arc::clone(slot.as_ref().expect("live queue"));
-        drop(slot);
+        let queue = Arc::clone(queues.first().expect("live queue"));
+        drop(queues);
         queue.wait_for_len(target);
     }
 
@@ -190,20 +192,25 @@ fn spawn_worker(
             let Ok((stream, _)) = listener.accept() else {
                 break;
             };
-            *live.client.lock().expect("ingest client") = stream.try_clone().ok();
+            if let Ok(client) = stream.try_clone() {
+                live.clients.lock().expect("ingest client").push(client);
+            }
             if stop.load(Ordering::SeqCst) {
-                if let Some(client) = live.client.lock().expect("ingest client").take() {
+                for client in live.clients.lock().expect("ingest client").drain(..) {
                     let _ = client.shutdown(Shutdown::Both);
                 }
                 break;
             }
             let queue = Arc::new(FrameQueue::new(limit));
-            *live.queue.lock().expect("ingest queue") = Some(Arc::clone(&queue));
+            live.queues
+                .lock()
+                .expect("ingest queue")
+                .push(Arc::clone(&queue));
             live.ready.notify_all();
             let _ = serve_staged(stream, &queue, &store, &gate, staging.client());
             queue.close();
-            *live.queue.lock().expect("ingest queue") = None;
-            *live.client.lock().expect("ingest client") = None;
+            live.queues.lock().expect("ingest queue").clear();
+            live.clients.lock().expect("ingest client").clear();
         }
     })
 }
@@ -212,10 +219,10 @@ impl Drop for IngestServer {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
         self.gate.resume();
-        if let Some(queue) = self.live.queue.lock().expect("ingest queue").clone() {
+        for queue in self.live.queues.lock().expect("ingest queue").iter() {
             queue.close();
         }
-        if let Some(client) = self.live.client.lock().expect("ingest client").take() {
+        for client in self.live.clients.lock().expect("ingest client").iter() {
             let _ = client.shutdown(Shutdown::Both);
         }
         let _ = TcpStream::connect(self.addr);
