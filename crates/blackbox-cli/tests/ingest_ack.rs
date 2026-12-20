@@ -4,7 +4,7 @@ use std::{
     fs,
     io::{Read, Write},
     net::TcpStream,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicUsize, Ordering},
 };
 
@@ -26,7 +26,7 @@ fn sample(t_ns: i64) -> Sample {
     }
 }
 
-fn start(dir: &PathBuf) -> IngestServer {
+fn start(dir: &Path) -> IngestServer {
     IngestServer::start(
         dir,
         IngestConfig {
@@ -35,4 +35,33 @@ fn start(dir: &PathBuf) -> IngestServer {
         },
     )
     .unwrap()
+}
+
+#[test]
+fn paused_sync_reports_buffered_progress_before_durable_acks() {
+    let dir = fixture();
+    let server = start(&dir);
+    server.pause_sync();
+    let mut client = TcpStream::connect(server.addr()).unwrap();
+    for t_ns in 0..3 {
+        client
+            .write_all(&encode_frame(SeriesId(1), sample(t_ns)))
+            .unwrap();
+    }
+    server.wait_for_accepted(3);
+    assert_eq!(server.accepted_seq(), 3);
+    assert_eq!(server.confirmed_seq(), 0);
+    client.set_nonblocking(true).unwrap();
+    let mut ack = [0; 8];
+    assert!(client.read(&mut ack).is_err());
+    client.set_nonblocking(false).unwrap();
+    server.resume_sync();
+    for expected in 1..=3u64 {
+        client.read_exact(&mut ack).unwrap();
+        assert_eq!(u64::from_le_bytes(ack), expected);
+    }
+    assert_eq!(server.confirmed_seq(), 3);
+    drop(client);
+    drop(server);
+    fs::remove_dir_all(dir).unwrap();
 }
