@@ -37,3 +37,18 @@ fn tiny_positive_deltas_near_i64_min_match_widened_arithmetic() {
     }
     assert_eq!(round_trip(&expected), expected);
 }
+
+#[test]
+fn tiny_positive_deltas_near_i64_max_match_widened_arithmetic() {
+    let expected = expected_from_steps(i64::MAX - 7, &[1, 1, 1, 1, 1, 1, 1]);
+    assert_eq!(expected.last().copied(), Some(i64::MAX));
+    let mut previous = expected[0];
+    let mut previous_delta = 0i64;
+    for &timestamp in &expected[1..] {
+        let delta = i64::try_from(i128::from(timestamp) - i128::from(previous)).unwrap();
+        i64::try_from(i128::from(delta) - i128::from(previous_delta)).unwrap();
+        previous = timestamp;
+        previous_delta = delta;
+    }
+    assert_eq!(round_trip(&expected), expected);
+}
