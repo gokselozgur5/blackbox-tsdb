@@ -1,4 +1,5 @@
-use blackbox_wal::{plan_repair, LockedWal, WalHeader};
+use crate::frame::IngestSample;
+use blackbox_wal::{decode_sample, plan_repair, LockedWal, WalHeader, WAL_HEADER_LEN};
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Write},
@@ -10,6 +11,7 @@ pub struct IngestStore {
     path: PathBuf,
     wal_file: LockedWal,
     recovered: Vec<u8>,
+    accepted: Vec<IngestSample>,
 }
 
 impl IngestStore {
@@ -32,14 +34,32 @@ impl IngestStore {
         let recovered = plan_repair(&mut wal_file)
             .and_then(|plan| plan.apply())
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}")))?;
+        let accepted = decode_accepted(&recovered)?;
         Ok(Self {
             path,
             wal_file,
             recovered,
+            accepted,
         })
     }
 
     pub fn recovered(&self) -> &[u8] {
         &self.recovered
     }
+
+    pub fn accepted(&self) -> &[IngestSample] {
+        &self.accepted
+    }
+}
+
+fn decode_accepted(bytes: &[u8]) -> io::Result<Vec<IngestSample>> {
+    let mut accepted = Vec::new();
+    let mut offset = WAL_HEADER_LEN;
+    while offset < bytes.len() {
+        let (series, sample, consumed) = decode_sample(&bytes[offset..], offset as u64)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}")))?;
+        accepted.push(IngestSample { series, sample });
+        offset += consumed;
+    }
+    Ok(accepted)
 }
