@@ -1,5 +1,10 @@
 //! Reduce a failing crash schedule to a replayable operation sequence.
 
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::{self, ErrorKind};
+use std::path::{Component, Path};
+
 /// A storage operation in a crash schedule.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CrashEvent {
@@ -83,4 +88,38 @@ pub fn reduce_crash_schedule(
         events: current,
         signature,
     })
+}
+
+fn local_name(path: &str) -> io::Result<&str> {
+    let mut components = Path::new(path).components();
+    match (components.next(), components.next()) {
+        (Some(Component::Normal(name)), None) => name
+            .to_str()
+            .ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "path is not utf-8")),
+        _ => Err(io::Error::new(
+            ErrorKind::InvalidInput,
+            "crash replay paths must be a single local name",
+        )),
+    }
+}
+
+/// Replay writes and reads under `root` and return the live file image.
+pub fn replay_crash_schedule(
+    root: &Path,
+    events: &[CrashEvent],
+) -> io::Result<BTreeMap<String, Vec<u8>>> {
+    let mut live = BTreeMap::new();
+    for event in events {
+        match event {
+            CrashEvent::Write { path, bytes } => {
+                fs::write(root.join(local_name(path)?), bytes)?;
+                live.insert(path.clone(), bytes.clone());
+            }
+            CrashEvent::Read { path } => {
+                let _ = fs::read(root.join(local_name(path)?))?;
+            }
+            CrashEvent::Sync { .. } | CrashEvent::Crash | CrashEvent::Recover => {}
+        }
+    }
+    Ok(live)
 }
