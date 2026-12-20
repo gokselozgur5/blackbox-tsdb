@@ -1,5 +1,6 @@
 use crate::frame::IngestSample;
-use blackbox_wal::{decode_sample, plan_repair, LockedWal, WalHeader, WAL_HEADER_LEN};
+use blackbox_engine::{engine::Engine, head::Head};
+use blackbox_wal::{decode_sample, plan_repair, LockedWal, WalAppender, WalHeader, WAL_HEADER_LEN};
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Write},
@@ -12,6 +13,7 @@ pub struct IngestStore {
     wal_file: LockedWal,
     recovered: Vec<u8>,
     accepted: Vec<IngestSample>,
+    engine: Engine,
 }
 
 impl IngestStore {
@@ -40,7 +42,18 @@ impl IngestStore {
             wal_file,
             recovered,
             accepted,
+            engine: Engine::new(Head::default()),
         })
+    }
+
+    pub fn append(&mut self, record: IngestSample) -> io::Result<()> {
+        let mut wal = WalAppender::open(&mut self.wal_file)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}")))?;
+        self.engine
+            .append(&mut wal, record.series, record.sample)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}")))?;
+        self.accepted.push(record);
+        Ok(())
     }
 
     pub fn recovered(&self) -> &[u8] {

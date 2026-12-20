@@ -4,9 +4,9 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+blackbox-engine = { path = "../blackbox-engine" }
 blackbox-wal = { path = "../blackbox-wal" }
 blackbox-segment = { path = "../blackbox-segment" }
 
 [dev-dependencies]
-blackbox-engine = { path = "../blackbox-engine" }
 blackbox-query = { path = "../blackbox-query" }
