@@ -100,6 +100,34 @@ impl AppendIo for SyncWal {
     }
 }
 
+pub(crate) struct WalHandle<'a> {
+    wal: &'a SyncWal,
+}
+
+impl RepairIo for WalHandle<'_> {
+    fn read_snapshot(&mut self) -> io::Result<Vec<u8>> {
+        self.wal.read_snapshot_shared()
+    }
+
+    fn truncate(&mut self, len: u64) -> io::Result<()> {
+        self.wal.truncate_shared(len)
+    }
+
+    fn sync(&mut self) -> io::Result<()> {
+        self.wal.sync_shared()
+    }
+
+    fn repair_sync_required(&self) -> bool {
+        self.wal.repair_sync_required()
+    }
+}
+
+impl AppendIo for WalHandle<'_> {
+    fn write_at_end(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.wal.write_at_end_shared(bytes)
+    }
+}
+
 /// Durable local ingest store backed by one WAL.
 pub struct IngestStore {
     wal_file: SyncWal,
@@ -221,7 +249,10 @@ impl IngestStore {
         }
         self.wal_file.defer.store(true, Ordering::SeqCst);
         let appended = (|| {
-            let mut wal = WalAppender::open(&mut self.wal_file).map_err(|error| {
+            let mut handle = WalHandle {
+                wal: &self.wal_file,
+            };
+            let mut wal = WalAppender::open(&mut handle).map_err(|error| {
                 io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}"))
             })?;
             self.engine
@@ -251,7 +282,10 @@ impl IngestStore {
         let chunk = max_batch.max(1);
         self.wal_file.defer.store(true, Ordering::SeqCst);
         let appended: io::Result<()> = (|| {
-            let mut wal = WalAppender::open(&mut self.wal_file).map_err(|error| {
+            let mut handle = WalHandle {
+                wal: &self.wal_file,
+            };
+            let mut wal = WalAppender::open(&mut handle).map_err(|error| {
                 io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}"))
             })?;
             for slice in records.chunks(chunk) {
