@@ -312,7 +312,6 @@ impl IngestStore {
     }
 
     pub fn barrier(&mut self) -> io::Result<()> {
-        self.end_buffered_session()?;
         self.sync.wait_until_open();
         if self.sync.take_fail() {
             self.sync_failed = true;
@@ -321,7 +320,12 @@ impl IngestStore {
                 self.confirmed
             )));
         }
-        if let Err(error) = self.wal_file.sync() {
+        let synced = if self.buffered_wal.is_some() {
+            self.wal_file.durable_sync()
+        } else {
+            self.wal_file.sync()
+        };
+        if let Err(error) = synced {
             self.sync_failed = true;
             return Err(error);
         }
