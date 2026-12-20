@@ -87,3 +87,25 @@ fn acknowledged_prefix(count: usize) -> Vec<u8> {
     }
     bytes
 }
+
+struct Outcome {
+    wal: RecordingIo<MemoryWal>,
+    acknowledged: usize,
+}
+
+fn run(inject: Option<(usize, InjectedFault)>) -> Outcome {
+    let mut wal = RecordingIo::new(MemoryWal::new());
+    if let Some((index, fault)) = inject {
+        wal.inject(index, fault);
+    }
+    let mut acknowledged = 0;
+    if let Ok(mut appender) = WalAppender::open(&mut wal) {
+        for sample in SAMPLES {
+            if appender.append(SERIES, sample).is_err() {
+                break;
+            }
+            acknowledged += 1;
+        }
+    }
+    Outcome { wal, acknowledged }
+}
