@@ -1,7 +1,7 @@
 use blackbox_engine::{
-    compaction::plan_compaction,
+    compaction::{plan_compaction, PublishCompactionError},
     engine::Engine,
-    seal::{Destination, FileSeal, SealStorage},
+    seal::{Destination, FileSeal, SealError, SealStorage},
     snapshot::Snapshot,
 };
 use blackbox_segment::{
@@ -290,8 +290,47 @@ fn counts_original_payload_bytes_over_a_fixed_ingest_history() {
 }
 
 #[test]
-fn wraps_interrupt_rename_storage() {
+fn excludes_aborted_output_from_committed_totals() {
+    let history = [FLUSH_A, FLUSH_B];
     let fixture = Fixture::new();
-    let storage = InterruptRename(FileSeal::new(fixture.0.join("aborted.seg")));
-    assert!(storage.destination_path().unwrap().ends_with("aborted.seg"));
+    let engine = Engine::new(Default::default());
+    let mut originals = Originals(Vec::new());
+    fixture.seal(&engine, "a.seg", 0, FLUSH_A);
+    fixture.seal(&engine, "b.seg", 1, FLUSH_B);
+    originals.retain(&fixture.0.join("a.seg"));
+    originals.retain(&fixture.0.join("b.seg"));
+    let pinned = engine.snapshot().unwrap();
+    let inventory = pinned.levels().unwrap();
+    let plan = plan_compaction(&inventory, 0, u64::MAX).unwrap().unwrap();
+    let merged: Vec<_> = inventory
+        .iter()
+        .flat_map(|segment| read_series(segment.sealed.path))
+        .collect();
+    let aborted = fixture.0.join("aborted.seg");
+    let aborted_image = image(&[&merged]);
+    let mut storage = InterruptRename(FileSeal::new(aborted.clone()));
+    let mut committed = 0_u64;
+    assert!(matches!(
+        engine.compact_with(&pinned, &plan, &mut storage, aborted_image.clone()),
+        Err(PublishCompactionError::Storage(SealError::Rename(_)))
+    ));
+    assert!(!aborted.exists());
+    originals.check();
+    let staging = aborted.with_extension("seg.tmp");
+    let aborted_bytes = if staging.exists() {
+        fs::metadata(&staging).unwrap().len()
+    } else {
+        aborted_image.len() as u64
+    };
+    assert!(aborted_bytes > 0);
+    assert_eq!(committed, 0);
+    committed += compact(&fixture, &engine, "out1.seg");
+    originals.check();
+    let successful = fs::metadata(fixture.0.join("out1.seg")).unwrap().len();
+    assert_eq!(committed, successful);
+    assert_ne!(committed, successful + aborted_bytes);
+    assert_eq!(
+        replay_digest(&engine.snapshot().unwrap()),
+        history_digest(&history)
+    );
 }
