@@ -78,6 +78,7 @@ fn serve_staged(
                 break;
             }
         }
+        reader_staging.release(reader_staging.held());
         reader_queue.close();
     });
     let mut seq = 0u64;
