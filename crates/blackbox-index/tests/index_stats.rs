@@ -2,7 +2,30 @@ use blackbox_index::{PostingList, TagDictionary, TagIndex};
 use blackbox_wal::{ChannelKey, SeriesId};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+
+struct Fixture(PathBuf);
+
+impl Fixture {
+    fn new() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "blackbox-index-stats-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed),
+        ));
+        fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
 
 const BITMAP_WORDS: usize = (u16::MAX as usize + 1) / u64::BITS as usize;
 const SPARSE_LIMIT: usize = BITMAP_WORDS * std::mem::size_of::<u64>() / std::mem::size_of::<u16>();
@@ -141,4 +164,13 @@ fn measures_memory_per_series_for_low_and_high_cardinality() {
     let (sparse, dense, sparse_ids) =
         posting_payload(&postings_for(high_channel)[&("device".into(), "d0".into())]);
     assert_eq!((sparse, dense, sparse_ids), (2, 0, 1));
+    let fixture = Fixture::new();
+    let dict_path = fixture.0.join("dictionary");
+    dictionary_for(low_channel).save(&dict_path).unwrap();
+    let encoded = dictionary_for(low_channel).encode().unwrap();
+    assert_eq!(fs::read(&dict_path).unwrap(), encoded);
+    assert_eq!(
+        fs::metadata(&dict_path).unwrap().len() as usize,
+        encoded.len()
+    );
 }
