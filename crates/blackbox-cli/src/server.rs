@@ -1,7 +1,8 @@
 use crate::{
-    frame::IngestSample,
+    frame::{IngestSample, SAMPLE_FRAME_LEN},
     queue::{FrameQueue, IngestGate},
     reader::read_sample,
+    staging::StagingBudget,
     store::IngestStore,
 };
 use std::{
@@ -21,6 +22,15 @@ pub struct IngestConfig {
     pub gate: IngestGate,
 }
 
+/// Shared staging ceiling applied across concurrent ingest clients.
+#[derive(Clone, Copy, Debug)]
+pub struct StagingLimit {
+    pub total_bytes: usize,
+    pub client_bytes: usize,
+}
+
+const DEFAULT_STAGING_BYTES: usize = 16 * 1024 * 1024;
+
 struct LiveQueue {
     queue: Mutex<Option<Arc<FrameQueue>>>,
     client: Mutex<Option<TcpStream>>,
@@ -34,6 +44,7 @@ pub struct IngestServer {
     live: Arc<LiveQueue>,
     store: Arc<Mutex<IngestStore>>,
     gate: IngestGate,
+    staging: StagingBudget,
     worker: Option<JoinHandle<()>>,
 }
 
@@ -68,6 +79,23 @@ pub fn serve_client(
 
 impl IngestServer {
     pub fn start(dir: &Path, config: IngestConfig) -> io::Result<Self> {
+        let frames = config.buffer_frames.max(1);
+        let client_bytes = frames.saturating_add(2).saturating_mul(SAMPLE_FRAME_LEN);
+        Self::start_with_staging(
+            dir,
+            config,
+            StagingLimit {
+                total_bytes: DEFAULT_STAGING_BYTES,
+                client_bytes,
+            },
+        )
+    }
+
+    pub fn start_with_staging(
+        dir: &Path,
+        config: IngestConfig,
+        limit: StagingLimit,
+    ) -> io::Result<Self> {
         let store = Arc::new(Mutex::new(IngestStore::open(dir)?));
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let addr = listener.local_addr()?;
@@ -77,6 +105,7 @@ impl IngestServer {
             client: Mutex::new(None),
             ready: Condvar::new(),
         });
+        let staging = StagingBudget::new(limit.total_bytes, limit.client_bytes);
         let worker = spawn_worker(
             listener,
             Arc::clone(&stop),
@@ -91,6 +120,7 @@ impl IngestServer {
             live,
             store,
             gate: config.gate,
+            staging,
             worker: Some(worker),
         })
     }
@@ -120,6 +150,14 @@ impl IngestServer {
 
     pub fn accepted(&self) -> Vec<IngestSample> {
         self.store.lock().expect("ingest store").accepted().to_vec()
+    }
+
+    pub fn staging_used(&self) -> usize {
+        self.staging.used()
+    }
+
+    pub fn wait_for_staging(&self, target: usize) {
+        self.staging.wait_for_used(target);
     }
 }
 
