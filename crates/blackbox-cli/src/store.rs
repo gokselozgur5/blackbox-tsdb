@@ -47,6 +47,7 @@ pub struct IngestStore {
     wal_file: SyncWal,
     accepted: Vec<IngestSample>,
     confirmed: u64,
+    sync_failed: bool,
     engine: Engine,
     sync: SyncGate,
 }
@@ -86,6 +87,7 @@ impl IngestStore {
             wal_file,
             accepted,
             confirmed,
+            sync_failed: false,
             engine,
             sync,
         })
@@ -114,14 +116,22 @@ impl IngestStore {
     pub fn barrier(&mut self) -> io::Result<()> {
         self.sync.wait_until_open();
         if self.sync.take_fail() {
+            self.sync_failed = true;
             return Err(io::Error::other(format!(
                 "ingest sync failed after confirmed sequence {}",
                 self.confirmed
             )));
         }
-        self.wal_file.inner.sync()?;
+        if let Err(error) = self.wal_file.inner.sync() {
+            self.sync_failed = true;
+            return Err(error);
+        }
         self.confirmed = self.accepted.len() as u64;
         Ok(())
+    }
+
+    pub fn sync_failed(&self) -> bool {
+        self.sync_failed
     }
 
     pub fn accepted(&self) -> &[IngestSample] {
