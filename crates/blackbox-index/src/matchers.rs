@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use blackbox_wal::{ChannelKey, SeriesId};
 
@@ -59,5 +59,34 @@ impl TagIndex {
                 }
             }
         }
+    }
+
+    /// Returns sorted unique identifiers that satisfy every predicate.
+    pub fn select(&self, predicates: &[TagPredicate]) -> Vec<SeriesId> {
+        if predicates.is_empty() {
+            return self.series.keys().copied().collect();
+        }
+        let mut matched: Option<BTreeSet<SeriesId>> = None;
+        for predicate in predicates {
+            let set = match predicate {
+                TagPredicate::Equal { key, value } => self.ids_for(key, value),
+                TagPredicate::AnyOf { .. } => BTreeSet::new(),
+            };
+            matched = Some(match matched {
+                None => set,
+                Some(current) => current.intersection(&set).copied().collect(),
+            });
+        }
+        matched.unwrap_or_default().into_iter().collect()
+    }
+
+    fn ids_for(&self, key: &str, value: &str) -> BTreeSet<SeriesId> {
+        let (Some(&key), Some(&value)) = (self.ids.get(key), self.ids.get(value)) else {
+            return BTreeSet::new();
+        };
+        self.postings
+            .get(&(key, value))
+            .map(|list| list.iter().collect())
+            .unwrap_or_default()
     }
 }
