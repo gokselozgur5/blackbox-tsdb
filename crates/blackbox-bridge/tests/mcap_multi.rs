@@ -90,3 +90,27 @@ fn message(channel_id: u16, log_time: u64, value: f64) -> Vec<u8> {
     body.extend_from_slice(&value.to_le_bytes());
     record(0x05, &body)
 }
+
+fn imu_recording() -> Vec<u8> {
+    let mut data = schema(1, "imu");
+    data.extend(channel(1, 1, "/imu", "axis", "x"));
+    data.extend(message(1, 100, 1.25));
+    finish(data)
+}
+
+fn gps_recording() -> Vec<u8> {
+    let mut data = schema(1, "gps");
+    data.extend(channel(1, 1, "/gps", "fix", "3d"));
+    data.extend(channel(2, 1, "/imu", "axis", "x"));
+    data.extend(message(1, 200, 9.5));
+    data.extend(message(2, 150, -0.0));
+    finish(data)
+}
+
+fn expected_imu() -> Vec<(i64, u64)> {
+    vec![(100, 1.25f64.to_bits()), (150, (-0.0f64).to_bits())]
+}
+
+fn expected_gps() -> Vec<(i64, u64)> {
+    vec![(200, 9.5f64.to_bits())]
+}
