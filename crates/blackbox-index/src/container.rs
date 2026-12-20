@@ -96,15 +96,29 @@ fn set_bit(words: &mut [u64], id: u16) -> bool {
 }
 
 fn bitmap_members(words: &[u64]) -> impl Iterator<Item = u16> + '_ {
-    words.iter().enumerate().flat_map(|(index, &word)| {
-        let mut bits = word;
-        std::iter::from_fn(move || {
-            if bits == 0 {
-                return None;
-            }
-            let offset = bits.trailing_zeros() as usize;
-            bits &= bits - 1;
-            Some((index * 64 + offset) as u16)
+    bitmap_members_from(words, 0)
+}
+
+fn bitmap_members_from(words: &[u64], start: u16) -> impl Iterator<Item = u16> + '_ {
+    let start_word = usize::from(start) / 64;
+    let start_bit = u32::from(start % 64);
+    words
+        .iter()
+        .enumerate()
+        .skip(start_word)
+        .flat_map(move |(index, &word)| {
+            let mut bits = if index == start_word {
+                word & (!0u64 << start_bit)
+            } else {
+                word
+            };
+            std::iter::from_fn(move || {
+                if bits == 0 {
+                    return None;
+                }
+                let offset = bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                Some((index * 64 + offset) as u16)
+            })
         })
-    })
 }
