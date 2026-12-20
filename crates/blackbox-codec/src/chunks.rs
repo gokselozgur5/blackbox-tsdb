@@ -52,8 +52,8 @@ impl std::error::Error for ChunkError {
 }
 
 fn decode_timestamps(bytes: &[u8], valid_bits: usize) -> Result<Vec<i64>, ChunkError> {
-    let mut decoder =
-        DeltaDecoder::new(bytes, valid_bits).map_err(|error| ChunkError::Timestamp(error.into()))?;
+    let mut decoder = DeltaDecoder::new(bytes, valid_bits)
+        .map_err(|error| ChunkError::Timestamp(error.into()))?;
     let mut timestamps = Vec::new();
     while let Some(timestamp) = decoder.next_timestamp()? {
         timestamps.push(timestamp);
