@@ -175,3 +175,31 @@ fn missing_schema_is_reported_before_invalid_messages() {
         .unwrap()
         .is_empty());
 }
+
+#[test]
+fn truncated_chunk_is_reported_before_invalid_messages() {
+    let (mut catalog_io, mut wal_io, engine) = open();
+    seed(&engine, &mut wal_io);
+    let mut header = Vec::new();
+    put_str(&mut header, "");
+    put_str(&mut header, "mcapin-test");
+    let mut recording = b"\x89MCAP0\r\n".to_vec();
+    recording.extend(record(0x01, &header));
+    recording.push(0x06);
+    recording.extend_from_slice(&64u64.to_le_bytes());
+    recording.extend_from_slice(&[0u8; 8]);
+    let err = {
+        let mut catalog = SeriesCatalog::open(&mut catalog_io).unwrap();
+        let mut wal = WalAppender::open(&mut wal_io).unwrap();
+        import_mcap(recording.as_slice(), &mut catalog, &engine, &mut wal).unwrap_err()
+    };
+    assert_eq!(err, McapInError::TruncatedChunk);
+    let snap = engine.snapshot().unwrap();
+    let kept = snap.scan(SeriesId(9), i64::MIN, i64::MAX).unwrap();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].value.to_bits(), 3.5f64.to_bits());
+    assert!(snap
+        .scan(SeriesId(0), i64::MIN, i64::MAX)
+        .unwrap()
+        .is_empty());
+}
