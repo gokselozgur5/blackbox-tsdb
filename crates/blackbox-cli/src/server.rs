@@ -5,10 +5,35 @@ use crate::{
 };
 use std::{
     io::{self, Write},
-    net::TcpStream,
-    sync::{Arc, Mutex},
-    thread,
+    net::{SocketAddr, TcpListener, TcpStream},
+    path::Path,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Condvar, Mutex,
+    },
+    thread::{self, JoinHandle},
 };
+
+/// Local framed ingestion settings.
+pub struct IngestConfig {
+    pub buffer_frames: usize,
+    pub gate: IngestGate,
+}
+
+struct LiveQueue {
+    queue: Mutex<Option<Arc<FrameQueue>>>,
+    ready: Condvar,
+}
+
+/// Loopback server that applies complete frames through a bounded queue.
+pub struct IngestServer {
+    addr: SocketAddr,
+    stop: Arc<AtomicBool>,
+    live: Arc<LiveQueue>,
+    store: Arc<Mutex<IngestStore>>,
+    gate: IngestGate,
+    worker: Option<JoinHandle<()>>,
+}
 
 /// Apply complete frames from one loopback client with ordered acknowledgments.
 pub fn serve_client(
