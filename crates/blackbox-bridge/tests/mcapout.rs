@@ -1,10 +1,10 @@
 use blackbox_bridge::mcapin::import_mcap;
-use blackbox_bridge::mcapout::{export_mcap, McapChannel};
+use blackbox_bridge::mcapout::{export_mcap, McapChannel, McapOutError};
 use blackbox_engine::{engine::Engine, head::Head};
 use blackbox_wal::{
     AppendIo, ChannelKey, RepairIo, SeriesCatalog, SeriesId, WalAppender, WalHeader,
 };
-use std::io;
+use std::io::{self, Write};
 
 struct MemoryWal(Vec<u8>);
 
@@ -137,4 +137,50 @@ fn empty_recording_is_valid_mcap() {
         .scan(SeriesId(0), i64::MIN, i64::MAX)
         .unwrap()
         .is_empty());
+}
+
+struct FailAfter {
+    buf: Vec<u8>,
+    limit: usize,
+}
+
+impl Write for FailAfter {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if self.buf.len() >= self.limit {
+            return Err(io::ErrorKind::BrokenPipe.into());
+        }
+        let n = (self.limit - self.buf.len()).min(bytes.len());
+        self.buf.extend_from_slice(&bytes[..n]);
+        Ok(n)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn failed_footer_write_is_surfaced_to_the_caller() {
+    let (mut wal_io, engine) = open();
+    append(&engine, &mut wal_io, 9, 7, 3.5);
+    let channels = [McapChannel {
+        key: ChannelKey::new("/imu", &[("axis", "x")]).unwrap(),
+        series: SeriesId(9),
+    }];
+    let snap = engine.snapshot().unwrap();
+    let mut recording = Vec::new();
+    export_mcap(&mut recording, &snap, &channels).unwrap();
+    let mut sink = FailAfter {
+        buf: Vec::new(),
+        limit: recording.len() - 20,
+    };
+    let err = export_mcap(&mut sink, &snap, &channels).unwrap_err();
+    assert_eq!(err, McapOutError::Io);
+    let kept = engine
+        .snapshot()
+        .unwrap()
+        .scan(SeriesId(9), i64::MIN, i64::MAX)
+        .unwrap();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].t_ns, 7);
+    assert_eq!(kept[0].value.to_bits(), 3.5f64.to_bits());
 }
