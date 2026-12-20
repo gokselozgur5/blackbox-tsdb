@@ -162,3 +162,48 @@ fn reopen_matches_acknowledged_records_and_reports_queue_and_sync() {
     assert_eq!(reopened.accepted().len() as u64, acknowledged);
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[cfg(unix)]
+#[repr(C)]
+struct FileSizeLimit {
+    current: u64,
+    max: u64,
+}
+
+#[cfg(unix)]
+#[test]
+fn batch_flush_failure_keeps_accepted_empty() {
+    if std::env::var_os("BB_FLUSH_CHILD").is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .env("BB_FLUSH_CHILD", "1")
+            .args(["--exact", "batch_flush_failure_keeps_accepted_empty"])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    unsafe { signal(25, 1) };
+    let dir = fixture();
+    let mut store = IngestStore::open(&dir).unwrap();
+    set_file_size_limit(fs::metadata(dir.join("ingest.wal")).unwrap().len());
+    assert!(store.append_buffered_batch(&records(1, 0, 2)).is_err());
+    assert!(store.accepted().is_empty());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(unix)]
+fn set_file_size_limit(limit: u64) {
+    let mut current = FileSizeLimit { current: 0, max: 0 };
+    unsafe {
+        getrlimit(1, &mut current);
+        current.current = limit;
+        setrlimit(1, &current);
+    }
+}
+
+#[cfg(unix)]
+extern "C" {
+    fn getrlimit(resource: i32, limit: *mut FileSizeLimit) -> i32;
+    fn setrlimit(resource: i32, limit: *const FileSizeLimit) -> i32;
+    fn signal(sig: i32, handler: usize) -> usize;
+}
