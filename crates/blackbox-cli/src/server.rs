@@ -396,6 +396,12 @@ fn apply_client(
             client.pending.push(client.seq);
         }
     }
+    if !closed && !sync.is_paused() && client.queue.is_empty() && !client.pending.is_empty() {
+        let wait_started = std::time::Instant::now();
+        while client.queue.is_empty() && wait_started.elapsed() < Duration::from_micros(200) {
+            thread::yield_now();
+        }
+    }
     if !sync.is_paused() && (closed || client.queue.is_empty()) && !client.pending.is_empty() {
         session.barrier()?;
         let mut bytes = Vec::with_capacity(client.pending.len().saturating_mul(8));
