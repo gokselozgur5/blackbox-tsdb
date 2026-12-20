@@ -143,3 +143,26 @@ fn traces_shortest_tag_at_every_signed_tier_transition() {
         retain_smallest(&timestamps);
     }
 }
+
+#[test]
+fn independent_reference_flags_wider_than_required_output() {
+    let mut timestamps = vec![-100];
+    let mut delta = 0;
+    for change in [0, 1, 64, 65, 256, 257, 2048, 2049] {
+        delta += change;
+        timestamps.push(*timestamps.last().unwrap() + delta);
+    }
+    timestamps.push(*timestamps.last().unwrap());
+    retain_smallest(&timestamps);
+    retain_smallest(&[0, 2048, 2048]);
+    retain_smallest(&[0, 0, i64::MAX]);
+    retain_smallest(&[i64::MIN, i64::MIN + 1, i64::MIN + 1]);
+
+    let wider = [0, 0, 0, 0, 0, 0, 0, 0, 0x68, 0];
+    let decoded = decode(&wider, 77);
+    assert_eq!(
+        decoded.iter().map(|row| row.0).collect::<Vec<_>>(),
+        [0, 0, 1]
+    );
+    assert_ne!(decoded[2].2, shortest_width(decoded[2].1));
+}
