@@ -1,6 +1,7 @@
 #![cfg(unix)]
 
 use blackbox_engine::seal::{seal, Destination, FileSeal, SealError, SealStorage};
+use blackbox_segment::{blocks::decode_block, footer::SegmentView};
 use blackbox_wal::{LockedWal, Sample, SeriesId, WalAppender, WalHeader};
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -211,4 +212,40 @@ fn exhausts_space_while_writing_segment_regions() {
         let staged = fs::read(destination.with_extension("seg.tmp")).unwrap();
         assert_bytes(region, &staged, &IMAGE[..limit]);
     }
+}
+
+fn read_segment(path: &Path) -> Vec<(u32, i64, u64)> {
+    let image = fs::read(path).unwrap();
+    let view = SegmentView::open(&image).unwrap();
+    let mut history = Vec::new();
+    for (entry, bytes) in view.blocks() {
+        let block = decode_block(bytes).unwrap();
+        history.extend(
+            block
+                .samples
+                .into_iter()
+                .map(|sample| (entry.series_id.0, sample.t_ns, sample.value.to_bits())),
+        );
+    }
+    history
+}
+
+fn assert_history(observed: &[(u32, i64, u64)]) {
+    if observed == EXPECTED {
+        return;
+    }
+    let mut n = 1;
+    let max = observed.len().max(EXPECTED.len());
+    while n < max && observed.get(..n) == EXPECTED.get(..n) {
+        n += 1;
+    }
+    panic!("smallest history mismatch at {n}: {observed:?}");
+}
+
+#[test]
+fn unrestricted_publication_matches_the_independent_history() {
+    let fixture = Fixture::new();
+    let destination = fixture.0.join("7.seg");
+    seal(&mut FileSeal::new(destination.clone()), IMAGE, || ()).unwrap();
+    assert_history(&read_segment(&destination));
 }
