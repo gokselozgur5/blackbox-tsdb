@@ -6,6 +6,7 @@ use blackbox_segment::{
 use blackbox_wal::{crc32c, LockedWal, Sample, SeriesId, WalAppender, WalHeader};
 use std::{
     fs,
+    mem::size_of,
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
@@ -13,6 +14,8 @@ use std::{
 const SERIES_ID: u32 = 3;
 const SERIES: SeriesId = SeriesId(SERIES_ID);
 const SAMPLES_PER_SERIES: usize = 4;
+const GENERATION_BYTES: usize = SAMPLES_PER_SERIES * size_of::<Sample>();
+const BUFFER_LIMIT: usize = 4 * GENERATION_BYTES;
 
 fn encode_entry(block: &[(i64, f64)], offset: u32) -> (DirectoryEntry, Vec<u8>) {
     let series_id = BlockSeries(SERIES_ID);
@@ -189,4 +192,24 @@ fn holds_and_releases_overlapping_snapshot_generations() {
         engine.snapshot().unwrap().scan(SERIES, 1, 3).unwrap().len(),
         3
     );
+}
+
+#[test]
+fn reports_active_and_pinned_bytes_and_plateaus_after_release() {
+    let observer = Head::with_buffer_limit(1, SAMPLES_PER_SERIES, BUFFER_LIMIT);
+    let engine = Engine::new(observer.clone());
+    let fixture = Fixture::new();
+    fixture.append(&engine, &cycle_samples(0)[..2]);
+    let active = observer.reserved_buffer_bytes();
+    assert_eq!(active, GENERATION_BYTES);
+    let older = engine.snapshot().unwrap();
+    fixture.append(&engine, &cycle_samples(0)[2..]);
+    let newer = engine.snapshot().unwrap();
+    let held = observer.reserved_buffer_bytes();
+    let pinned = held - active;
+    assert_eq!(held, 2 * GENERATION_BYTES);
+    assert_eq!(pinned, GENERATION_BYTES);
+    drop(older);
+    drop(newer);
+    assert_eq!(observer.reserved_buffer_bytes(), active);
 }
