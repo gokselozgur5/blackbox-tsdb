@@ -46,7 +46,10 @@ impl<'a> Cursor<'a> {
 
     fn take(&mut self, n: usize) -> Result<&'a [u8], McapInError> {
         let end = self.pos.checked_add(n).ok_or(McapInError::Truncated)?;
-        let slice = self.bytes.get(self.pos..end).ok_or(McapInError::Truncated)?;
+        let slice = self
+            .bytes
+            .get(self.pos..end)
+            .ok_or(McapInError::Truncated)?;
         self.pos = end;
         Ok(slice)
     }
@@ -305,9 +308,7 @@ where
     Ok((n, bind_clocks(&channels, pending, catalog)?))
 }
 
-fn clock_queues(
-    clocks: &[MessageClock],
-) -> HashMap<(SeriesId, u64), VecDeque<u64>> {
+fn clock_queues(clocks: &[MessageClock]) -> HashMap<(SeriesId, u64), VecDeque<u64>> {
     let mut queues = HashMap::new();
     for clock in clocks {
         queues
@@ -316,4 +317,26 @@ fn clock_queues(
             .push_back(clock.publish_time);
     }
     queues
+}
+
+fn restore_one(
+    recording: &mut [u8],
+    body: usize,
+    channels: &[McapChannel],
+    queues: &mut HashMap<(SeriesId, u64), VecDeque<u64>>,
+) -> Result<(), McapTimeError> {
+    let channel_id = u16::from_le_bytes([recording[body], recording[body + 1]]);
+    let mut log_raw = [0u8; 8];
+    log_raw.copy_from_slice(&recording[body + 6..body + 14]);
+    let log_time = u64::from_le_bytes(log_raw);
+    let series = channels
+        .get((channel_id as usize).saturating_sub(1))
+        .ok_or(McapTimeError::Export(McapOutError::ChannelLimit))?
+        .series;
+    let publish_time = queues
+        .get_mut(&(series, log_time))
+        .and_then(VecDeque::pop_front)
+        .ok_or(McapTimeError::MissingClock { series, log_time })?;
+    recording[body + 14..body + 22].copy_from_slice(&publish_time.to_le_bytes());
+    Ok(())
 }
