@@ -49,3 +49,21 @@ fn speed_records_cover_each_series_and_timestamp() {
     assert_eq!(built[5].series, SeriesId(1));
     assert_eq!(built[5].sample.t_ns, 6);
 }
+
+fn report_header() {
+    let compiler = std::process::Command::new(option_env!("RUSTC").unwrap_or("rustc"))
+        .arg("--version")
+        .output()
+        .expect("rustc --version");
+    assert!(compiler.status.success(), "rustc --version failed");
+    println!(
+        "compiler={}",
+        std::str::from_utf8(&compiler.stdout).unwrap().trim()
+    );
+    println!("target={}-{}", std::env::consts::ARCH, std::env::consts::OS);
+}
+
+#[test]
+fn speed_report_includes_compiler_and_target() {
+    report_header();
+}
