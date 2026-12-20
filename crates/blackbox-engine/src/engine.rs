@@ -66,6 +66,36 @@ impl Engine {
         Ok(())
     }
 
+    /// Drop deletion markers whose covered generations and overlapping data are gone.
+    pub fn reclaim_tombstones(&self) -> Result<usize, crate::tombstone::TombstoneError> {
+        use crate::tombstone::TombstoneError;
+
+        let _writer = self.writer.lock().map_err(|_| TombstoneError::Poisoned)?;
+        let mut state = self.state.lock().map_err(|_| TombstoneError::Poisoned)?;
+        let before = state.tombstones.len();
+        let mut kept = Vec::new();
+        for marker in state.tombstones.iter() {
+            let pinned = match marker.covered.upgrade() {
+                Some(generation) if !Arc::ptr_eq(&generation, &state.sealed) => true,
+                Some(generation) => Arc::strong_count(&generation) > 1,
+                None => false,
+            };
+            let live = state
+                .overlaps_live_data(marker.range)
+                .map_err(TombstoneError::Segment)?;
+            if pinned || live {
+                kept.push(marker.clone());
+            }
+        }
+        let dropped = before - kept.len();
+        if dropped != 0 {
+            let mut next = state.clone();
+            next.tombstones = Arc::new(kept);
+            *state = next;
+        }
+        Ok(dropped)
+    }
+
     /// Publish the retained managed segments and queue expired files for cleanup.
     ///
     /// Supply a nondecreasing watermark in the sample time domain. Segments
