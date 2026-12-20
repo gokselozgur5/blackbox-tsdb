@@ -332,6 +332,17 @@ impl IngestServer {
     }
 }
 
+#[allow(dead_code)]
+fn finish_client(live: &LiveQueue, client: ApplyClient) {
+    client.queue.close();
+    live.queues
+        .lock()
+        .expect("ingest queue")
+        .retain(|queue| !Arc::ptr_eq(queue, &client.queue));
+    *live.active.lock().expect("ingest client") -= 1;
+    live.ready.notify_all();
+}
+
 fn spawn_worker(
     listener: TcpListener,
     stop: Arc<AtomicBool>,
