@@ -145,6 +145,28 @@ impl IngestStore {
         Ok(())
     }
 
+    pub fn append_buffered_batch(&mut self, records: &[IngestSample]) -> io::Result<()> {
+        self.wal_file.defer = true;
+        let appended: io::Result<()> = (|| {
+            let mut wal = WalAppender::open(&mut self.wal_file).map_err(|error| {
+                io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}"))
+            })?;
+            for record in records {
+                self.engine
+                    .append(&mut wal, record.series, record.sample)
+                    .map_err(|error| {
+                        io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}"))
+                    })?;
+                self.accepted.push(*record);
+            }
+            Ok(())
+        })();
+        self.wal_file.defer = false;
+        appended?;
+        self.wal_file.flush_pending()?;
+        Ok(())
+    }
+
     pub fn barrier(&mut self) -> io::Result<()> {
         self.sync.wait_until_open();
         if self.sync.take_fail() {
