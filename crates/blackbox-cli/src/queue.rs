@@ -45,6 +45,7 @@ pub struct FrameQueue {
     limit: usize,
     frames: Mutex<VecDeque<IngestSample>>,
     changed: Condvar,
+    closed: Mutex<bool>,
 }
 
 impl FrameQueue {
@@ -53,28 +54,41 @@ impl FrameQueue {
             limit,
             frames: Mutex::new(VecDeque::new()),
             changed: Condvar::new(),
+            closed: Mutex::new(false),
         }
+    }
+
+    pub fn close(&self) {
+        *self.closed.lock().expect("ingest queue") = true;
+        self.changed.notify_all();
     }
 
     pub fn len(&self) -> usize {
         self.frames.lock().expect("ingest queue").len()
     }
 
-    pub fn push(&self, sample: IngestSample) {
+    pub fn push(&self, sample: IngestSample) -> bool {
         let mut frames = self.frames.lock().expect("ingest queue");
-        while frames.len() >= self.limit {
+        while frames.len() >= self.limit && !*self.closed.lock().expect("ingest queue") {
             frames = self.changed.wait(frames).expect("ingest queue");
+        }
+        if *self.closed.lock().expect("ingest queue") {
+            return false;
         }
         frames.push_back(sample);
         self.changed.notify_all();
+        true
     }
 
-    pub fn pop(&self) -> IngestSample {
+    pub fn pop(&self) -> Option<IngestSample> {
         let mut frames = self.frames.lock().expect("ingest queue");
         loop {
             if let Some(sample) = frames.pop_front() {
                 self.changed.notify_all();
-                return sample;
+                return Some(sample);
+            }
+            if *self.closed.lock().expect("ingest queue") {
+                return None;
             }
             frames = self.changed.wait(frames).expect("ingest queue");
         }
