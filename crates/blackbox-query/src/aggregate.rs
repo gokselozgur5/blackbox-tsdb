@@ -20,3 +20,25 @@ pub enum AggregateError {
     /// A timestamp could not be placed in a window.
     Window(WindowError),
 }
+
+impl std::fmt::Display for AggregateError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match *self {
+            Self::LengthMismatch { timestamps, values } => {
+                write!(
+                    f,
+                    "timestamp column length {timestamps} differs from value column length {values}"
+                )
+            }
+            Self::Window(error) => write!(f, "{error}"),
+        }
+    }
+}
+
+impl std::error::Error for AggregateError {}
+
+impl From<WindowError> for AggregateError {
+    fn from(error: WindowError) -> Self {
+        Self::Window(error)
+    }
+}
