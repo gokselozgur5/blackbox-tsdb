@@ -28,6 +28,8 @@ pub enum ImportPlanError {
     SchemaConflict { key: ChannelKey },
 }
 
+type SampleBounds = (Option<i64>, Option<i64>, usize);
+
 fn schema_tuple(channel: &InspectedChannel) -> (u16, &str, &str, &[u8]) {
     (
         channel.schema_id,
@@ -37,7 +39,7 @@ fn schema_tuple(channel: &InspectedChannel) -> (u16, &str, &str, &[u8]) {
     )
 }
 
-fn bounds(samples: &[(u16, Sample)], channel_id: u16) -> (Option<i64>, Option<i64>, usize) {
+fn bounds(samples: &[(u16, Sample)], channel_id: u16) -> SampleBounds {
     let mut min_t_ns = None;
     let mut max_t_ns = None;
     let mut count = 0usize;
@@ -52,10 +54,7 @@ fn bounds(samples: &[(u16, Sample)], channel_id: u16) -> (Option<i64>, Option<i6
     (min_t_ns, max_t_ns, count)
 }
 
-fn merge_bounds(
-    left: (Option<i64>, Option<i64>, usize),
-    right: (Option<i64>, Option<i64>, usize),
-) -> (Option<i64>, Option<i64>, usize) {
+fn merge_bounds(left: SampleBounds, right: SampleBounds) -> SampleBounds {
     let min_t_ns = match (left.0, right.0) {
         (Some(a), Some(b)) => Some(a.min(b)),
         (a, b) => a.or(b),
@@ -84,8 +83,7 @@ where
         .read_to_end(&mut bytes)
         .map_err(|_| ImportPlanError::Recording(McapInError::Io))?;
     let (inspected, samples) = inspect_mcap(&bytes).map_err(ImportPlanError::Recording)?;
-    let mut grouped: BTreeMap<ChannelKey, (InspectedChannel, (Option<i64>, Option<i64>, usize))> =
-        BTreeMap::new();
+    let mut grouped: BTreeMap<ChannelKey, (InspectedChannel, SampleBounds)> = BTreeMap::new();
     for channel in inspected {
         let channel_bounds = bounds(&samples, channel.channel_id);
         match grouped.get(&channel.key) {
