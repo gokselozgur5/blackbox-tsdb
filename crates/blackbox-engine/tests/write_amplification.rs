@@ -8,7 +8,7 @@ use blackbox_wal::{crc32c, LockedWal, Sample, SeriesId, WalAppender, WalHeader};
 const SERIES: SeriesId = SeriesId(3);
 use std::{
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
 
@@ -112,6 +112,22 @@ impl Drop for Fixture {
     }
 }
 
+struct Originals(Vec<(PathBuf, Vec<u8>)>);
+
+impl Originals {
+    fn retain(&mut self, path: &Path) {
+        self.0.push((path.to_path_buf(), fs::read(path).unwrap()));
+    }
+
+    fn check(&self) {
+        for (path, bytes) in &self.0 {
+            if path.exists() {
+                assert_eq!(fs::read(path).unwrap(), *bytes);
+            }
+        }
+    }
+}
+
 #[test]
 fn encodes_write_amplification_fixture_blocks() {
     let (entry, encoded) = encode_entry(&[(1, 1.0), (3, 3.0)], 32);
@@ -130,4 +146,7 @@ fn encodes_write_amplification_fixture_blocks() {
         fs::read(fixture.0.join("one.seg")).unwrap(),
         image(&[&[(1, 1.0), (2, 2.0)]])
     );
+    let mut originals = Originals(Vec::new());
+    originals.retain(&fixture.0.join("one.seg"));
+    originals.check();
 }
