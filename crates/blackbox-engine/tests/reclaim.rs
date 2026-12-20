@@ -275,12 +275,14 @@ fn compact(fixture: &Fixture, engine: &Engine, store: &mut Store, dest: &str) ->
 struct Pin {
     snapshot: blackbox_engine::snapshot::Snapshot,
     visible: Vec<(i64, u64)>,
+    files: Vec<PathBuf>,
 }
 
 fn pin(engine: &Engine, store: &Store) -> Pin {
     Pin {
         snapshot: engine.snapshot().unwrap(),
         visible: store.visible(),
+        files: store.files.iter().map(|file| file.path.clone()).collect(),
     }
 }
 
@@ -316,6 +318,31 @@ fn check_disk(step: usize, op: &str, fixture: &Fixture, store: &Store, pinned: &
     let got = segment_names(&fixture.0);
     if got != expected {
         fail(step, op, &format!("files {got:?} expected {expected:?}"));
+    }
+}
+
+fn reclaim(engine: &Engine, store: &mut Store) {
+    engine.retry_retired().unwrap();
+    engine.reclaim_tombstones().unwrap();
+    store
+        .deletions
+        .retain(|&(start, end)| store.overlaps(start, end));
+}
+
+fn check_tombstones(step: usize, op: &str, engine: &Engine, store: &Store) {
+    let got: Vec<_> = engine
+        .snapshot()
+        .unwrap()
+        .deletion_ranges()
+        .into_iter()
+        .map(|range| (range.start_ns, range.end_ns))
+        .collect();
+    if got != store.deletions {
+        fail(
+            step,
+            op,
+            &format!("tombstones {got:?} expected {:?}", store.deletions),
+        );
     }
 }
 
