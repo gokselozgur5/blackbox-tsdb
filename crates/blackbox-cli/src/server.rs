@@ -12,7 +12,7 @@ use std::{
     path::Path,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
-        Arc, Condvar, Mutex,
+        mpsc, Arc, Condvar, Mutex,
     },
     thread::{self, JoinHandle},
     time::Duration,
@@ -391,6 +391,34 @@ fn apply_client(
     } else {
         Ok(false)
     }
+}
+
+#[allow(dead_code)]
+fn spawn_apply(
+    mut store: IngestStore,
+    clients: mpsc::Receiver<ApplyClient>,
+    stop: Arc<AtomicBool>,
+    live: Arc<LiveQueue>,
+    progress: Arc<SharedProgress>,
+    gate: IngestGate,
+) -> JoinHandle<()> {
+    thread::spawn(move || {
+        let _ = store.with_apply_session(|session| {
+            let mut live_clients = Vec::new();
+            while let Ok(client) = clients.recv() {
+                live_clients.push(client);
+                if stop.load(Ordering::SeqCst) {
+                    break;
+                }
+            }
+            for mut client in live_clients.drain(..) {
+                let _ = apply_client(session, &mut client, &session.sync_gate());
+                finish_client(&live, client);
+            }
+            let _ = (progress, gate);
+            Ok(())
+        });
+    })
 }
 
 fn spawn_worker(
