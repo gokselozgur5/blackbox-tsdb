@@ -117,7 +117,8 @@ fn golden_files_match_freshly_sealed_bytes() {
 fn refuses_unknown_versions_and_detects_layout_mutations() {
     let mut unknown = TWO_SERIES.to_vec();
     unknown[4..6].copy_from_slice(&2u16.to_le_bytes());
-    unknown[28..32].copy_from_slice(&checksum(&unknown[..28]).to_le_bytes());
+    let header_crc = checksum(&unknown[..28]);
+    unknown[28..32].copy_from_slice(&header_crc.to_le_bytes());
     assert_eq!(
         SegmentView::open(&unknown).unwrap_err(),
         SegmentError::UnsupportedVersion(2)
@@ -128,13 +129,14 @@ fn refuses_unknown_versions_and_detects_layout_mutations() {
     reordered[index + 24..index + 28].copy_from_slice(&68u32.to_le_bytes());
     reordered[index + 56..index + 60].copy_from_slice(&32u32.to_le_bytes());
     let footer = reordered.len() - 16;
-    reordered[footer + 8..footer + 12]
-        .copy_from_slice(&checksum(&reordered[index..footer]).to_le_bytes());
+    let directory_crc = checksum(&reordered[index..footer]);
+    reordered[footer + 8..footer + 12].copy_from_slice(&directory_crc.to_le_bytes());
     assert!(SegmentView::open(&reordered).is_err());
 
     let mut padding = PADDED.to_vec();
     padding[70] |= 1;
-    padding[32..36].copy_from_slice(&checksum(&padding[36..71]).to_le_bytes());
+    let block_crc = checksum(&padding[36..71]);
+    padding[32..36].copy_from_slice(&block_crc.to_le_bytes());
     assert!(matches!(
         SegmentView::open(&padding),
         Err(SegmentError::Block {
