@@ -144,7 +144,10 @@ fn confirm_pending(
 
 const STAGED_DRAIN_BATCH: usize = 9;
 
-fn flush_staged_records(store: &Mutex<IngestStore>, staged: &mut Vec<IngestSample>) -> io::Result<()> {
+fn flush_staged_records(
+    store: &Mutex<IngestStore>,
+    staged: &mut Vec<IngestSample>,
+) -> io::Result<()> {
     if staged.is_empty() {
         return Ok(());
     }
