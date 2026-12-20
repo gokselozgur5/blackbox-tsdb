@@ -72,3 +72,33 @@ fn stalled_partial_batch_does_not_block_other_producers() {
     drop(server);
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn one_client_cannot_take_all_staging_and_disconnect_releases_it() {
+    let dir = fixture();
+    let gate = IngestGate::paused();
+    let server = start(&dir, gate.clone());
+    let mut hog = TcpStream::connect(server.addr()).unwrap();
+    for t_ns in 0..8 {
+        hog.write_all(&encode_frame(SeriesId(1), sample(t_ns)))
+            .unwrap();
+    }
+    server.wait_for_staging(2 * SAMPLE_FRAME_LEN);
+    assert!(server.staging_used() <= 2 * SAMPLE_FRAME_LEN);
+    assert!(server.staging_used() < 4 * SAMPLE_FRAME_LEN);
+
+    let mut other = TcpStream::connect(server.addr()).unwrap();
+    other
+        .write_all(&encode_frame(SeriesId(2), sample(9)))
+        .unwrap();
+    server.wait_for_staging(3 * SAMPLE_FRAME_LEN);
+    assert!(server.staging_used() <= 4 * SAMPLE_FRAME_LEN);
+
+    drop(hog);
+    server.wait_for_staging_at_most(SAMPLE_FRAME_LEN);
+    assert!(server.staging_used() <= SAMPLE_FRAME_LEN);
+    gate.resume();
+    drop(other);
+    drop(server);
+    fs::remove_dir_all(dir).unwrap();
+}
