@@ -21,7 +21,7 @@ impl Snapshot {
             return Err(Error::InvalidPlan);
         }
 
-        let mut output = read_samples(image).map_err(Error::InvalidSegment)?;
+        let output = read_samples(image).map_err(Error::InvalidSegment)?;
         for values in output.values() {
             if values
                 .iter()
