@@ -67,3 +67,31 @@ fn keeps_extrema_and_empty_windows_inside_each_series() {
     assert!(second[1].1.min.is_nan() && second[1].1.max.is_nan());
     assert_eq!(second[1].1.window.left_ns, 10);
 }
+
+#[test]
+fn keeps_shared_window_extrema_inside_each_series() {
+    let mixed = [
+        (SeriesId(1), sample(1, 1.0)),
+        (SeriesId(2), sample(2, 50.0)),
+    ];
+    let rows = series_rollup(&mixed, 10).expect("series rollup");
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].0, SeriesId(1));
+    assert_eq!(rows[0].1.window.left_ns, 0);
+    assert_eq!(rows[0].1.window.right_ns, 10);
+    assert_eq!(rows[0].1.min, 1.0);
+    assert_eq!(rows[0].1.max, 1.0);
+    assert_eq!(rows[1].0, SeriesId(2));
+    assert_eq!(rows[1].1.window.left_ns, 0);
+    assert_eq!(rows[1].1.window.right_ns, 10);
+    assert_eq!(rows[1].1.min, 50.0);
+    assert_eq!(rows[1].1.max, 50.0);
+    for series in [SeriesId(1), SeriesId(2)] {
+        let actual: Vec<_> = rows
+            .iter()
+            .filter(|(id, _)| *id == series)
+            .map(|(_, row)| *row)
+            .collect();
+        assert_eq!(actual, per_series(&mixed, series, 10));
+    }
+}
