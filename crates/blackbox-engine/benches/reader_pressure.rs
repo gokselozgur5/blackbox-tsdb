@@ -6,13 +6,18 @@ use blackbox_segment::{
 use blackbox_wal::{crc32c, LockedWal, Sample, SeriesId, WalAppender, WalHeader};
 use std::{
     fs,
+    mem::size_of,
     path::PathBuf,
     sync::atomic::{AtomicU64, Ordering},
+    time::Instant,
 };
 
 const SERIES_ID: u32 = 3;
 const SERIES: SeriesId = SeriesId(SERIES_ID);
 const SAMPLES_PER_SERIES: usize = 4;
+const GENERATION_BYTES: usize = SAMPLES_PER_SERIES * size_of::<Sample>();
+const BUFFER_LIMIT: usize = 4 * GENERATION_BYTES;
+const CYCLES: i64 = 4;
 
 fn encode_entry(block: &[(i64, f64)], offset: u32) -> (DirectoryEntry, Vec<u8>) {
     let series_id = BlockSeries(SERIES_ID);
@@ -126,6 +131,11 @@ fn report_header() {
     println!("build_flags: {build_flags}");
 }
 
+fn cycle_samples(cycle: i64) -> [(i64, f64); 3] {
+    let base = cycle * 4;
+    [(base + 1, 1.0), (base + 2, 2.0), (base + 3, 3.0)]
+}
+
 #[test]
 fn reports_target_and_build_flags() {
     let (entry, encoded) = encode_entry(&[(1, 1.0)], 32);
@@ -139,4 +149,42 @@ fn reports_target_and_build_flags() {
     fixture.seal(&engine, "one.seg", &[(1, 1.0), (2, 2.0), (3, 3.0)]);
     assert!(fixture.0.join("one.seg").is_file());
     report_header();
+}
+
+#[test]
+fn measures_reader_pressure_under_snapshot_turnover() {
+    let setup_started = Instant::now();
+    let observer = Head::with_buffer_limit(1, SAMPLES_PER_SERIES, BUFFER_LIMIT);
+    let engine = Engine::new(observer.clone());
+    let fixture = Fixture::new();
+    let setup = setup_started.elapsed();
+    let measure_started = Instant::now();
+    let mut active = 0;
+    let mut pinned = 0;
+    let mut released = Vec::new();
+    for cycle in 0..CYCLES {
+        let samples = cycle_samples(cycle);
+        fixture.append(&engine, &samples[..2]);
+        active = observer.reserved_buffer_bytes();
+        let older = engine.snapshot().unwrap();
+        fixture.append(&engine, &samples[2..]);
+        let newer = engine.snapshot().unwrap();
+        pinned = observer.reserved_buffer_bytes() - active;
+        drop(older);
+        fixture.seal(&engine, &format!("gen{cycle}.seg"), &samples);
+        drop(newer);
+        released.push(observer.reserved_buffer_bytes());
+    }
+    let measure = measure_started.elapsed();
+    report_header();
+    println!("workload_samples: {}", CYCLES * 3);
+    println!("sample_distribution: series=1 timestamps=1..=16 cycles=4");
+    println!("setup_ns: {}", setup.as_nanos());
+    println!("measure_ns: {}", measure.as_nanos());
+    println!("active_bytes: {active}");
+    println!("pinned_bytes: {pinned}");
+    println!("released_bytes: {:?}", released);
+    assert_eq!(active, GENERATION_BYTES);
+    assert_eq!(pinned, GENERATION_BYTES);
+    assert_eq!(released, vec![0; CYCLES as usize]);
 }
