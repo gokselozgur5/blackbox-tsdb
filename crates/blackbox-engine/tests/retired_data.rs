@@ -1,4 +1,4 @@
-use blackbox_engine::{engine::Engine, snapshot::Snapshot};
+use blackbox_engine::{compaction::plan_compaction, engine::Engine, snapshot::Snapshot};
 use blackbox_segment::{
     blocks::{encode_block, Sample as BlockSample, SeriesId as BlockSeries},
     directory::DirectoryEntry,
@@ -254,6 +254,39 @@ fn selected_samples(stream: &Stream, selected: &[PathBuf], series: SeriesId) -> 
         .collect()
 }
 
+fn compact(fixture: &Fixture, engine: &Engine, stream: &mut Stream, source: u32, dest: &str) {
+    let pinned = engine.snapshot().unwrap();
+    let plan = plan_compaction(&pinned.levels().unwrap(), source, u64::MAX)
+        .unwrap()
+        .unwrap();
+    let selected: Vec<_> = plan
+        .inputs
+        .iter()
+        .map(|input| input.sealed.path.to_path_buf())
+        .collect();
+    let left = selected_samples(stream, &selected, LEFT);
+    let right = selected_samples(stream, &selected, RIGHT);
+    let left_f = floats(&left);
+    let right_f = floats(&right);
+    let path = fixture.0.join(dest);
+    engine
+        .compact_file(
+            &pinned,
+            &plan,
+            &path,
+            image(&[(LEFT.0, &left_f), (RIGHT.0, &right_f)]),
+        )
+        .unwrap();
+    stream.files.retain(|file| !selected.contains(&file.path));
+    stream.files.push(File { path, left, right });
+    let live = engine.snapshot().unwrap().levels().unwrap();
+    stream.files.sort_by_key(|file| {
+        live.iter()
+            .position(|segment| segment.sealed.path == file.path)
+            .unwrap()
+    });
+}
+
 fn apply_ranges(engine: &Engine, stream: &mut Stream) {
     remove(engine, stream, 2, 3);
     remove(engine, stream, 2, 2);
@@ -364,4 +397,7 @@ fn applies_partial_contained_and_adjacent_deletion_ranges() {
         selected_samples(&stream, &paths, LEFT),
         stream.visible(LEFT)
     );
+    compact(&fixture, &engine, &mut stream, 0, "out0.seg");
+    originals.check("compact-0");
+    check_scan("compact-0", &engine, &stream, LEFT);
 }
