@@ -61,6 +61,26 @@ fn import_recording(recording: &[u8]) -> (MemoryWal, Engine) {
     (catalog_io, engine)
 }
 
+fn message_times(bytes: &[u8]) -> Vec<(u16, u64)> {
+    let mut pos = 8usize;
+    let mut times = Vec::new();
+    while pos + 9 <= bytes.len() {
+        let opcode = bytes[pos];
+        let len = u64::from_le_bytes(bytes[pos + 1..pos + 9].try_into().unwrap()) as usize;
+        let body = &bytes[pos + 9..pos + 9 + len];
+        if opcode == 0x05 {
+            let channel = u16::from_le_bytes(body[0..2].try_into().unwrap());
+            let log_time = u64::from_le_bytes(body[6..14].try_into().unwrap());
+            times.push((channel, log_time));
+        }
+        pos += 9 + len;
+        if opcode == 0x02 {
+            break;
+        }
+    }
+    times
+}
+
 #[test]
 fn preserves_channel_associations_ordering_payloads_and_timestamps() {
     let (mut wal_io, engine) = open();
@@ -88,6 +108,7 @@ fn preserves_channel_associations_ordering_payloads_and_timestamps() {
     let mut recording = Vec::new();
     let n = export_mcap(&mut recording, &engine.snapshot().unwrap(), &channels).unwrap();
     assert_eq!(n, 3);
+    assert_eq!(message_times(&recording), vec![(2, 10), (1, 20), (1, 30)]);
     let (mut catalog_io, imported) = import_recording(&recording);
     let catalog = SeriesCatalog::open(&mut catalog_io).unwrap();
     assert_eq!(catalog.get(&ax), Some(SeriesId(0)));
