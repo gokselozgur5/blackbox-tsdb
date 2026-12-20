@@ -6,7 +6,7 @@ use std::time::Duration;
 
 /// Reads one complete length-prefixed sample, or `None` on a clean disconnect.
 pub fn read_sample(input: &mut impl Read, buf: &mut Vec<u8>) -> io::Result<Option<IngestSample>> {
-    read_sample_with(input, buf, None)
+    read_sample_with(input, buf)
 }
 
 /// Reads one sample while charging received bytes to a client reservation.
@@ -40,7 +40,6 @@ pub(crate) fn read_sample_staged(
 fn read_sample_with(
     input: &mut impl Read,
     buf: &mut Vec<u8>,
-    staging: Option<&ClientStaging>,
 ) -> io::Result<Option<IngestSample>> {
     loop {
         if buf.len() >= 4 {
@@ -58,28 +57,15 @@ fn read_sample_with(
                 return Ok(Some(sample));
             }
         }
-        if fill(input, buf, staging)? == 0 {
+        if fill(input, buf)? == 0 {
             return Ok(None);
         }
     }
 }
 
-fn fill(
-    input: &mut impl Read,
-    buf: &mut Vec<u8>,
-    staging: Option<&ClientStaging>,
-) -> io::Result<usize> {
+fn fill(input: &mut impl Read, buf: &mut Vec<u8>) -> io::Result<usize> {
     let mut tmp = [0; 64];
-    let cap = staging.map_or(64, |staging| staging.reserve_upto(64));
-    if cap == 0 {
-        return Ok(0);
-    }
-    let n = input.read(&mut tmp[..cap])?;
-    if let Some(staging) = staging {
-        if n < cap {
-            staging.release(cap - n);
-        }
-    }
+    let n = input.read(&mut tmp)?;
     if n > 0 {
         buf.extend_from_slice(&tmp[..n]);
     }
