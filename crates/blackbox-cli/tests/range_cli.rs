@@ -150,6 +150,7 @@ fn sample(t_ns: i64, value: f64) -> Sample {
 fn streams_two_channels_across_head_and_segment_against_replay() {
     let fixture = Fixture::create();
     let sealed = [
+        (SeriesId(3), sample(5, 0.5)),
         (SeriesId(3), sample(10, 1.0)),
         (SeriesId(7), sample(10, 2.0)),
         (SeriesId(9), sample(10, 9.0)),
@@ -161,6 +162,7 @@ fn streams_two_channels_across_head_and_segment_against_replay() {
         (SeriesId(7), sample(30, 6.0)),
         (SeriesId(3), sample(30, 7.0)),
         (SeriesId(9), sample(30, 8.0)),
+        (SeriesId(3), sample(40, 8.5)),
     ];
     let segment_path = fixture.0.join("sealed.seg");
     let wal_path = fixture.0.join("ingest.wal");
