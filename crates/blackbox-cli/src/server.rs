@@ -214,7 +214,10 @@ fn flush_staged_records(
 impl IngestServer {
     pub fn start(dir: &Path, config: IngestConfig) -> io::Result<Self> {
         let frames = config.buffer_frames.max(1);
-        let client_bytes = frames.saturating_add(2).saturating_mul(SAMPLE_FRAME_LEN);
+        let client_bytes = frames
+            .saturating_add(2)
+            .saturating_mul(SAMPLE_FRAME_LEN)
+            .max(64 * 1024);
         Self::start_with_staging(
             dir,
             config,
@@ -391,8 +394,10 @@ fn apply_client(
     }
     if !batch.is_empty() {
         session.append_chunks(&batch, batch.len().max(1))?;
+        client
+            .staging
+            .release(batch.len().saturating_mul(SAMPLE_FRAME_LEN));
         for _ in &batch {
-            client.staging.release(SAMPLE_FRAME_LEN);
             client.seq += 1;
             client.pending.push(client.seq);
         }
