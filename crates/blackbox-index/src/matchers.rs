@@ -1,7 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
 
 use blackbox_wal::{ChannelKey, SeriesId};
 
+use crate::view::FrozenIndex;
 use crate::{DictionaryError, PostingList, StringId, TagDictionary, TagRef};
 
 /// Equality or set membership on one tag key.
@@ -12,12 +14,25 @@ pub enum TagPredicate {
 }
 
 /// Inverted tag index over series identifiers.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct TagIndex {
     dictionary: TagDictionary,
     postings: BTreeMap<(StringId, StringId), PostingList>,
     series: BTreeMap<SeriesId, Vec<TagRef>>,
     ids: HashMap<String, StringId>,
+    published: Arc<FrozenIndex>,
+}
+
+impl Default for TagIndex {
+    fn default() -> Self {
+        Self {
+            dictionary: TagDictionary::default(),
+            postings: BTreeMap::new(),
+            series: BTreeMap::new(),
+            ids: HashMap::new(),
+            published: Arc::new(FrozenIndex::default()),
+        }
+    }
 }
 
 impl TagIndex {
