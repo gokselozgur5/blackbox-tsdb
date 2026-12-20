@@ -43,6 +43,17 @@ impl SyncGate {
         }
     }
 
+    pub fn wait_timeout(&self, timeout: std::time::Duration) {
+        let paused = self.paused.0.lock().expect("sync gate");
+        if *paused {
+            let _ = self
+                .paused
+                .1
+                .wait_timeout(paused, timeout)
+                .expect("sync gate");
+        }
+    }
+
     pub fn fail_next(&self) {
         *self.fail_next.lock().expect("sync gate") = true;
     }
