@@ -37,7 +37,7 @@ pub enum CsvInError {
     Write { row: usize },
 }
 
-fn parse_records(input: &str) -> (Vec<Vec<String>>, Option<CsvInError>) {
+pub(crate) fn parse_records(input: &str) -> (Vec<Vec<String>>, Option<CsvInError>) {
     let mut records = Vec::new();
     let mut fields = Vec::new();
     let mut field = String::new();
