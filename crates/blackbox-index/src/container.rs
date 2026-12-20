@@ -73,6 +73,15 @@ impl Container {
         matches!(self, Self::Sparse(ids) if ids.is_empty())
     }
 
+    pub(crate) fn contains(&self, id: u16) -> bool {
+        match self {
+            Self::Sparse(ids) => ids.binary_search(&id).is_ok(),
+            Self::Dense { words, .. } => {
+                words[usize::from(id) / 64] & (1 << (id % 64)) != 0
+            }
+        }
+    }
+
     pub(crate) fn iter(&self) -> impl Iterator<Item = u16> + '_ {
         let (ids, words): (&[u16], &[u64]) = match self {
             Self::Sparse(ids) => (ids, &[]),

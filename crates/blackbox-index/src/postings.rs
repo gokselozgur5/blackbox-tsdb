@@ -51,6 +51,18 @@ impl PostingList {
         self.len
     }
 
+    /// Returns whether the posting list contains an identifier.
+    pub fn contains(&self, id: SeriesId) -> bool {
+        self.containers
+            .get(&((id.0 >> 16) as u16))
+            .is_some_and(|container| container.contains(id.0 as u16))
+    }
+
+    /// Returns the number of occupied 16-bit containers.
+    pub fn container_count(&self) -> usize {
+        self.containers.len()
+    }
+
     /// Iterates over identifiers in ascending order.
     pub fn iter(&self) -> impl Iterator<Item = SeriesId> + '_ {
         self.containers.iter().flat_map(|(&high, container)| {
