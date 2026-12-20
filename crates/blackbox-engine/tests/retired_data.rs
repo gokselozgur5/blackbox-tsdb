@@ -2,11 +2,12 @@ use blackbox_engine::engine::Engine;
 use blackbox_segment::{
     blocks::{encode_block, Sample as BlockSample, SeriesId as BlockSeries},
     directory::DirectoryEntry,
+    views::IndexedSegmentView,
 };
 use blackbox_wal::{crc32c, LockedWal, Sample, SeriesId, WalAppender, WalHeader};
 use std::{
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
 
@@ -119,6 +120,19 @@ impl Fixture {
     }
 }
 
+fn read_series(path: &Path, series: SeriesId) -> Vec<(i64, u64)> {
+    let bytes = fs::read(path).unwrap();
+    IndexedSegmentView::open(&bytes)
+        .unwrap()
+        .scan_series(BlockSeries(series.0), i64::MIN, i64::MAX)
+        .unwrap()
+        .map(|sample| {
+            let sample = sample.unwrap();
+            (sample.t_ns, sample.value.to_bits())
+        })
+        .collect()
+}
+
 impl Drop for Fixture {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
@@ -138,5 +152,12 @@ fn encodes_fixture_blocks_with_inclusive_bounds() {
     let fixture = Fixture::new();
     let engine = Engine::new(Default::default());
     fixture.seal(&engine, "one.seg", 0, &[(1, 1.0)], &[(1, 101.0)]);
-    assert!(fixture.0.join("one.seg").exists());
+    assert_eq!(
+        read_series(&fixture.0.join("one.seg"), LEFT),
+        [(1, 1.0f64.to_bits())]
+    );
+    assert_eq!(
+        read_series(&fixture.0.join("one.seg"), RIGHT),
+        [(1, 101.0f64.to_bits())]
+    );
 }
