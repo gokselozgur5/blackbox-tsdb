@@ -184,3 +184,43 @@ fn records_mixed_cardinality_latency_distributions() {
         assert!(min <= p50 && p50 <= p90 && p90 <= p99 && p99 <= max);
     }
 }
+
+#[test]
+fn submillisecond_lookup_matches_a_full_scan() {
+    let (index, rows) = catalog();
+    let cases: [&[TagPredicate]; 4] = [
+        &[TagPredicate::Equal {
+            key: "site".into(),
+            value: "a".into(),
+        }],
+        &[TagPredicate::Equal {
+            key: "rack".into(),
+            value: "r0".into(),
+        }],
+        &[TagPredicate::Equal {
+            key: "device".into(),
+            value: "d123".into(),
+        }],
+        &[
+            TagPredicate::AnyOf {
+                key: "axis".into(),
+                values: vec!["x".into(), "y".into()],
+            },
+            TagPredicate::Equal {
+                key: "site".into(),
+                value: "a".into(),
+            },
+        ],
+    ];
+    for preds in cases {
+        let expected = scan(&rows, preds);
+        for _ in 0..SAMPLES {
+            assert_eq!(index.select(preds), expected);
+        }
+        let [_, _, _, p99, _] = measure(&index, preds);
+        println!("p99={p99} ns hits={}", expected.len());
+        if !cfg!(debug_assertions) {
+            assert!(p99 < 1_000_000, "p99 {p99} ns exceeds 1 ms");
+        }
+    }
+}
