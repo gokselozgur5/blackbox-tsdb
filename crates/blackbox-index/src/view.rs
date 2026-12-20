@@ -25,6 +25,11 @@ impl MatcherView {
         Self { frozen }
     }
 
+    /// Replaces the pinned generation with the catalog's current publication.
+    pub fn refresh(&mut self, index: &crate::TagIndex) {
+        self.frozen = index.published();
+    }
+
     /// Returns sorted unique identifiers from the pinned generation.
     pub fn select(&self, predicates: &[TagPredicate]) -> Vec<SeriesId> {
         select_maps(
