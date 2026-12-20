@@ -1,8 +1,8 @@
 use std::{fs, fs::OpenOptions};
 
 use blackbox_wal::{
-    decode_sample, encode_sample, LockedWal, RepairIo, Sample, SeriesId, WalAppender, WalHeader,
-    WAL_HEADER_LEN,
+    decode_sample, encode_sample, AppendError, LockedWal, RepairIo, Sample, SeriesId, StorageError,
+    WalAppender, WalHeader, WAL_HEADER_LEN,
 };
 
 // Independently archived WAL v1 header. Little-endian, not produced by the crate.
@@ -109,6 +109,38 @@ fn reopens_a_previously_written_archived_log() {
     }
     assert_eq!(offset, bytes.len());
     drop(wal);
+    fs::remove_file(&path).unwrap();
+    fs::remove_dir(&dir).unwrap();
+}
+
+#[test]
+fn rejects_unknown_format_revision_without_modifying_the_file() {
+    let dir = std::env::temp_dir().join(format!("blackbox-walv1-rev-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("samples.wal");
+    let mut unknown = HEADER;
+    unknown[4] = 2;
+    fs::write(&path, unknown).unwrap();
+
+    assert_eq!(
+        WalHeader::decode(&unknown),
+        Err(StorageError::UnsupportedVersion(2)),
+    );
+
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&path)
+        .unwrap();
+    let mut wal = LockedWal::lock(file).unwrap();
+    assert_eq!(
+        WalAppender::open(&mut wal).err(),
+        Some(AppendError::Storage(StorageError::UnsupportedVersion(2))),
+    );
+    let bytes = wal.read_snapshot().unwrap();
+    assert_bytes("unknown revision", &bytes, &unknown);
+    drop(wal);
+    assert_eq!(fs::read(&path).unwrap(), unknown);
     fs::remove_file(&path).unwrap();
     fs::remove_dir(&dir).unwrap();
 }
