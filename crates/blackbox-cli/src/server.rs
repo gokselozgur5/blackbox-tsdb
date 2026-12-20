@@ -86,6 +86,7 @@ fn serve_staged(
     });
     let mut seq = 0u64;
     let mut pending = Vec::new();
+    let mut staged = Vec::new();
     let sync = store.lock().expect("ingest store").sync_gate();
     loop {
         let sample = match queue.try_pop() {
@@ -108,10 +109,8 @@ fn serve_staged(
         while let Some(Some(next)) = queue.try_pop() {
             batch.push(next);
         }
-        store
-            .lock()
-            .expect("ingest store")
-            .append_buffered_batch(&batch)?;
+        staged.extend(batch.iter().copied());
+        flush_staged_records(store, &mut staged)?;
         for _ in &batch {
             staging.release(SAMPLE_FRAME_LEN);
             seq += 1;
@@ -122,6 +121,7 @@ fn serve_staged(
         }
     }
     sync.wait_until_open();
+    flush_staged_records(store, &mut staged)?;
     confirm_pending(&mut stream, store, &mut pending)?;
     let _ = reader.join();
     Ok(())
@@ -139,6 +139,20 @@ fn confirm_pending(
     for seq in pending.drain(..) {
         stream.write_all(&seq.to_le_bytes())?;
     }
+    Ok(())
+}
+
+const STAGED_DRAIN_BATCH: usize = 9;
+
+fn flush_staged_records(store: &Mutex<IngestStore>, staged: &mut Vec<IngestSample>) -> io::Result<()> {
+    if staged.is_empty() {
+        return Ok(());
+    }
+    store
+        .lock()
+        .expect("ingest store")
+        .append_buffered_chunks(staged, STAGED_DRAIN_BATCH)?;
+    staged.clear();
     Ok(())
 }
 
