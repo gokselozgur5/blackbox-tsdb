@@ -1,4 +1,9 @@
-use blackbox_engine::{compaction::plan_compaction, engine::Engine, snapshot::Snapshot};
+use blackbox_engine::{
+    compaction::plan_compaction,
+    engine::Engine,
+    seal::{Destination, FileSeal, SealStorage},
+    snapshot::Snapshot,
+};
 use blackbox_segment::{
     blocks::{encode_block, Sample as BlockSample, SeriesId as BlockSeries},
     directory::DirectoryEntry,
@@ -13,7 +18,7 @@ const FLUSH_B: &[(i64, f64)] = &[(3, 30.0), (4, 4.0), (5, 5.0)];
 const FLUSH_C: &[(i64, f64)] = &[(5, 50.0), (6, 6.0), (7, 7.0)];
 const FLUSH_D: &[(i64, f64)] = &[(7, 70.0), (8, 8.0)];
 use std::{
-    fs,
+    fs, io,
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
@@ -184,6 +189,34 @@ fn replay_digest(snapshot: &Snapshot) -> u32 {
     crc32c(&bytes)
 }
 
+struct InterruptRename(FileSeal);
+
+impl SealStorage for InterruptRename {
+    fn destination_path(&self) -> Option<&Path> {
+        self.0.destination_path()
+    }
+
+    fn destination(&mut self, expected: &[u8]) -> io::Result<Destination> {
+        self.0.destination(expected)
+    }
+
+    fn temporary(&mut self) -> io::Result<&mut dyn io::Write> {
+        self.0.temporary()
+    }
+
+    fn sync_file(&mut self) -> io::Result<()> {
+        self.0.sync_file()
+    }
+
+    fn rename(&mut self) -> io::Result<()> {
+        Err(io::Error::other("interrupted before rename"))
+    }
+
+    fn sync_directory(&mut self) -> io::Result<()> {
+        self.0.sync_directory()
+    }
+}
+
 fn history_digest(history: &[&[(i64, f64)]]) -> u32 {
     let mut bytes = Vec::new();
     for flush in history {
@@ -254,4 +287,11 @@ fn counts_original_payload_bytes_over_a_fixed_ingest_history() {
         replay_digest(&engine.snapshot().unwrap()),
         history_digest(&history)
     );
+}
+
+#[test]
+fn wraps_interrupt_rename_storage() {
+    let fixture = Fixture::new();
+    let storage = InterruptRename(FileSeal::new(fixture.0.join("aborted.seg")));
+    assert!(storage.destination_path().unwrap().ends_with("aborted.seg"));
 }
