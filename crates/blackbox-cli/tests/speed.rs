@@ -155,6 +155,49 @@ fn start_ingest(dir: &std::path::Path) -> IngestServer {
 }
 
 #[test]
+fn dropping_server_after_paused_clients_disconnect_returns() {
+    let dir = fixture();
+    let gate = IngestGate::paused();
+    let server = IngestServer::start(
+        &dir,
+        IngestConfig {
+            buffer_frames: QUEUE_DEPTH,
+            gate: gate.clone(),
+        },
+    )
+    .unwrap();
+    let mut first = TcpStream::connect(server.addr()).unwrap();
+    let first_record = records(1, 1, 1).remove(0);
+    first
+        .write_all(&encode_frame(first_record.series, first_record.sample))
+        .unwrap();
+    server.wait_for_queued(1);
+    thread::sleep(Duration::from_millis(50));
+    let mut second = TcpStream::connect(server.addr()).unwrap();
+    let second_record = records(1, 2, 1).remove(0);
+    second
+        .write_all(&encode_frame(second_record.series, second_record.sample))
+        .unwrap();
+    let started = Instant::now();
+    while server.queued_frames() < 2 {
+        assert!(started.elapsed() < Duration::from_secs(2));
+        thread::sleep(Duration::from_millis(5));
+    }
+    drop(first);
+    gate.resume();
+    drop(second);
+    let (done, finished) = std::sync::mpsc::channel();
+    thread::spawn(move || {
+        drop(server);
+        let _ = done.send(());
+    });
+    finished
+        .recv_timeout(Duration::from_secs(2))
+        .expect("server drop hung after paused clients disconnected");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn ingest_reports_configured_queue_depth_and_sync_policy() {
     let dir = fixture();
     let gate = IngestGate::paused();
