@@ -55,8 +55,17 @@ fn report_segment(path: &Path, bytes: &[u8]) -> ExitCode {
     ExitCode::FAILURE
 }
 
+fn parse_i64(value: &OsStr) -> Option<i64> {
+    value.to_str()?.parse().ok()
+}
+
+fn parse_u32(value: &OsStr) -> Option<u32> {
+    value.to_str()?.parse().ok()
+}
+
 fn usage() -> ExitCode {
     eprintln!("Usage: blackbox-cli inspect wal <path>");
     eprintln!("       blackbox-cli inspect segment <path> (read-only; verifies CRC-32C)");
+    eprintln!("       blackbox-cli range <dir> <start_ns> <end_ns> <series>...");
     ExitCode::from(2)
 }
