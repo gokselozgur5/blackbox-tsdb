@@ -190,3 +190,38 @@ fn first_restart_stops_at_each_durable_boundary_then_reopens() {
         assert_eq!(recover(&path), confirmed_prefix());
     }
 }
+
+fn assert_confirmed(samples: &[(u32, i64, u64)], original: &[u8]) {
+    assert_eq!(samples, EXPECTED, "original {original:?}");
+    let mut unique = samples.to_vec();
+    unique.sort_unstable();
+    unique.dedup();
+    assert_eq!(unique.len(), samples.len(), "duplicated {samples:?}");
+}
+
+#[test]
+fn interrupted_repair_matches_uninterrupted_recovery() {
+    let baseline = {
+        let fixture = Fixture::new();
+        let path = fixture.0.join("tail.wal");
+        fs::write(&path, original_image()).unwrap();
+        decode_samples(&recover(&path))
+    };
+    assert_confirmed(&baseline, &original_image());
+    let cuts = [
+        (false, false, Some(2)),
+        (true, false, None),
+        (false, true, None),
+        (false, false, Some(3)),
+    ];
+    for (fail_truncate, fail_sync, fail_read) in cuts {
+        let fixture = Fixture::new();
+        let path = fixture.0.join("tail.wal");
+        let original = original_image();
+        fs::write(&path, &original).unwrap();
+        interrupt_repair(&path, &original, fail_truncate, fail_sync, fail_read);
+        let samples = decode_samples(&recover(&path));
+        assert_eq!(samples, baseline, "original {original:?}");
+        assert_confirmed(&samples, &original);
+    }
+}
