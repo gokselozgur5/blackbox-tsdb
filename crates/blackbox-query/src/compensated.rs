@@ -1,7 +1,7 @@
 //! Compensated windowed accumulation for cancellation-heavy sums.
 
-use crate::aggregate::WindowAggregate;
-use crate::windows::Window;
+use crate::aggregate::{AggregateError, WindowAggregate};
+use crate::windows::{Window, WindowError};
 
 /// Neumaier sum with an explicit nonfinite policy.
 ///
@@ -70,4 +70,50 @@ fn finish(row: WindowAggregate, acc: CompensatedSum) -> WindowAggregate {
         sum: acc.total(),
         ..row
     }
+}
+
+/// Accumulate min, max, compensated sum and count per occupied window.
+///
+/// Count and extrema match [`crate::aggregate::aggregate`]. Finite sums use
+/// Neumaier compensation. Nonfinite sums follow [`CompensatedSum`].
+///
+/// # Errors
+///
+/// Returns [`AggregateError::LengthMismatch`] on unequal column lengths.
+/// Returns [`AggregateError::Window`] for a nonpositive width or overflow.
+pub fn compensated(
+    timestamps: &[i64],
+    values: &[f64],
+    width: i64,
+) -> Result<Vec<WindowAggregate>, AggregateError> {
+    if timestamps.len() != values.len() {
+        return Err(AggregateError::LengthMismatch {
+            timestamps: timestamps.len(),
+            values: values.len(),
+        });
+    }
+    if timestamps.is_empty() {
+        if width <= 0 {
+            return Err(WindowError::NonPositiveWidth { width }.into());
+        }
+        return Ok(Vec::new());
+    }
+    let mut rows = Vec::new();
+    let mut current: Option<(WindowAggregate, CompensatedSum)> = None;
+    for (&t_ns, &value) in timestamps.iter().zip(values) {
+        let window = crate::windows::window(t_ns, width)?;
+        match current.as_mut() {
+            Some((row, acc)) if row.window == window => observe(row, acc, value),
+            Some(_) => {
+                let (row, acc) = current.take().expect("occupied window");
+                rows.push(finish(row, acc));
+                current = Some(start(window, value));
+            }
+            None => current = Some(start(window, value)),
+        }
+    }
+    if let Some((row, acc)) = current {
+        rows.push(finish(row, acc));
+    }
+    Ok(rows)
 }
