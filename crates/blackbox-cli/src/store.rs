@@ -146,17 +146,29 @@ impl IngestStore {
     }
 
     pub fn append_buffered_batch(&mut self, records: &[IngestSample]) -> io::Result<()> {
+        self.append_buffered_chunks(records, records.len().max(1))
+    }
+
+    /// Buffered append with one WAL session and bounded sub-batches (staged queue drain size).
+    pub fn append_buffered_chunks(
+        &mut self,
+        records: &[IngestSample],
+        max_batch: usize,
+    ) -> io::Result<()> {
+        let chunk = max_batch.max(1);
         self.wal_file.defer = true;
         let appended: io::Result<()> = (|| {
             let mut wal = WalAppender::open(&mut self.wal_file).map_err(|error| {
                 io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}"))
             })?;
-            for record in records {
-                self.engine
-                    .append(&mut wal, record.series, record.sample)
-                    .map_err(|error| {
-                        io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}"))
-                    })?;
+            for slice in records.chunks(chunk) {
+                for record in slice {
+                    self.engine
+                        .append(&mut wal, record.series, record.sample)
+                        .map_err(|error| {
+                            io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}"))
+                        })?;
+                }
             }
             Ok(())
         })();
