@@ -49,3 +49,36 @@ fn union_and_intersection_match_a_direct_scan() {
     assert_eq!(index.select(&union), scan(&rows, &union));
     assert_eq!(index.select(&both), scan(&rows, &both));
 }
+
+#[test]
+fn unknown_values_are_empty_and_results_stay_unique() {
+    let rows = rows();
+    let mut index = TagIndex::new();
+    for (id, ch) in &rows {
+        index.insert(*id, ch).unwrap();
+        index.insert(*id, ch).unwrap();
+    }
+    let unknown = [TagPredicate::Equal {
+        key: "axis".into(),
+        value: "missing".into(),
+    }];
+    let mixed = [TagPredicate::AnyOf {
+        key: "axis".into(),
+        values: vec!["x".into(), "x".into(), "missing".into()],
+    }];
+    assert!(index.select(&unknown).is_empty());
+    assert!(index
+        .select(&[TagPredicate::AnyOf {
+            key: "nope".into(),
+            values: vec!["x".into()],
+        }])
+        .is_empty());
+    let matched = index.select(&mixed);
+    assert_eq!(matched, scan(&rows, &mixed));
+    assert_eq!(matched, {
+        let mut unique = matched.clone();
+        unique.sort();
+        unique.dedup();
+        unique
+    });
+}
