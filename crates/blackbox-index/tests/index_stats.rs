@@ -49,7 +49,7 @@ fn fill(family: fn(u32) -> ChannelKey) -> TagIndex {
 }
 
 fn postings_for(family: fn(u32) -> ChannelKey) -> BTreeMap<(String, String), PostingList> {
-    let mut postings = BTreeMap::new();
+    let mut postings: BTreeMap<(String, String), PostingList> = BTreeMap::new();
     for id in 0..SERIES {
         for (key, value) in family(id).tags() {
             postings
