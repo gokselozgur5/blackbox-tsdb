@@ -65,3 +65,28 @@ fn paused_sync_reports_buffered_progress_before_durable_acks() {
     drop(server);
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn failed_sync_keeps_the_last_confirmed_sequence() {
+    let dir = fixture();
+    let server = start(&dir);
+    let mut client = TcpStream::connect(server.addr()).unwrap();
+    client
+        .write_all(&encode_frame(SeriesId(1), sample(1)))
+        .unwrap();
+    let mut ack = [0; 8];
+    client.read_exact(&mut ack).unwrap();
+    assert_eq!(u64::from_le_bytes(ack), 1);
+    assert_eq!(server.confirmed_seq(), 1);
+    server.fail_next_sync();
+    client
+        .write_all(&encode_frame(SeriesId(1), sample(2)))
+        .unwrap();
+    server.wait_for_sync_failure();
+    assert_eq!(server.confirmed_seq(), 1);
+    client.set_nonblocking(true).unwrap();
+    assert!(client.read(&mut ack).is_err());
+    drop(client);
+    drop(server);
+    fs::remove_dir_all(dir).unwrap();
+}
