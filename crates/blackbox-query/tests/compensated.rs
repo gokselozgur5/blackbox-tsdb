@@ -17,3 +17,36 @@ fn compares_alternating_large_and_small_values_to_independent_reference() {
     assert_eq!(timestamps, [0, 1, 2, 3, 4, 5, 6, 7]);
     assert_eq!(values, [large, 1.0, -large, 1.0, large, 1.0, -large, 1.0]);
 }
+
+#[test]
+fn keeps_count_and_extrema_identical_and_reports_nonfinite_policy() {
+    let finite_t = [0, 1, 2];
+    let finite_v = [3.0, -1.0, 2.0];
+    let finite = compensated(&finite_t, &finite_v, 10).expect("finite");
+    let finite_direct = aggregate(&finite_t, &finite_v, 10).expect("direct");
+    assert_eq!(finite[0].count, finite_direct[0].count);
+    assert_eq!(finite[0].min, finite_direct[0].min);
+    assert_eq!(finite[0].max, finite_direct[0].max);
+
+    let timestamps = [0, 1, 2, 10, 11];
+    let values = [f64::NEG_INFINITY, f64::NAN, 4.0, f64::INFINITY, 1.0];
+    let rows = compensated(&timestamps, &values, 10).expect("compensated");
+    let direct = aggregate(&timestamps, &values, 10).expect("aggregate");
+    assert_eq!(rows.len(), direct.len());
+    for (row, base) in rows.iter().zip(&direct) {
+        assert_eq!(row.window, base.window);
+        assert_eq!(row.count, base.count);
+        assert_eq!(row.min.is_nan(), base.min.is_nan());
+        assert_eq!(row.max.is_nan(), base.max.is_nan());
+        if !base.min.is_nan() {
+            assert_eq!(row.min, base.min);
+            assert_eq!(row.max, base.max);
+        }
+    }
+    // Nonfinite policy: NaN poisons the compensated sum; infinities follow
+    // IEEE-754 addition after the compensation term is dropped.
+    assert!(rows[0].sum.is_nan());
+    assert_eq!(rows[1].sum, f64::INFINITY);
+    assert_eq!(rows[0].count, 3);
+    assert_eq!(rows[1].count, 2);
+}
