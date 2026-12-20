@@ -1,1 +1,40 @@
 //! Explicit mapping from CSV source columns to catalog channels.
+
+/// One source column bound to a catalog channel and declared unit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MappedChannel {
+    pub column: String,
+    pub name: String,
+    pub unit: String,
+}
+
+/// Explicit mapping from source CSV columns to channels.
+#[derive(Clone, Debug)]
+pub struct ColumnMap {
+    time_column: String,
+    channels: Vec<MappedChannel>,
+}
+
+impl ColumnMap {
+    /// Starts a mapping whose timestamp source is `time_column`.
+    pub fn new(time_column: impl Into<String>) -> Self {
+        Self {
+            time_column: time_column.into(),
+            channels: Vec::new(),
+        }
+    }
+
+    /// Binds `column` to channel `name` with the declared `unit`.
+    pub fn map_channel(
+        &mut self,
+        column: impl Into<String>,
+        name: impl Into<String>,
+        unit: impl Into<String>,
+    ) {
+        self.channels.push(MappedChannel {
+            column: column.into(),
+            name: name.into(),
+            unit: unit.into(),
+        });
+    }
+}
