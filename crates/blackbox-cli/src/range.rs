@@ -1,8 +1,10 @@
+use std::fs;
 use std::io::{self, Write};
+use std::path::Path;
 
 use blackbox_segment::footer::SegmentError;
 use blackbox_segment::prune::PruneError;
-use blackbox_wal::StorageError;
+use blackbox_wal::{decode_sample, Sample, SeriesId, StorageError, WalHeader, WAL_HEADER_LEN};
 
 /// A range stream could not be read or written.
 #[derive(Debug)]
@@ -47,4 +49,21 @@ pub(crate) fn write_row(
     bytes[4..12].copy_from_slice(&t_ns.to_le_bytes());
     bytes[12..].copy_from_slice(&value.to_bits().to_le_bytes());
     out.write_all(&bytes).map_err(RangeError::Output)
+}
+
+fn load_head(path: &Path) -> Result<Vec<(SeriesId, Sample)>, RangeError> {
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+    let bytes = fs::read(path).map_err(RangeError::Io)?;
+    WalHeader::decode(&bytes).map_err(RangeError::InvalidWal)?;
+    let mut samples = Vec::new();
+    let mut offset = WAL_HEADER_LEN;
+    while offset < bytes.len() {
+        let (series, sample, consumed) =
+            decode_sample(&bytes[offset..], offset as u64).map_err(RangeError::InvalidWal)?;
+        samples.push((series, sample));
+        offset += consumed;
+    }
+    Ok(samples)
 }
