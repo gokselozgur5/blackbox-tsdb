@@ -152,6 +152,32 @@ impl IngestStore {
         Ok(())
     }
 
+    pub fn append_buffered_session_chunks(
+        &mut self,
+        records: &[IngestSample],
+        max_batch: usize,
+    ) -> io::Result<()> {
+        let wal = self.buffered_wal.as_mut().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "buffered ingest session is not open",
+            )
+        })?;
+        let chunk = max_batch.max(1);
+        for slice in records.chunks(chunk) {
+            for record in slice {
+                self.engine
+                    .append(wal, record.series, record.sample)
+                    .map_err(|error| {
+                        io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}"))
+                    })?;
+            }
+        }
+        self.wal_file.flush_pending()?;
+        self.accepted.extend(records.iter().copied());
+        Ok(())
+    }
+
     pub fn append(&mut self, record: IngestSample) -> io::Result<()> {
         self.append_buffered(record)?;
         self.barrier()
