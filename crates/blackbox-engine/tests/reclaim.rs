@@ -324,9 +324,13 @@ fn check_disk(step: usize, op: &str, fixture: &Fixture, store: &Store, pinned: &
 fn reclaim(engine: &Engine, store: &mut Store) {
     engine.retry_retired().unwrap();
     engine.reclaim_tombstones().unwrap();
-    store
+    let kept: Vec<_> = store
         .deletions
-        .retain(|&(start, end)| store.overlaps(start, end));
+        .iter()
+        .copied()
+        .filter(|&(start, end)| store.overlaps(start, end))
+        .collect();
+    store.deletions = kept;
 }
 
 fn check_tombstones(step: usize, op: &str, engine: &Engine, store: &Store) {
