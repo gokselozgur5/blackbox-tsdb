@@ -2,7 +2,7 @@ use blackbox_wal::ChannelKey;
 use std::collections::{HashMap, HashSet};
 
 /// A zero-based identifier scoped to a single dictionary and its saved images.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct StringId(pub u32);
 
 /// Identifiers for the two fields of a tag.
