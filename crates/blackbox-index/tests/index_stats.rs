@@ -32,7 +32,7 @@ const SPARSE_LIMIT: usize = BITMAP_WORDS * std::mem::size_of::<u64>() / std::mem
 const SERIES: u32 = 64;
 
 fn low_channel(id: u32) -> ChannelKey {
-    let axis = if id % 2 == 0 { "x" } else { "y" };
+    let axis = if id.is_multiple_of(2) { "x" } else { "y" };
     ChannelKey::new("imu", &[("axis", axis)]).unwrap()
 }
 
@@ -54,7 +54,7 @@ fn postings_for(family: fn(u32) -> ChannelKey) -> BTreeMap<(String, String), Pos
         for (key, value) in family(id).tags() {
             postings
                 .entry((key.clone(), value.clone()))
-                .or_insert_with(PostingList::new)
+                .or_default()
                 .insert(SeriesId(id));
         }
     }
