@@ -1,5 +1,9 @@
 use blackbox_index::{TagIndex, TagPredicate};
 use blackbox_wal::{ChannelKey, SeriesId};
+use std::time::Instant;
+
+const WARMUP: usize = 16;
+const SAMPLES: usize = 200;
 
 const SERIES: u32 = 100_000;
 const SEED: u64 = 49;
@@ -94,4 +98,46 @@ fn mixed_cardinality_lookup_matches_a_full_scan() {
     assert_eq!(index.select(&medium), scan(&rows, &medium));
     assert_eq!(index.select(&high), scan(&rows, &high));
     assert_eq!(index.select(&mixed), scan(&rows, &mixed));
+}
+
+fn percentile(sorted: &[u128], pct: usize) -> u128 {
+    sorted[(sorted.len() - 1) * pct / 100]
+}
+
+fn measure(index: &TagIndex, preds: &[TagPredicate]) -> [u128; 5] {
+    for _ in 0..WARMUP {
+        let _ = index.select(preds);
+    }
+    let mut samples: Vec<u128> = (0..SAMPLES)
+        .map(|_| {
+            let started = Instant::now();
+            let _ = index.select(preds);
+            started.elapsed().as_nanos()
+        })
+        .collect();
+    samples.sort_unstable();
+    [
+        samples[0],
+        percentile(&samples, 50),
+        percentile(&samples, 90),
+        percentile(&samples, 99),
+        samples[SAMPLES - 1],
+    ]
+}
+
+#[test]
+fn records_mixed_cardinality_latency_distributions() {
+    let (index, _) = catalog();
+    let low = [TagPredicate::Equal {
+        key: "site".into(),
+        value: "a".into(),
+    }];
+    let [min, p50, p90, p99, max] = measure(&index, &low);
+    println!(
+        "target={}-{} warmup={WARMUP} samples={SAMPLES} series={SERIES} seed={SEED}",
+        std::env::consts::ARCH,
+        std::env::consts::OS
+    );
+    println!("low min={min} p50={p50} p90={p90} p99={p99} max={max} ns");
+    assert!(min <= p50 && p50 <= p90 && p90 <= p99 && p99 <= max);
 }
