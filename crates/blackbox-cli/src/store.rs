@@ -387,6 +387,45 @@ pub(crate) struct ApplySession<'a> {
     wal: &'a mut WalAppender<'a, WalHandle<'a>>,
 }
 
+impl ApplySession<'_> {
+    pub(crate) fn append_chunks(
+        &mut self,
+        records: &[IngestSample],
+        max_batch: usize,
+    ) -> io::Result<()> {
+        let chunk = max_batch.max(1);
+        for slice in records.chunks(chunk) {
+            for record in slice {
+                self.engine
+                    .append(self.wal, record.series, record.sample)
+                    .map_err(|error| {
+                        io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}"))
+                    })?;
+            }
+        }
+        self.wal_file.flush_pending()?;
+        self.accepted.extend(records.iter().copied());
+        Ok(())
+    }
+
+    pub(crate) fn barrier(&mut self) -> io::Result<()> {
+        self.sync.wait_until_open();
+        if self.sync.take_fail() {
+            *self.sync_failed = true;
+            return Err(io::Error::other(format!(
+                "ingest sync failed after confirmed sequence {}",
+                *self.confirmed
+            )));
+        }
+        if let Err(error) = self.wal_file.durable_sync() {
+            *self.sync_failed = true;
+            return Err(error);
+        }
+        *self.confirmed = self.accepted.len() as u64;
+        Ok(())
+    }
+}
+
 struct ReplayWal(Vec<u8>);
 
 impl blackbox_wal::RepairIo for ReplayWal {
