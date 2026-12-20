@@ -1,5 +1,7 @@
 use blackbox_engine::{
-    compaction::{plan_compaction_output, CompactionDeferral, OutputCompaction},
+    compaction::{
+        plan_compaction_output, CompactionDeferral, OutputCompaction, PublishCompactionError,
+    },
     engine::Engine,
 };
 use blackbox_segment::{
@@ -183,6 +185,19 @@ fn defers_when_no_safe_group_fits_and_retains_originals() {
         plan_compaction_output(&inventory, 0, output.len() as u64, budget).unwrap(),
         OutputCompaction::Deferred(CompactionDeferral::OutputBudget)
     );
+    let fallback = blackbox_engine::compaction::plan_compaction(&inventory, 0, u64::MAX)
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        engine.compact_file_with_output_limit(
+            &pinned,
+            &fallback,
+            &fixture.0.join("output.seg"),
+            output,
+            budget,
+        ),
+        Err(PublishCompactionError::OutputBudget)
+    ));
     assert_eq!(fs::read(fixture.0.join("z.seg")).unwrap(), original_z);
     assert_eq!(fs::read(fixture.0.join("a.seg")).unwrap(), original_a);
     assert_eq!(engine.snapshot().unwrap().levels().unwrap(), inventory);
