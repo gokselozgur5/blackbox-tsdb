@@ -37,10 +37,7 @@ pub(crate) fn read_sample_staged(
     }
 }
 
-fn read_sample_with(
-    input: &mut impl Read,
-    buf: &mut Vec<u8>,
-) -> io::Result<Option<IngestSample>> {
+fn read_sample_with(input: &mut impl Read, buf: &mut Vec<u8>) -> io::Result<Option<IngestSample>> {
     loop {
         if buf.len() >= 4 {
             let len = u32::from_le_bytes(buf[..4].try_into().expect("length prefix"));
