@@ -1,7 +1,7 @@
 use blackbox_segment::{
-    blocks::{encode_block, Sample, SeriesId},
+    blocks::{encode_block, BlockError, Sample, SeriesId},
     directory::DirectoryEntry,
-    footer::SegmentView,
+    footer::{SegmentError, SegmentView},
 };
 
 const TWO_SERIES: &[u8] = include_bytes!("fixtures/segv1-two-series.bin");
@@ -111,4 +111,44 @@ fn golden_files_match_freshly_sealed_bytes() {
         },
     ];
     assert_same_bytes(PADDED, &seal(&[(1, &padded)]), "padded");
+}
+
+#[test]
+fn refuses_unknown_versions_and_detects_layout_mutations() {
+    let mut unknown = TWO_SERIES.to_vec();
+    unknown[4..6].copy_from_slice(&2u16.to_le_bytes());
+    unknown[28..32].copy_from_slice(&checksum(&unknown[..28]).to_le_bytes());
+    assert_eq!(
+        SegmentView::open(&unknown).unwrap_err(),
+        SegmentError::UnsupportedVersion(2)
+    );
+
+    let mut reordered = TWO_SERIES.to_vec();
+    let index = reordered.len() - 80;
+    reordered[index + 24..index + 28].copy_from_slice(&68u32.to_le_bytes());
+    reordered[index + 56..index + 60].copy_from_slice(&32u32.to_le_bytes());
+    let footer = reordered.len() - 16;
+    reordered[footer + 8..footer + 12]
+        .copy_from_slice(&checksum(&reordered[index..footer]).to_le_bytes());
+    assert!(SegmentView::open(&reordered).is_err());
+
+    let mut padding = PADDED.to_vec();
+    padding[70] |= 1;
+    padding[32..36].copy_from_slice(&checksum(&padding[36..71]).to_le_bytes());
+    assert!(matches!(
+        SegmentView::open(&padding),
+        Err(SegmentError::Block {
+            offset: 32,
+            error: BlockError::NonzeroPadding,
+        })
+    ));
+
+    for offset in [28, TWO_SERIES.len() - 8, 32] {
+        let mut digest = TWO_SERIES.to_vec();
+        digest[offset] ^= 1;
+        assert!(
+            SegmentView::open(&digest).is_err(),
+            "digest offset {offset}"
+        );
+    }
 }
