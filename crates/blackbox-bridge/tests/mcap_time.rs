@@ -129,3 +129,34 @@ fn imu_channel() -> McapChannel {
         series: SeriesId(0),
     }
 }
+
+#[test]
+fn round_trips_messages_whose_publish_and_recording_order_differ() {
+    let recording = reversed_clocks();
+    assert_eq!(message_clocks(&recording), vec![(100, 300), (200, 50)]);
+    let (mut catalog_io, mut wal_io, engine) = open();
+    let clocks = {
+        let mut catalog = SeriesCatalog::open(&mut catalog_io).unwrap();
+        let mut wal = WalAppender::open(&mut wal_io).unwrap();
+        import_mcap_retaining_clocks(recording.as_slice(), &mut catalog, &engine, &mut wal)
+            .unwrap()
+            .1
+    };
+    let channels = [imu_channel()];
+    let mut exported = Vec::new();
+    export_mcap_retaining_clocks(
+        &mut exported,
+        &engine.snapshot().unwrap(),
+        &channels,
+        &clocks,
+    )
+    .unwrap();
+    let clocks_out = message_clocks(&exported);
+    assert_eq!(clocks_out, vec![(100, 300), (200, 50)]);
+    let publish_order: Vec<u64> = {
+        let mut rows = clocks_out.clone();
+        rows.sort_by_key(|(_, publish)| *publish);
+        rows.into_iter().map(|(log, _)| log).collect()
+    };
+    assert_eq!(publish_order, vec![200, 100]);
+}
