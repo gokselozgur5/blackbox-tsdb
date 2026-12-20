@@ -38,3 +38,31 @@ impl FrameDecoder {
         Self::default()
     }
 }
+
+fn decode_sample(payload: &[u8]) -> Option<FramedSample> {
+    let payload: &[u8; SAMPLE_PAYLOAD_LEN as usize] = payload.try_into().ok()?;
+    Some(FramedSample {
+        series: SeriesId(u32::from_le_bytes(payload[0..4].try_into().ok()?)),
+        sample: Sample {
+            t_ns: i64::from_le_bytes(payload[4..12].try_into().ok()?),
+            value: f64::from_bits(u64::from_le_bytes(payload[12..20].try_into().ok()?)),
+        },
+    })
+}
+
+/// Decodes a complete batch payload into samples.
+pub fn decode_batch(payload: &[u8]) -> Result<Vec<FramedSample>, FrameError> {
+    let len = payload.len();
+    if len == 0 || len % SAMPLE_PAYLOAD_LEN as usize != 0 {
+        return Err(FrameError::Malformed {
+            len: u32::try_from(len).unwrap_or(u32::MAX),
+        });
+    }
+    let mut samples = Vec::with_capacity(len / SAMPLE_PAYLOAD_LEN as usize);
+    for chunk in payload.chunks_exact(SAMPLE_PAYLOAD_LEN as usize) {
+        samples.push(decode_sample(chunk).ok_or(FrameError::Malformed {
+            len: u32::try_from(len).unwrap_or(u32::MAX),
+        })?);
+    }
+    Ok(samples)
+}
