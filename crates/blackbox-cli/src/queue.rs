@@ -79,4 +79,11 @@ impl FrameQueue {
             frames = self.changed.wait(frames).expect("ingest queue");
         }
     }
+
+    pub fn wait_for_len(&self, target: usize) {
+        let mut frames = self.frames.lock().expect("ingest queue");
+        while frames.len() < target {
+            frames = self.changed.wait(frames).expect("ingest queue");
+        }
+    }
 }
