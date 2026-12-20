@@ -233,12 +233,18 @@ impl IngestServer {
             ready: Condvar::new(),
         });
         let staging = StagingBudget::new(limit.total_bytes, limit.client_bytes);
+        let (client_tx, client_rx) = mpsc::channel();
+        let _dispatch = dispatch_clients(
+            Arc::clone(&store),
+            client_rx,
+            Arc::clone(&live),
+            config.gate.clone(),
+        );
         let worker = spawn_worker(
             listener,
             Arc::clone(&stop),
             Arc::clone(&live),
-            Arc::clone(&store),
-            config.gate.clone(),
+            client_tx,
             config.buffer_frames.max(1),
             staging.clone(),
         );
@@ -483,8 +489,7 @@ fn spawn_worker(
     listener: TcpListener,
     stop: Arc<AtomicBool>,
     live: Arc<LiveQueue>,
-    store: Arc<Mutex<IngestStore>>,
-    gate: IngestGate,
+    clients: mpsc::Sender<ApplyClient>,
     limit: usize,
     staging: StagingBudget,
 ) -> JoinHandle<()> {
@@ -510,20 +515,12 @@ fn spawn_worker(
                 .push(Arc::clone(&queue));
             *live.active.lock().expect("ingest client") += 1;
             live.ready.notify_all();
-            let live_client = Arc::clone(&live);
-            let store = Arc::clone(&store);
-            let gate = gate.clone();
-            let client_staging = Arc::new(staging.client());
-            thread::spawn(move || {
-                let _ = serve_staged(stream, &queue, &store, &gate, client_staging);
-                queue.close();
-                live_client
-                    .queues
-                    .lock()
-                    .expect("ingest queue")
-                    .retain(|live_queue| !Arc::ptr_eq(live_queue, &queue));
-                *live_client.active.lock().expect("ingest client") -= 1;
-                live_client.ready.notify_all();
+            let _ = clients.send(ApplyClient {
+                queue,
+                stream,
+                staging: Arc::new(staging.client()),
+                pending: Vec::new(),
+                seq: 0,
             });
         }
     })
