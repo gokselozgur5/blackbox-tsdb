@@ -1,9 +1,10 @@
-use blackbox_cli::IngestSample;
+use blackbox_cli::{IngestSample, IngestStore};
 use blackbox_wal::{Sample, SeriesId};
 use std::{
     fs,
     path::PathBuf,
     sync::atomic::{AtomicUsize, Ordering},
+    time::Instant,
 };
 
 fn fixture() -> PathBuf {
@@ -66,4 +67,38 @@ fn report_header() {
 #[test]
 fn speed_report_includes_compiler_and_target() {
     report_header();
+}
+
+const SERIES: u32 = 128;
+const WARMUP_PER_SERIES: i64 = 256;
+const MEASURE_PER_SERIES: i64 = 1536;
+const MIN_SAMPLES_PER_SEC: f64 = 1_000_000.0;
+
+#[test]
+fn sustained_buffered_ingest_meets_reference_throughput() {
+    let dir = fixture();
+    let mut store = IngestStore::open(&dir).unwrap();
+    let warmup = records(SERIES, 0, WARMUP_PER_SERIES);
+    let measured = records(SERIES, WARMUP_PER_SERIES, MEASURE_PER_SERIES);
+    store.append_buffered_batch(&warmup).unwrap();
+    store.barrier().unwrap();
+    let started = Instant::now();
+    store.append_buffered_batch(&measured).unwrap();
+    store.barrier().unwrap();
+    let elapsed = started.elapsed();
+    let samples = measured.len() as u64;
+    let rate = samples as f64 / elapsed.as_secs_f64();
+    report_header();
+    println!("workload=single-thread buffered WAL append and head encoding");
+    println!("series={SERIES} warmup={WARMUP_PER_SERIES} samples={samples}");
+    println!("elapsed_ns={} rate={rate:.0}", elapsed.as_nanos());
+    assert_eq!(store.accepted().len() as u64, warmup.len() as u64 + samples);
+    if !cfg!(debug_assertions) {
+        assert!(
+            rate >= MIN_SAMPLES_PER_SEC,
+            "buffered ingest {rate:.0} samples/sec is below {MIN_SAMPLES_PER_SEC:.0}"
+        );
+    }
+    drop(store);
+    fs::remove_dir_all(dir).unwrap();
 }
