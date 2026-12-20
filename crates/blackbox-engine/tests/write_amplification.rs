@@ -125,5 +125,9 @@ fn encodes_write_amplification_fixture_blocks() {
     assert!(Fixture::new().0.is_dir());
     let fixture = Fixture::new();
     let engine = Engine::new(Default::default());
-    fixture.append(&engine, &[(1, 1.0)]);
+    fixture.seal(&engine, "one.seg", 0, &[(1, 1.0), (2, 2.0)]);
+    assert_eq!(
+        fs::read(fixture.0.join("one.seg")).unwrap(),
+        image(&[&[(1, 1.0), (2, 2.0)]])
+    );
 }
