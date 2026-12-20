@@ -175,3 +175,32 @@ impl Store {
             .any(|&(t_ns, _)| start <= t_ns && t_ns <= end)
     }
 }
+
+fn fail(step: usize, op: &str, detail: &str) -> ! {
+    panic!("first failing input at step {step} ({op}): {detail}");
+}
+
+fn check_scan(step: usize, op: &str, engine: &Engine, store: &Store) {
+    let got = replay(&engine.snapshot().unwrap());
+    let expected = store.visible();
+    if got != expected {
+        fail(step, op, &format!("scan {got:?} expected {expected:?}"));
+    }
+}
+
+fn check_files(step: usize, op: &str, store: &Store) {
+    for file in &store.files {
+        let got = read_file(&file.path);
+        if got != file.samples {
+            fail(
+                step,
+                op,
+                &format!(
+                    "{} {got:?} expected {:?}",
+                    file.path.display(),
+                    file.samples
+                ),
+            );
+        }
+    }
+}
