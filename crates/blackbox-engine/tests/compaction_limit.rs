@@ -1,18 +1,19 @@
+use blackbox_engine::engine::Engine;
 use blackbox_segment::{
     blocks::{encode_block, Sample as BlockSample, SeriesId as BlockSeries},
     directory::DirectoryEntry,
 };
-use blackbox_wal::crc32c;
+use blackbox_wal::{crc32c, LockedWal, Sample, SeriesId, WalAppender, WalHeader};
 use std::{
     fs,
     path::PathBuf,
     sync::atomic::{AtomicU64, Ordering},
 };
 
-const SERIES: u32 = 3;
+const SERIES: SeriesId = SeriesId(3);
 
 fn encode_entry(block: &[(i64, f64)], offset: u32) -> (DirectoryEntry, Vec<u8>) {
-    let series_id = BlockSeries(SERIES);
+    let series_id = BlockSeries(SERIES.0);
     let samples: Vec<_> = block
         .iter()
         .map(|&(t_ns, value)| BlockSample { t_ns, value })
@@ -74,5 +75,37 @@ impl Fixture {
 impl Drop for Fixture {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+const FIRST: &[(i64, f64)] = &[(2, 1.0), (2, -0.0), (2, 3.0)];
+const SECOND: &[(i64, f64)] = &[(2, 4.0)];
+
+impl Fixture {
+    fn append(&self, engine: &Engine, values: &[(i64, f64)]) {
+        let path = self.0.join("head.wal");
+        if !path.exists() {
+            fs::write(
+                &path,
+                WalHeader {
+                    flags: 0,
+                    created_ns: 0,
+                }
+                .encode(),
+            )
+            .unwrap();
+        }
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)
+            .unwrap();
+        let mut backend = LockedWal::lock(file).unwrap();
+        let mut wal = WalAppender::open(&mut backend).unwrap();
+        for &(t_ns, value) in values {
+            engine
+                .append(&mut wal, SERIES, Sample { t_ns, value })
+                .unwrap();
+        }
     }
 }
