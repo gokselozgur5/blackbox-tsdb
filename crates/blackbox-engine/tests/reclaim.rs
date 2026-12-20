@@ -269,5 +269,11 @@ fn compact(fixture: &Fixture, engine: &Engine, store: &mut Store, dest: &str) ->
         path,
         samples: merged,
     });
+    let live = engine.snapshot().unwrap().levels().unwrap();
+    store.files.sort_by_key(|file| {
+        live.iter()
+            .position(|segment| segment.sealed.path == file.path)
+            .unwrap()
+    });
     true
 }
