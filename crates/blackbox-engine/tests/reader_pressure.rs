@@ -135,11 +135,7 @@ impl Originals {
 
 fn cycle_samples(cycle: i64) -> [(i64, f64); 3] {
     let base = cycle * 4;
-    [
-        (base + 1, 1.0),
-        (base + 2, 2.0),
-        (base + 3, 3.0),
-    ]
+    [(base + 1, 1.0), (base + 2, 2.0), (base + 3, 3.0)]
 }
 
 #[test]
