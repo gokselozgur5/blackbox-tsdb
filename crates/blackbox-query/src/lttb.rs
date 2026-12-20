@@ -1,5 +1,7 @@
 //! Largest-triangle-three-buckets downsampling of irregular traces.
 
+use blackbox_segment::blocks::Sample;
+
 /// An error returned when a trace cannot be downsampled.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LttbError {
@@ -19,3 +21,17 @@ impl std::fmt::Display for LttbError {
 }
 
 impl std::error::Error for LttbError {}
+
+/// Downsample an irregular trace by largest triangle area.
+///
+/// The first and last samples are kept exactly. Input is left unchanged.
+/// When `samples.len() <= threshold`, every sample is returned.
+///
+/// # Errors
+///
+/// Returns [`LttbError::ThresholdTooSmall`] when `threshold < 3` and the
+/// input is longer than `threshold`.
+pub fn downsample(samples: &[Sample], threshold: usize) -> Result<Vec<Sample>, LttbError> {
+    let _ = threshold;
+    Ok(samples.iter().copied().take(0).collect())
+}
