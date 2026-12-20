@@ -481,35 +481,6 @@ fn spawn_apply(
     })
 }
 
-#[allow(dead_code)]
-fn dispatch_clients(
-    store: Arc<Mutex<IngestStore>>,
-    clients: mpsc::Receiver<ApplyClient>,
-    live: Arc<LiveQueue>,
-    gate: IngestGate,
-) -> JoinHandle<()> {
-    thread::spawn(move || {
-        while let Ok(client) = clients.recv() {
-            let store = Arc::clone(&store);
-            let gate = gate.clone();
-            let live_client = Arc::clone(&live);
-            thread::spawn(move || {
-                if let Ok(stream) = client.stream.try_clone() {
-                    let _ = serve_staged(
-                        stream,
-                        &client.queue,
-                        &store,
-                        &gate,
-                        Arc::clone(&client.staging),
-                        false,
-                    );
-                }
-                finish_client(&live_client, client);
-            });
-        }
-    })
-}
-
 fn spawn_worker(
     listener: TcpListener,
     stop: Arc<AtomicBool>,
