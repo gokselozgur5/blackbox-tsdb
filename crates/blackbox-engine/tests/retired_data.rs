@@ -191,6 +191,13 @@ fn bits(samples: &[(i64, f64)]) -> Vec<(i64, u64)> {
         .collect()
 }
 
+fn floats(samples: &[(i64, u64)]) -> Vec<(i64, f64)> {
+    samples
+        .iter()
+        .map(|&(t_ns, bits)| (t_ns, f64::from_bits(bits)))
+        .collect()
+}
+
 fn seed(fixture: &Fixture, engine: &Engine, originals: &mut Originals) -> Stream {
     let layout = [
         (
@@ -291,6 +298,7 @@ fn encodes_fixture_blocks_with_inclusive_bounds() {
     let fixture = Fixture::new();
     let engine = Engine::new(Default::default());
     fixture.seal(&engine, "one.seg", 0, &[(1, 1.0)], &[(1, 101.0)]);
+    assert_eq!(floats(&bits(&[(1, 1.0)])), [(1, 1.0)]);
     assert_eq!(
         read_series(&fixture.0.join("one.seg"), LEFT),
         [(1, 1.0f64.to_bits())]
