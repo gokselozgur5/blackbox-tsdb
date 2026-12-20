@@ -66,3 +66,50 @@ fn merge_bounds(
     };
     (min_t_ns, max_t_ns, left.2 + right.2)
 }
+
+/// Preview channel identities, catalog membership and sample bounds.
+///
+/// The catalog is only read. Conflicting schema mappings for one identity
+/// are reported before any import write.
+pub fn plan_mcap<R, C>(
+    mut input: R,
+    catalog: &SeriesCatalog<'_, C>,
+) -> Result<ImportPlan, ImportPlanError>
+where
+    R: Read,
+    C: AppendIo + ?Sized,
+{
+    let mut bytes = Vec::new();
+    input
+        .read_to_end(&mut bytes)
+        .map_err(|_| ImportPlanError::Recording(McapInError::Io))?;
+    let (inspected, samples) = inspect_mcap(&bytes).map_err(ImportPlanError::Recording)?;
+    let mut grouped: BTreeMap<ChannelKey, (InspectedChannel, (Option<i64>, Option<i64>, usize))> =
+        BTreeMap::new();
+    for channel in inspected {
+        let channel_bounds = bounds(&samples, channel.channel_id);
+        match grouped.get(&channel.key) {
+            Some((prev, _)) if schema_tuple(prev) != schema_tuple(&channel) => {
+                return Err(ImportPlanError::SchemaConflict { key: channel.key });
+            }
+            Some((_, prev_bounds)) => {
+                let merged = merge_bounds(*prev_bounds, channel_bounds);
+                grouped.insert(channel.key.clone(), (channel, merged));
+            }
+            None => {
+                grouped.insert(channel.key.clone(), (channel, channel_bounds));
+            }
+        }
+    }
+    let mut channels = Vec::new();
+    for (key, (_, (min_t_ns, max_t_ns, samples))) in grouped {
+        channels.push(PlannedChannel {
+            series: catalog.get(&key),
+            key,
+            min_t_ns,
+            max_t_ns,
+            samples,
+        });
+    }
+    Ok(ImportPlan { channels })
+}
