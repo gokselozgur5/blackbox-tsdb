@@ -1,4 +1,4 @@
-use blackbox_bridge::import_plan::plan_mcap;
+use blackbox_bridge::import_plan::{plan_mcap, ImportPlanError};
 use blackbox_wal::{AppendIo, ChannelKey, RepairIo, SeriesCatalog, SeriesId, WalHeader};
 use std::io;
 
@@ -124,6 +124,32 @@ fn lists_new_and_existing_identities_with_sample_bounds() {
     assert_eq!(plan.channels[1].min_t_ns, Some(101));
     assert_eq!(plan.channels[1].max_t_ns, Some(101));
     assert_eq!(plan.channels[1].samples, 1);
+    assert_eq!(catalog_io.0, catalog_before);
+    assert_eq!(wal_io.0, wal_before);
+}
+
+#[test]
+fn conflicting_schema_mappings_leave_catalog_and_wal_unchanged() {
+    let (mut catalog_io, wal_io) = open();
+    let axis_x = ChannelKey::new("/imu", &[("axis", "x")]).unwrap();
+    {
+        let mut catalog = SeriesCatalog::open(&mut catalog_io).unwrap();
+        catalog.register(axis_x.clone()).unwrap();
+    }
+    let mut data = schema(1, "f64");
+    data.extend(schema(2, "vec3"));
+    data.extend(channel(1, 1, "/imu", "axis", "x"));
+    data.extend(channel(2, 2, "/imu", "axis", "x"));
+    data.extend(message(1, 100, 1.25));
+    data.extend(message(2, 101, 2.5));
+    let recording = finish(data);
+    let catalog_before = catalog_io.0.clone();
+    let wal_before = wal_io.0.clone();
+    let err = {
+        let catalog = SeriesCatalog::open(&mut catalog_io).unwrap();
+        plan_mcap(recording.as_slice(), &catalog).unwrap_err()
+    };
+    assert_eq!(err, ImportPlanError::SchemaConflict { key: axis_x });
     assert_eq!(catalog_io.0, catalog_before);
     assert_eq!(wal_io.0, wal_before);
 }
