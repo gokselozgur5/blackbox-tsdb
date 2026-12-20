@@ -1,14 +1,20 @@
 #![forbid(unsafe_code)]
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::Path;
 use std::process::ExitCode;
 
-use blackbox_cli::{inspect_segment, inspect_wal, InspectError, SegmentInspectError};
+use blackbox_cli::{
+    inspect_segment, inspect_wal, stream_range, InspectError, RangeError, SegmentInspectError,
+};
+use blackbox_wal::SeriesId;
 
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.first().is_some_and(|command| command == "range") {
+        return run_range(&args[1..]);
+    }
     let [command, format, path] = args.as_slice() else {
         return usage();
     };
@@ -53,6 +59,42 @@ fn report_segment(path: &Path, bytes: &[u8]) -> ExitCode {
         }
     }
     ExitCode::FAILURE
+}
+
+fn run_range(args: &[OsString]) -> ExitCode {
+    if args.len() < 4 {
+        return usage();
+    }
+    let Some(start_ns) = parse_i64(&args[1]) else {
+        return usage();
+    };
+    let Some(end_ns) = parse_i64(&args[2]) else {
+        return usage();
+    };
+    let mut channels = Vec::new();
+    for arg in &args[3..] {
+        let Some(series) = parse_u32(arg) else {
+            return usage();
+        };
+        channels.push(SeriesId(series));
+    }
+    if start_ns > end_ns {
+        eprintln!("{}", RangeError::ReversedBounds { start_ns, end_ns });
+        return ExitCode::FAILURE;
+    }
+    match stream_range(
+        Path::new(&args[0]),
+        start_ns,
+        end_ns,
+        &channels,
+        io::stdout().lock(),
+    ) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 fn parse_i64(value: &OsStr) -> Option<i64> {
