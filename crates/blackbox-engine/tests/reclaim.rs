@@ -107,13 +107,6 @@ impl Fixture {
                 .unwrap();
         }
     }
-
-    fn seal(&self, engine: &Engine, name: &str, level: u32, samples: &[(i64, f64)]) {
-        self.append(engine, samples);
-        engine
-            .seal_file_at_level(&self.0.join(name), image(&[samples]), level)
-            .unwrap();
-    }
 }
 
 fn read_file(path: &Path) -> Vec<(i64, u64)> {
