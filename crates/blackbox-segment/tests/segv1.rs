@@ -22,6 +22,23 @@ fn checksum(bytes: &[u8]) -> u32 {
     !crc.reverse_bits()
 }
 
+fn first_mismatch(left: &[u8], right: &[u8]) -> Option<usize> {
+    left.iter()
+        .zip(right)
+        .position(|(a, b)| a != b)
+        .or_else(|| (left.len() != right.len()).then_some(left.len().min(right.len())))
+}
+
+fn assert_same_bytes(golden: &[u8], sealed: &[u8], name: &str) {
+    if let Some(offset) = first_mismatch(golden, sealed) {
+        panic!(
+            "{name}: first failing input at offset {offset}: golden {:02x?} sealed {:02x?}",
+            golden.get(offset),
+            sealed.get(offset)
+        );
+    }
+}
+
 fn seal(blocks: &[(u32, &[Sample])]) -> Vec<u8> {
     let times = blocks
         .iter()
@@ -78,5 +95,20 @@ fn golden_files_open_as_checked_v1_segments() {
         t_ns: 29,
         value: 1.25,
     }];
-    assert_eq!(seal(&[(8, &two), (3, &three)]), TWO_SERIES);
+    assert_same_bytes(TWO_SERIES, &seal(&[(8, &two), (3, &three)]), "two-series");
+}
+
+#[test]
+fn golden_files_match_freshly_sealed_bytes() {
+    let padded = [
+        Sample {
+            t_ns: 10,
+            value: 1.0,
+        },
+        Sample {
+            t_ns: 11,
+            value: 1.0,
+        },
+    ];
+    assert_same_bytes(PADDED, &seal(&[(1, &padded)]), "padded");
 }
