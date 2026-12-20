@@ -2,6 +2,37 @@ use blackbox_segment::{
     blocks::SeriesId,
     directory::{BlockDirectory, DirectoryEntry, DirectoryError, ENTRY_LEN},
 };
+use std::{
+    fs,
+    path::PathBuf,
+    sync::atomic::{AtomicU64, Ordering},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+const IMAGE: &[u8] = include_bytes!("fixtures/segv1-padded.bin");
+
+struct Fixture(PathBuf);
+
+impl Fixture {
+    fn new() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+        let path = std::env::temp_dir().join(format!(
+            "blackbox-abi-geometry-{}-{}-{sequence}",
+            std::process::id(),
+            nonce.as_nanos()
+        ));
+        fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
 
 fn independent_entry(
     series_id: u32,
@@ -91,4 +122,12 @@ fn wrapping_extents_are_rejected_from_synthetic_descriptors() {
         BlockDirectory::from_bytes(&bytes, 32..u32::MAX),
         Err(DirectoryError::ExtentOverflow { offset })
     );
+}
+
+#[test]
+fn disposable_fixture_retains_the_original_segment_bytes() {
+    let fixture = Fixture::new();
+    let path = fixture.0.join("original.seg");
+    fs::write(&path, IMAGE).unwrap();
+    assert_same_bytes("original fixture", &fs::read(&path).unwrap(), IMAGE);
 }
