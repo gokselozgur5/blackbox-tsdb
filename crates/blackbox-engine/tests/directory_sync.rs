@@ -1,4 +1,5 @@
 #![cfg(unix)]
+use blackbox_wal::{decode_sample, LockedWal, Sample, SeriesId, WalAppender, WalHeader};
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::DirBuilderExt;
@@ -16,6 +17,49 @@ const IMAGE: &[u8] = b"\
     \x00\x00\x00\x00\x1d\x00\x00\x00\x00\x00\x00\x00\x20\x00\x00\x00\
     \x24\x00\x00\x00\x44\x00\x00\x00\x00\x00\x00\x00\xc5\xb2\x83\x79\
     \x47\x45\x53\x42";
+
+const ACKED: (u32, i64, u64) = (3, 29, 1.25f64.to_bits());
+
+fn acknowledge(path: &Path) -> Vec<u8> {
+    fs::write(
+        path,
+        WalHeader {
+            flags: 0,
+            created_ns: 0,
+        }
+        .encode(),
+    )
+    .unwrap();
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .unwrap();
+    let mut file = LockedWal::lock(file).unwrap();
+    WalAppender::open(&mut file)
+        .unwrap()
+        .append(
+            SeriesId(ACKED.0),
+            Sample {
+                t_ns: ACKED.1,
+                value: f64::from_bits(ACKED.2),
+            },
+        )
+        .unwrap();
+    fs::read(path).unwrap()
+}
+
+fn read_wal(bytes: &[u8]) -> Vec<(u32, i64, u64)> {
+    WalHeader::decode(bytes).unwrap();
+    let mut offset = blackbox_wal::WAL_HEADER_LEN;
+    let mut history = Vec::new();
+    while offset < bytes.len() {
+        let (series, sample, size) = decode_sample(&bytes[offset..], offset as u64).unwrap();
+        history.push((series.0, sample.t_ns, sample.value.to_bits()));
+        offset += size;
+    }
+    history
+}
 
 #[derive(Clone)]
 struct Inode {
