@@ -103,23 +103,57 @@ fn local_name(path: &str) -> io::Result<&str> {
     }
 }
 
-/// Replay writes and reads under `root` and return the live file image.
+/// Replay `events` under `root` and return the live file image.
+///
+/// Unsynced writes disappear on `Crash`. Durable bytes are restored from the
+/// last successful `Sync` of that path.
 pub fn replay_crash_schedule(
     root: &Path,
     events: &[CrashEvent],
 ) -> io::Result<BTreeMap<String, Vec<u8>>> {
     let mut live = BTreeMap::new();
+    let mut durable = BTreeMap::new();
     for event in events {
         match event {
             CrashEvent::Write { path, bytes } => {
                 fs::write(root.join(local_name(path)?), bytes)?;
                 live.insert(path.clone(), bytes.clone());
             }
+            CrashEvent::Sync { path } => {
+                if let Some(bytes) = live.get(path) {
+                    fs::File::open(root.join(local_name(path)?))?.sync_all()?;
+                    durable.insert(path.clone(), bytes.clone());
+                }
+            }
+            CrashEvent::Crash => restore_durable(root, &mut live, &durable)?,
+            CrashEvent::Recover => {}
             CrashEvent::Read { path } => {
                 let _ = fs::read(root.join(local_name(path)?))?;
             }
-            CrashEvent::Sync { .. } | CrashEvent::Crash | CrashEvent::Recover => {}
         }
     }
     Ok(live)
+}
+
+fn restore_durable(
+    root: &Path,
+    live: &mut BTreeMap<String, Vec<u8>>,
+    durable: &BTreeMap<String, Vec<u8>>,
+) -> io::Result<()> {
+    let paths: Vec<String> = live.keys().cloned().collect();
+    for path in paths {
+        let file = root.join(local_name(&path)?);
+        if let Some(bytes) = durable.get(&path) {
+            fs::write(&file, bytes)?;
+            live.insert(path, bytes.clone());
+        } else {
+            match fs::remove_file(&file) {
+                Ok(()) => {}
+                Err(error) if error.kind() == ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+            live.remove(&path);
+        }
+    }
+    Ok(())
 }
