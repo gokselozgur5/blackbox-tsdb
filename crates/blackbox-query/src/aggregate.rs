@@ -64,3 +64,50 @@ fn observe(row: &mut WindowAggregate, value: f64) {
         row.max = row.max.max(value);
     }
 }
+
+/// Accumulate minimum, maximum, sum and count for each occupied window.
+///
+/// Timestamps must be nondecreasing. Input slices are left unchanged.
+/// Empty columns return no rows. Every value is counted, including NaN and
+/// infinities. A NaN observation makes that window minimum and maximum NaN.
+/// Infinities participate in extrema and IEEE-754 summation. A trailing
+/// partial window is kept. Windows with no samples are omitted.
+///
+/// # Errors
+///
+/// Returns [`AggregateError::LengthMismatch`] when the columns differ in length.
+/// Returns [`AggregateError::Window`] when the width is not positive or a
+/// window edge overflows `i64`.
+pub fn aggregate(
+    timestamps: &[i64],
+    values: &[f64],
+    width: i64,
+) -> Result<Vec<WindowAggregate>, AggregateError> {
+    if timestamps.len() != values.len() {
+        return Err(AggregateError::LengthMismatch {
+            timestamps: timestamps.len(),
+            values: values.len(),
+        });
+    }
+    if timestamps.is_empty() {
+        if width <= 0 {
+            return Err(WindowError::NonPositiveWidth { width }.into());
+        }
+        return Ok(Vec::new());
+    }
+    let mut rows = Vec::new();
+    let mut current = None;
+    for (&t_ns, &value) in timestamps.iter().zip(values) {
+        let window = crate::windows::window(t_ns, width)?;
+        match current.as_mut() {
+            Some(row) if row.window == window => observe(row, value),
+            Some(_) => {
+                rows.push(current.take().expect("occupied window"));
+                current = Some(start(window, value));
+            }
+            None => current = Some(start(window, value)),
+        }
+    }
+    rows.extend(current);
+    Ok(rows)
+}
