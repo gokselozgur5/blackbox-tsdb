@@ -2,7 +2,7 @@ use blackbox_query::aggregate::{aggregate, AggregateError, WindowAggregate};
 use blackbox_query::windows::{window, WindowError};
 
 fn scalar_windows(timestamps: &[i64], values: &[f64], width: i64) -> Vec<WindowAggregate> {
-    let mut rows = Vec::new();
+    let mut rows: Vec<WindowAggregate> = Vec::new();
     for (&t_ns, &value) in timestamps.iter().zip(values) {
         let current = window(t_ns, width).expect("window");
         match rows.last_mut() {
