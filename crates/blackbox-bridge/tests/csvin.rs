@@ -1,4 +1,4 @@
-use blackbox_bridge::csvin::{import_csv, CsvSchema};
+use blackbox_bridge::csvin::{import_csv, CsvInError, CsvSchema};
 use blackbox_engine::{engine::Engine, head::Head};
 use blackbox_wal::{AppendIo, RepairIo, SeriesId, WalAppender, WalHeader};
 use std::io;
@@ -58,4 +58,27 @@ fn imports_quoted_channels_epochs_and_exact_values() {
     assert_eq!(ax[0].t_ns, 1_700_000_000_000_000_000);
     assert_eq!(ax[0].value.to_bits(), 1.25f64.to_bits());
     assert_eq!(ay[0].value.to_bits(), (-0.0f64).to_bits());
+}
+
+#[test]
+fn malformed_field_reports_row_and_keeps_prefix() {
+    let (mut backend, engine) = open();
+    let mut schema = CsvSchema::new();
+    schema.insert("imu,ax", SeriesId(1));
+    let csv = concat!(
+        "channel,t_ns,value\n",
+        "\"imu,ax\",100,1.25\n",
+        "\"imu,ax\",bad,2.5\n",
+        "\"imu,ax\",300,3.0\n",
+    );
+    let err = {
+        let mut wal = WalAppender::open(&mut backend).unwrap();
+        import_csv(csv.as_bytes(), &schema, &engine, &mut wal).unwrap_err()
+    };
+    assert_eq!(err, CsvInError::Malformed { row: 3 });
+    let snap = engine.snapshot().unwrap();
+    let kept = snap.scan(SeriesId(1), i64::MIN, i64::MAX).unwrap();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].t_ns, 100);
+    assert_eq!(kept[0].value.to_bits(), 1.25f64.to_bits());
 }
