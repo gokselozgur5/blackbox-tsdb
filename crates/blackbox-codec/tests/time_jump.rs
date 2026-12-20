@@ -1,0 +1,39 @@
+use blackbox_codec::{DeltaDecoder, DeltaEncoder};
+
+fn expected_from_steps(start: i64, steps: &[i64]) -> Vec<i64> {
+    let mut timestamps = vec![start];
+    for &step in steps {
+        let next = i128::from(*timestamps.last().expect("start")) + i128::from(step);
+        timestamps.push(i64::try_from(next).expect("tiny step stays in i64"));
+    }
+    timestamps
+}
+
+fn round_trip(timestamps: &[i64]) -> Vec<i64> {
+    let mut encoder = DeltaEncoder::default();
+    for &timestamp in timestamps {
+        encoder.push(timestamp).expect("legal interval");
+    }
+    let valid_bits = encoder.bit_len();
+    let bytes = encoder.finish();
+    let mut decoder = DeltaDecoder::new(&bytes, valid_bits).expect("decoder");
+    let mut decoded = Vec::new();
+    while let Some(timestamp) = decoder.next_timestamp().expect("decode") {
+        decoded.push(timestamp);
+    }
+    decoded
+}
+
+#[test]
+fn tiny_positive_deltas_near_i64_min_match_widened_arithmetic() {
+    let expected = expected_from_steps(i64::MIN, &[1, 1, 2, 1, 3, 1, 1]);
+    let mut previous = expected[0];
+    let mut previous_delta = 0i64;
+    for &timestamp in &expected[1..] {
+        let delta = i64::try_from(i128::from(timestamp) - i128::from(previous)).unwrap();
+        i64::try_from(i128::from(delta) - i128::from(previous_delta)).unwrap();
+        previous = timestamp;
+        previous_delta = delta;
+    }
+    assert_eq!(round_trip(&expected), expected);
+}
