@@ -11,7 +11,7 @@ use std::{
     net::{Shutdown, SocketAddr, TcpListener, TcpStream},
     path::Path,
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Condvar, Mutex,
     },
     thread::{self, JoinHandle},
@@ -38,6 +38,23 @@ struct LiveQueue {
     clients: Mutex<Vec<TcpStream>>,
     active: Mutex<usize>,
     ready: Condvar,
+}
+
+#[allow(dead_code)]
+struct SharedProgress {
+    accepted: Mutex<Vec<IngestSample>>,
+    accepted_seq: AtomicU64,
+    confirmed_seq: AtomicU64,
+    sync_failed: AtomicBool,
+}
+
+#[allow(dead_code)]
+struct ApplyClient {
+    queue: Arc<FrameQueue>,
+    stream: TcpStream,
+    staging: Arc<ClientStaging>,
+    pending: Vec<u64>,
+    seq: u64,
 }
 
 /// Loopback server that applies complete frames through a bounded queue.
