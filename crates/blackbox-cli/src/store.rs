@@ -246,12 +246,6 @@ impl IngestStore {
     }
 
     pub fn append_buffered(&mut self, record: IngestSample) -> io::Result<()> {
-        if self.buffered_wal.is_some() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "cannot append while buffered ingest session is open",
-            ));
-        }
         self.wal_file.defer.store(true, Ordering::SeqCst);
         let appended = (|| {
             let mut handle = WalHandle {
@@ -281,9 +275,6 @@ impl IngestStore {
         records: &[IngestSample],
         max_batch: usize,
     ) -> io::Result<()> {
-        if self.buffered_wal.is_some() {
-            return self.append_buffered_session_chunks(records, max_batch);
-        }
         let chunk = max_batch.max(1);
         self.wal_file.defer.store(true, Ordering::SeqCst);
         let appended: io::Result<()> = (|| {
@@ -320,12 +311,7 @@ impl IngestStore {
                 self.confirmed
             )));
         }
-        let synced = if self.buffered_wal.is_some() {
-            self.wal_file.durable_sync()
-        } else {
-            self.wal_file.sync()
-        };
-        if let Err(error) = synced {
+        if let Err(error) = self.wal_file.sync() {
             self.sync_failed = true;
             return Err(error);
         }
@@ -357,7 +343,6 @@ impl IngestStore {
         &mut self,
         body: impl FnOnce(&mut ApplySession<'_>) -> io::Result<R>,
     ) -> io::Result<R> {
-        self.end_buffered_session()?;
         self.wal_file.defer.store(true, Ordering::SeqCst);
         let result = (|| {
             let wal_file = &self.wal_file;
