@@ -80,6 +80,7 @@ fn select(samples: &[Sample], threshold: usize) -> Vec<Sample> {
 ///
 /// The first and last samples are kept exactly. Input is left unchanged.
 /// When `samples.len() <= threshold`, every sample is returned.
+/// Tied triangle areas keep the earliest sample in the bucket.
 ///
 /// # Errors
 ///
@@ -95,5 +96,5 @@ pub fn downsample(samples: &[Sample], threshold: usize) -> Result<Vec<Sample>, L
             samples: samples.len(),
         });
     }
-    Ok(Vec::new())
+    Ok(select(samples, threshold))
 }
