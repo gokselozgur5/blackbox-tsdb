@@ -1,6 +1,7 @@
 use blackbox_segment::{
     blocks::SeriesId,
     directory::{BlockDirectory, DirectoryEntry, DirectoryError, ENTRY_LEN},
+    footer::{SegmentError, SegmentFooter},
 };
 use std::{
     fs,
@@ -149,6 +150,25 @@ fn mutated_fixture_rejects_a_wrapping_extent_and_keeps_the_original() {
     assert_eq!(
         BlockDirectory::from_bytes(directory, 32..index as u32),
         Err(DirectoryError::ExtentOverflow { offset: u32::MAX })
+    );
+    assert_same_bytes("retained original", &fs::read(&path).unwrap(), &original);
+}
+
+#[test]
+fn narrowed_directory_offset_that_would_wrap_is_rejected() {
+    let fixture = Fixture::new();
+    let path = fixture.0.join("original.seg");
+    fs::write(&path, IMAGE).unwrap();
+    let original = fs::read(&path).unwrap();
+    let footer = original.len() - 16;
+    let index = u64::from_le_bytes(original[footer..footer + 8].try_into().unwrap());
+    let wrapped = (1u64 << 32) + index;
+    assert_eq!(wrapped as u32, index as u32);
+    let mut mutated = original.clone();
+    mutated[footer..footer + 8].copy_from_slice(&wrapped.to_le_bytes());
+    assert_eq!(
+        SegmentFooter::parse(&mutated).unwrap_err(),
+        SegmentError::InvalidDirectoryOffset
     );
     assert_same_bytes("retained original", &fs::read(&path).unwrap(), &original);
 }
