@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use blackbox_wal::{ChannelKey, SeriesId};
 
@@ -21,6 +21,7 @@ pub struct TagIndex {
     series: BTreeMap<SeriesId, Vec<TagRef>>,
     ids: HashMap<String, StringId>,
     published: Arc<FrozenIndex>,
+    retired: Vec<Weak<FrozenIndex>>,
 }
 
 impl Default for TagIndex {
@@ -31,6 +32,7 @@ impl Default for TagIndex {
             series: BTreeMap::new(),
             ids: HashMap::new(),
             published: Arc::new(FrozenIndex::default()),
+            retired: Vec::new(),
         }
     }
 }
@@ -63,7 +65,14 @@ impl TagIndex {
     }
 
     fn publish(&mut self) {
+        self.retired.push(Arc::downgrade(&self.published));
         self.published = Arc::new(self.freeze());
+        self.retired.retain(|weak| weak.strong_count() > 0);
+    }
+
+    /// Returns whether a retired generation is still held by a reader.
+    pub fn holds_obsolete_generation(&self) -> bool {
+        self.retired.iter().any(|weak| weak.strong_count() > 0)
     }
 
     fn retract(&mut self, id: SeriesId) {
