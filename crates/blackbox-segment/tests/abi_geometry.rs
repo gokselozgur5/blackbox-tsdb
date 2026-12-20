@@ -1,6 +1,6 @@
 use blackbox_segment::{
     blocks::SeriesId,
-    directory::{DirectoryEntry, ENTRY_LEN},
+    directory::{BlockDirectory, DirectoryEntry, ENTRY_LEN},
 };
 
 fn independent_entry(
@@ -63,4 +63,14 @@ fn field_limit_descriptors_round_trip_against_independent_bytes() {
         assert_eq!((decoded.offset, decoded.len), (offset, len));
         assert_same_bytes("limit entry", &decoded.to_bytes(), &expected);
     }
+}
+
+#[test]
+fn near_limit_offsets_validate_without_a_multi_gigabyte_image() {
+    let offset = u32::MAX - 1;
+    let bytes = independent_entry(u32::MAX, u32::MAX, i64::MIN, i64::MAX, offset, 1);
+    let directory = BlockDirectory::from_bytes(&bytes, offset..u32::MAX).unwrap();
+    let entry = DirectoryEntry::from_bytes(bytes);
+    assert_eq!(directory.entries(), &[entry]);
+    assert_eq!(entry.offset.checked_add(entry.len), Some(u32::MAX));
 }
