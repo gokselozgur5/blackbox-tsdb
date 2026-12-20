@@ -1,4 +1,4 @@
-use blackbox_engine::engine::Engine;
+use blackbox_engine::{compaction::plan_compaction, engine::Engine};
 use blackbox_segment::{
     blocks::{encode_block, Sample as BlockSample, SeriesId as BlockSeries},
     directory::DirectoryEntry,
@@ -231,4 +231,43 @@ fn seal(fixture: &Fixture, engine: &Engine, store: &mut Store, name: &str, level
 fn remove(engine: &Engine, store: &mut Store, start: i64, end: i64) {
     engine.delete_range(start, end).unwrap();
     store.deletions.push((start, end));
+}
+
+fn compact(fixture: &Fixture, engine: &Engine, store: &mut Store, dest: &str) -> bool {
+    let pinned = engine.snapshot().unwrap();
+    let inventory = pinned.levels().unwrap();
+    let Some(plan) =
+        (0..8).find_map(|source| plan_compaction(&inventory, source, u64::MAX).unwrap())
+    else {
+        return false;
+    };
+    let selected: Vec<_> = plan
+        .inputs
+        .iter()
+        .map(|input| input.sealed.path.to_path_buf())
+        .collect();
+    let merged: Vec<_> = store
+        .files
+        .iter()
+        .filter(|file| selected.contains(&file.path))
+        .flat_map(|file| file.samples.iter().copied())
+        .filter(|&(t_ns, _)| !store.covers(t_ns))
+        .collect();
+    if merged.is_empty() || merged.windows(2).any(|pair| pair[0].0 > pair[1].0) {
+        return false;
+    }
+    let samples: Vec<_> = merged
+        .iter()
+        .map(|&(t_ns, bits)| (t_ns, f64::from_bits(bits)))
+        .collect();
+    let path = fixture.0.join(dest);
+    engine
+        .compact_file(&pinned, &plan, &path, image(&[&samples]))
+        .unwrap();
+    store.files.retain(|file| !selected.contains(&file.path));
+    store.files.push(File {
+        path,
+        samples: merged,
+    });
+    true
 }
