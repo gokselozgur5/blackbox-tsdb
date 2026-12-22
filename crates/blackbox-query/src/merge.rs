@@ -1,5 +1,9 @@
 use blackbox_segment::blocks::{Sample, SeriesId};
-use std::{cmp::Reverse, collections::BinaryHeap, iter};
+use std::{
+    cmp::Reverse,
+    collections::{BTreeSet, BinaryHeap},
+    iter,
+};
 
 /// A sample paired with its series identifier.
 pub type MergedSample = (SeriesId, Sample);
@@ -21,6 +25,36 @@ pub fn merge<I, E>(
 where
     I: Iterator<Item = Result<Sample, E>>,
 {
+    merge_opened(inputs.into_iter().map(Ok))
+}
+
+/// Merge only cursors for the selected series, opening them in input order.
+///
+/// Each selected input is opened and primed before advancing to the next input.
+/// Duplicate requested IDs have no effect. Multiple inputs for a selected ID
+/// still contribute independently, with the ordering and errors of [`merge`].
+pub fn merge_selected<I, E, F>(
+    inputs: impl IntoIterator<Item = (SeriesId, F)>,
+    selection: &[SeriesId],
+) -> Result<impl Iterator<Item = Result<MergedSample, E>>, E>
+where
+    I: Iterator<Item = Result<Sample, E>>,
+    F: FnOnce() -> Result<I, E>,
+{
+    let selection: BTreeSet<_> = selection.iter().copied().collect();
+    let opened = inputs
+        .into_iter()
+        .filter(move |(series, _)| selection.contains(series))
+        .map(|(series, open)| open().map(|cursor| (series, cursor)));
+    merge_opened(opened)
+}
+
+fn merge_opened<I, E>(
+    inputs: impl IntoIterator<Item = Result<(SeriesId, I), E>>,
+) -> Result<impl Iterator<Item = Result<MergedSample, E>>, E>
+where
+    I: Iterator<Item = Result<Sample, E>>,
+{
     let mut cursors = Vec::new();
     let mut heap = BinaryHeap::new();
     // The payload bits preserve every measurement. Source position breaks all
@@ -28,7 +62,8 @@ where
     let frontier = |series, source, sample: Sample| {
         Reverse((sample.t_ns, series, source, sample.value.to_bits()))
     };
-    for (source, (series, mut cursor)) in inputs.into_iter().enumerate() {
+    for (source, input) in inputs.into_iter().enumerate() {
+        let (series, mut cursor) = input?;
         if let Some(sample) = cursor.next().transpose()? {
             heap.push(frontier(series, source, sample));
         }
