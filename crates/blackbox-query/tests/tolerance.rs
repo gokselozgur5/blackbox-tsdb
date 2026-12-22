@@ -40,3 +40,20 @@ fn reports_history_gaps_and_the_inclusive_tolerance_edge() {
             .collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn reports_the_full_timestamp_span_and_checks_it_against_the_limit() {
+    let left = [sample(i64::MAX)];
+    let right = [sample(i64::MIN)];
+    assert_eq!(
+        backward_report(&left, &right, None)[0].outcome,
+        AsofOutcome::Matched {
+            right: right[0],
+            age_ns: u64::MAX
+        }
+    );
+    assert_eq!(
+        backward_report(&left, &right, Some(i64::MAX))[0].outcome,
+        AsofOutcome::Stale
+    );
+}
