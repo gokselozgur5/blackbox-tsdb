@@ -48,3 +48,15 @@ fn recovery_preserves_short_file_headers() {
         fs::remove_file(&path).unwrap();
     }
 }
+
+#[test]
+fn recovery_removes_an_incomplete_record_after_the_file_header() {
+    let fixture = Fixture::new("short-record");
+    let mut input = HEADER.to_vec();
+    input.push(0);
+    let mut wal = fixture.open(&input);
+    let result = plan_repair(&mut wal).and_then(|plan| plan.apply());
+    assert_eq!(result.unwrap(), HEADER);
+    drop(wal);
+    assert_eq!(fs::read(fixture.0.join("wal")).unwrap(), HEADER);
+}
