@@ -48,3 +48,49 @@ fn age_ns(left: Sample, right: Sample) -> u64 {
 fn within_tolerance(age_ns: u64, max_age_ns: Option<i64>) -> bool {
     max_age_ns.is_none_or(|max| i128::from(age_ns) <= i128::from(max))
 }
+
+/// The outcome of looking backward from one left sample.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum AsofOutcome {
+    /// The latest eligible right sample and its age in nanoseconds.
+    Matched { right: Sample, age_ns: u64 },
+    /// No right sample exists at or before the left timestamp.
+    NoHistory,
+    /// The latest right sample exceeds the maximum age.
+    Stale,
+}
+
+/// One left sample and the outcome of its backward lookup.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AsofReportRow {
+    pub left: Sample,
+    pub outcome: AsofOutcome,
+}
+
+/// Report backward matches with their age, or why a match is missing.
+///
+/// Inputs and ties follow [`backward`]. The maximum age in nanoseconds is
+/// inclusive. `None` disables the limit and a negative limit rejects every
+/// candidate. Match ages can span the full distance between two `i64` timestamps.
+pub fn backward_report(
+    left: &[Sample],
+    right: &[Sample],
+    max_age_ns: Option<i64>,
+) -> Vec<AsofReportRow> {
+    backward_candidates(left, right)
+        .map(|(left, candidate)| {
+            let outcome = match candidate {
+                None => AsofOutcome::NoHistory,
+                Some(right) => {
+                    let age_ns = age_ns(left, right);
+                    if within_tolerance(age_ns, max_age_ns) {
+                        AsofOutcome::Matched { right, age_ns }
+                    } else {
+                        AsofOutcome::Stale
+                    }
+                }
+            };
+            AsofReportRow { left, outcome }
+        })
+        .collect()
+}
