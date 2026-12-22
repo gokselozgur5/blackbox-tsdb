@@ -36,3 +36,22 @@ fn sparse_selection_matches_filtered_full_merge_and_opens_only_selected_inputs()
     assert_eq!(opens.map(Cell::into_inner), [1, 0, 1, 0, 0, 1]);
 }
 
+#[test]
+fn empty_and_duplicate_requested_ids_do_not_add_records_or_opens() {
+    let id = SeriesId(9);
+    let opens = Cell::new(0);
+    let open = || {
+        opens.set(opens.get() + 1);
+        Ok(cursor(0))
+    };
+
+    assert_eq!(merge_selected([(id, open)], &[]).unwrap().next(), None);
+    assert_eq!(opens.get(), 0);
+
+    let actual = merge_selected([(id, open)], &[id, id])
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>();
+    let expected = cursor(0).map(|sample| sample.map(|sample| (id, sample)));
+    assert_eq!(expected.collect::<Result<Vec<_>, _>>(), actual);
+    assert_eq!(opens.get(), 1);
+}
