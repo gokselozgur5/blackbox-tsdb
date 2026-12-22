@@ -100,3 +100,34 @@ impl IndexedSegmentView<'_> {
         Ok(self.scan_series(series_id, start_ns, end_ns)?.take(limit))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::blocks::FLOAT_MATERIALIZATIONS;
+
+    #[test]
+    fn timestamp_projection_materializes_no_float_values() {
+        let bytes = include_bytes!("../tests/fixtures/segv1-two-series.bin");
+        let view = IndexedSegmentView::open(bytes).unwrap();
+        let series_id = SeriesId(8);
+        FLOAT_MATERIALIZATIONS.set(0);
+
+        let sample = view
+            .scan_series(series_id, -11, -11)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap();
+        assert_eq!(FLOAT_MATERIALIZATIONS.get(), 1);
+        FLOAT_MATERIALIZATIONS.set(0);
+
+        let projected = view
+            .scan_series_timestamps(series_id, -11, -11)
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(projected, [sample.t_ns]);
+        assert_eq!(FLOAT_MATERIALIZATIONS.get(), 0);
+    }
+}
