@@ -260,11 +260,14 @@ pub(crate) fn sample_decoders(
     block: &[u8],
 ) -> Result<(DeltaDecoder<'_>, XorDecoder<'_>), BlockError> {
     let [(timestamp_bytes, timestamp_bits), (value_bytes, value_bits)] = header.streams(block)?;
-    let timestamps = DeltaDecoder::new(timestamp_bytes, timestamp_bits)
-        .map_err(|error| BlockError::TimestampDecode(error.into()))?;
+    let timestamps = make_timestamp_decoder((timestamp_bytes, timestamp_bits))?;
     let values = XorDecoder::new(value_bytes, value_bits)
         .map_err(|error| BlockError::ValueDecode(error.into()))?;
     Ok((timestamps, values))
+}
+
+fn make_timestamp_decoder((bytes, bits): (&[u8], usize)) -> Result<DeltaDecoder<'_>, BlockError> {
+    DeltaDecoder::new(bytes, bits).map_err(|error| BlockError::TimestampDecode(error.into()))
 }
 
 pub(crate) fn read_sample(
