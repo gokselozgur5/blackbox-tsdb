@@ -55,6 +55,21 @@ impl<'a> DeltaDecoder<'a> {
         })
     }
 
+    /// Advance by up to `count` timestamps, returning how many were skipped.
+    /// Stops early at the logical end of the input.
+    ///
+    /// # Errors
+    /// Returns the same errors as [`Self::next_timestamp`]. Successfully
+    /// skipped records stay consumed, and the failing record stays unconsumed.
+    pub fn skip_timestamps(&mut self, count: usize) -> Result<usize, UndeltaError> {
+        for skipped in 0..count {
+            if self.next_timestamp()?.is_none() {
+                return Ok(skipped);
+            }
+        }
+        Ok(count)
+    }
+
     /// Decode the next timestamp, returning `None` at the logical end.
     ///
     /// # Errors
