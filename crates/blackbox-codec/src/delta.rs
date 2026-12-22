@@ -1,5 +1,7 @@
 use crate::{BitWriter, VecBitWriter, WriteError};
 
+type TimestampFields = [(u64, u8); 2];
+
 /// An error returned when a timestamp cannot be encoded.
 #[derive(Debug, PartialEq, Eq)]
 pub enum DeltaError {
@@ -60,7 +62,28 @@ impl DeltaEncoder {
     /// Returns an error if timestamps decrease, the delta arithmetic exceeds
     /// the signed 64-bit range, or the writer cannot reserve space.
     pub fn push(&mut self, timestamp: i64) -> Result<(), DeltaError> {
-        let delta = if let Some((previous, previous_delta)) = self.previous {
+        let (fields, delta) = self.next_record(timestamp)?;
+        self.writer
+            .try_write_fields(&fields, usize::MAX)
+            .map_err(DeltaError::Write)?;
+        self.previous = Some((timestamp, delta));
+        Ok(())
+    }
+
+    /// Predict the bit length of the next timestamp without advancing the encoder.
+    ///
+    /// # Errors
+    /// Returns an error if the timestamp decreases or the delta exceeds the signed 64-bit range.
+    pub fn next_bit_len(&self, timestamp: i64) -> Result<usize, DeltaError> {
+        let (fields, _) = self.next_record(timestamp)?;
+        Ok(fields
+            .into_iter()
+            .map(|(_, width)| usize::from(width))
+            .sum())
+    }
+
+    fn next_record(&self, timestamp: i64) -> Result<(TimestampFields, i64), DeltaError> {
+        if let Some((previous, previous_delta)) = self.previous {
             if timestamp < previous {
                 return Err(DeltaError::OutOfOrderTimestamp);
             }
@@ -75,18 +98,10 @@ impl DeltaEncoder {
                 -2047..=2048 => (0b1110, 4, (change + 2047) as u64, 12),
                 _ => (0b1111, 4, change as u64, 64),
             };
-            self.writer
-                .try_write_fields(&[(tag, tag_width), (payload, width)], usize::MAX)
-                .map_err(DeltaError::Write)?;
-            delta
+            Ok(([(tag, tag_width), (payload, width)], delta))
         } else {
-            self.writer
-                .try_write_bits(timestamp as u64, 64, usize::MAX)
-                .map_err(DeltaError::Write)?;
-            0
-        };
-        self.previous = Some((timestamp, delta));
-        Ok(())
+            Ok(([(timestamp as u64, 64), (0, 0)], 0))
+        }
     }
 
     /// Return the number of encoded bits, excluding byte padding.
