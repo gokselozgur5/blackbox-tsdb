@@ -286,7 +286,14 @@ pub(crate) fn read_sample(
     Ok(materialize_sample(t_ns, bits))
 }
 
+#[cfg(test)]
+std::thread_local! {
+    pub(crate) static FLOAT_MATERIALIZATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn materialize_sample(t_ns: i64, bits: u64) -> Sample {
+    #[cfg(test)]
+    FLOAT_MATERIALIZATIONS.with(|count| count.set(count.get() + 1));
     Sample {
         t_ns,
         value: f64::from_bits(bits),
