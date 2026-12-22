@@ -98,3 +98,29 @@ pub fn downsample(samples: &[Sample], threshold: usize) -> Result<Vec<Sample>, L
     }
     Ok(select(samples, threshold))
 }
+
+/// A downsampled point and whether it starts a new run after a gap.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GapPoint {
+    pub sample: Sample,
+    pub break_before: bool,
+}
+
+/// The viewport cannot fit every run's endpoints.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GapBudgetError {
+    pub threshold: usize,
+    pub minimum: usize,
+}
+
+impl std::fmt::Display for GapBudgetError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "threshold {} is below the required {}",
+            self.threshold, self.minimum
+        )
+    }
+}
+
+impl std::error::Error for GapBudgetError {}
