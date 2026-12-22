@@ -124,3 +124,53 @@ impl std::fmt::Display for GapBudgetError {
 }
 
 impl std::error::Error for GapBudgetError {}
+
+/// Downsample a timestamp-ordered trace within each contiguous run.
+///
+/// A gap strictly larger than `max_gap_ns` starts a new run. Each run keeps
+/// its endpoints or its sole sample. The break marker uses no extra budget.
+/// Remaining slots are apportioned by each run's number of interior samples.
+///
+/// # Errors
+///
+/// Returns the required minimum when the point budget cannot keep all endpoints.
+pub fn downsample_with_gaps(
+    samples: &[Sample],
+    threshold: usize,
+    max_gap_ns: u64,
+) -> Result<Vec<GapPoint>, GapBudgetError> {
+    let runs = || samples.chunk_by(|a, b| a.t_ns.abs_diff(b.t_ns) <= max_gap_ns);
+    let minimum: usize = runs().map(|run| run.len().min(2)).sum();
+    if threshold < minimum {
+        return Err(GapBudgetError { threshold, minimum });
+    }
+
+    let budget = threshold.min(samples.len());
+    let interior = (samples.len() - minimum).max(1);
+    let extra = budget - minimum;
+    let prorate = |count: usize| ((count as u128 * extra as u128) / interior as u128) as usize;
+    let mut seen = 0;
+    let mut out = Vec::with_capacity(budget);
+    for (index, run) in runs().enumerate() {
+        let endpoints = run.len().min(2);
+        let prior = prorate(seen);
+        seen += run.len() - endpoints;
+        let limit = endpoints + prorate(seen) - prior;
+        let keep = if limit == run.len() {
+            run.to_vec()
+        } else if limit == 2 {
+            vec![run[0], run[run.len() - 1]]
+        } else {
+            select(run, limit)
+        };
+        out.extend(
+            keep.into_iter()
+                .enumerate()
+                .map(|(offset, sample)| GapPoint {
+                    sample,
+                    break_before: index > 0 && offset == 0,
+                }),
+        );
+    }
+    Ok(out)
+}
