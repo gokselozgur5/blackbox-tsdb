@@ -1,4 +1,4 @@
-use blackbox_query::asof::{AsofOutcome, AsofReportRow, backward_report};
+use blackbox_query::asof::{backward_report, AsofOutcome, AsofReportRow};
 use blackbox_segment::blocks::Sample;
 
 fn sample(t_ns: i64) -> Sample {
