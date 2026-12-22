@@ -46,4 +46,19 @@ impl IndexedSegmentView<'_> {
             error.into_iter().map(Err).chain(samples)
         }))
     }
+
+    /// Yield at most `limit` items from an inclusive series scan.
+    ///
+    /// Errors count toward the limit. Once the limit is reached, the cursor
+    /// does not read or validate any further blocks. A zero limit leaves all
+    /// block payloads untouched, but reversed bounds still return an error.
+    pub fn scan_series_limited(
+        &self,
+        series_id: SeriesId,
+        start_ns: i64,
+        end_ns: i64,
+        limit: usize,
+    ) -> Result<impl Iterator<Item = Result<Sample, SegmentError>> + '_, PruneError> {
+        Ok(self.scan_series(series_id, start_ns, end_ns)?.take(limit))
+    }
 }
