@@ -24,7 +24,7 @@ pub fn inspect_wal(bytes: &[u8], mut out: impl Write) -> Result<(), InspectError
     let header = match WalHeader::decode(bytes) {
         Ok(header) => header,
         Err(error) => {
-            writeln!(out, "tail=invalid-header offset=0")?;
+            write_tail(&mut out, false, "invalid-header", 0)?;
             return Err(InspectError::InvalidWal(error));
         }
     };
@@ -43,7 +43,7 @@ pub fn inspect_wal(bytes: &[u8], mut out: impl Write) -> Result<(), InspectError
                     Ok(RecoveryAction::TruncateChecksumMismatch) => "checksum-mismatch",
                     _ => "corrupt",
                 };
-                writeln!(out, "tail={tail} offset={offset}")?;
+                write_tail(&mut out, false, tail, offset)?;
                 return Err(InspectError::InvalidWal(error));
             }
         };
@@ -54,6 +54,17 @@ pub fn inspect_wal(bytes: &[u8], mut out: impl Write) -> Result<(), InspectError
         )?;
         offset += len;
     }
-    writeln!(out, "tail=clean offset={offset}")?;
+    write_tail(&mut out, false, "clean", offset)?;
     Ok(())
+}
+
+fn write_tail(out: &mut impl Write, json: bool, status: &str, offset: usize) -> io::Result<()> {
+    if json {
+        writeln!(
+            out,
+            r#"{{"type":"tail","status":"{status}","offset":{offset}}}"#
+        )
+    } else {
+        writeln!(out, "tail={status} offset={offset}")
+    }
 }
