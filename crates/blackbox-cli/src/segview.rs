@@ -35,9 +35,20 @@ pub fn inspect_segment(bytes: &[u8], mut out: impl Write) -> Result<(), SegmentI
     Ok(())
 }
 
-/// Report validated segment metadata and blocks as newline-delimited JSON.
+/// Report validated segment metadata, blocks, or a stable error as newline-delimited JSON.
 pub fn inspect_segment_json(bytes: &[u8], mut out: impl Write) -> Result<(), SegmentInspectError> {
-    let view = SegmentView::open(bytes).map_err(SegmentInspectError::InvalidSegment)?;
+    let view = match SegmentView::open(bytes) {
+        Ok(view) => view,
+        Err(error) => {
+            writeln!(
+                out,
+                r#"{{"type":"error","code":"{}"}}"#,
+                segment_error_code(&error)
+            )
+            .map_err(SegmentInspectError::Output)?;
+            return Err(SegmentInspectError::InvalidSegment(error));
+        }
+    };
     let blackbox_segment::footer::SegmentHeader {
         flags,
         min_t_ns,
@@ -58,4 +69,24 @@ pub fn inspect_segment_json(bytes: &[u8], mut out: impl Write) -> Result<(), Seg
         ).map_err(SegmentInspectError::Output)?;
     }
     Ok(())
+}
+
+fn segment_error_code(error: &SegmentError) -> &'static str {
+    use SegmentError::*;
+    match error {
+        InvalidLength => "invalid-length",
+        InvalidHeaderMagic => "invalid-header-magic",
+        InvalidFooterMagic => "invalid-footer-magic",
+        InvalidDirectoryOffset => "invalid-directory-offset",
+        DirectoryChecksumMismatch => "directory-checksum-mismatch",
+        UnsupportedVersion(_) => "unsupported-version",
+        HeaderChecksumMismatch => "header-checksum-mismatch",
+        InvertedTimeBounds => "inverted-time-bounds",
+        BlockCountMismatch => "block-count-mismatch",
+        BlockRegionHasGaps => "block-region-has-gaps",
+        BlockMetadataMismatch { .. } => "block-metadata-mismatch",
+        SegmentTimeBoundsMismatch => "segment-time-bounds-mismatch",
+        Directory(_) => "invalid-directory",
+        Block { .. } => "invalid-block",
+    }
 }
