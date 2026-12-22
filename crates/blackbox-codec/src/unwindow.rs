@@ -103,4 +103,14 @@ impl<'a> XorDecoder<'a> {
         self.window = window;
         Ok(Some(bits))
     }
+
+    /// Advance over one value, returning `true` when a value was skipped.
+    ///
+    /// At the logical end, returns `false`. Later reads use the updated XOR state.
+    ///
+    /// # Errors
+    /// Returns the same errors as [`Self::next_bits`] and preserves state on error.
+    pub fn skip_value(&mut self) -> Result<bool, UnwindowError> {
+        self.next_bits().map(|bits| bits.is_some())
+    }
 }
