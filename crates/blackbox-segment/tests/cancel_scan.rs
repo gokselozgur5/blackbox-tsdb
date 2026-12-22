@@ -1,7 +1,7 @@
 use blackbox_segment::{
     blocks::{encode_block, Sample, SeriesId},
     directory::DirectoryEntry,
-    views::IndexedSegmentView,
+    views::{IndexedSegmentView, SegmentError},
 };
 
 const SERIES: SeriesId = SeriesId(1);
@@ -47,4 +47,52 @@ fn fixture_opens_as_a_two_block_segment() {
     let (bytes, _) = image();
     let view = IndexedSegmentView::open(&bytes).unwrap();
     assert_eq!(view.scan_series(SERIES, 0, 101).unwrap().count(), 4);
+}
+
+#[test]
+fn limit_stops_at_the_block_boundary() {
+    let (original, [_, later]) = image();
+    let mut bytes = original.clone();
+    bytes[later.offset as usize] ^= 1;
+    let view = IndexedSegmentView::open(&bytes).unwrap();
+    let mut scan = view.scan_series_limited(SERIES, 0, 101, 2).unwrap();
+    assert_eq!(
+        scan.next(),
+        Some(Ok(Sample {
+            t_ns: 0,
+            value: 1.0
+        }))
+    );
+    assert_eq!(
+        scan.next(),
+        Some(Ok(Sample {
+            t_ns: 1,
+            value: 1.0
+        }))
+    );
+    assert!(scan.next().is_none());
+    drop(scan);
+    assert!(matches!(
+        view.scan_series_limited(SERIES, 0, 101, 3).unwrap().nth(2),
+        Some(Err(SegmentError::Block { offset, .. })) if offset == later.offset
+    ));
+
+    drop(view);
+    bytes.copy_from_slice(&original);
+    assert_eq!(bytes, original);
+}
+
+#[test]
+fn zero_limit_skips_the_first_block() {
+    let (mut bytes, [first, _]) = image();
+    bytes[first.offset as usize] ^= 1;
+    let view = IndexedSegmentView::open(&bytes).unwrap();
+    assert_eq!(
+        view.scan_series_limited(SERIES, 0, 101, 0).unwrap().count(),
+        0
+    );
+    assert!(matches!(
+        view.scan_series_limited(SERIES, 0, 101, 1).unwrap().next(),
+        Some(Err(SegmentError::Block { offset, .. })) if offset == first.offset
+    ));
 }
