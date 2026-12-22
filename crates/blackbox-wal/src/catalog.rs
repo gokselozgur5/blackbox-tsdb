@@ -98,6 +98,14 @@ impl<'a, B: crate::AppendIo + ?Sized> SeriesCatalog<'a, B> {
         self.registry.get(key)
     }
 
+    /// Iterates durable registrations in ascending identifier order.
+    ///
+    /// Keys expose their names and canonical tag strings. The iterator borrows
+    /// the catalog and sorts the mappings without accessing the backend.
+    pub fn iter(&self) -> impl Iterator<Item = (SeriesId, &crate::ChannelKey)> {
+        self.registry.entries_by_id()
+    }
+
     /// Registers a key and returns its ID after the new record has synced.
     ///
     /// A failed write or sync blocks further registration until reopen. A

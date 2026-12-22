@@ -52,6 +52,12 @@ impl SeriesRegistry {
         self.entries.get(key).copied()
     }
 
+    pub(crate) fn entries_by_id(&self) -> impl Iterator<Item = (SeriesId, &ChannelKey)> {
+        let mut entries: Vec<_> = self.entries.iter().map(|(key, &id)| (id, key)).collect();
+        entries.sort_unstable_by_key(|&(id, _)| id);
+        entries.into_iter()
+    }
+
     pub(crate) fn next_id(&self) -> Result<SeriesId, SeriesIdExhausted> {
         self.next.map(SeriesId).ok_or(SeriesIdExhausted)
     }
