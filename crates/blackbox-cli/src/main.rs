@@ -6,7 +6,8 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use blackbox_cli::{
-    inspect_segment, inspect_wal, stream_range, InspectError, RangeError, SegmentInspectError,
+    inspect_segment, inspect_segment_json, inspect_wal, inspect_wal_json, stream_range,
+    InspectError, RangeError, SegmentInspectError,
 };
 use blackbox_wal::SeriesId;
 
@@ -15,8 +16,13 @@ fn main() -> ExitCode {
     if args.first().is_some_and(|command| command == "range") {
         return run_range(&args[1..]);
     }
-    let [command, format, path] = args.as_slice() else {
+    let [command, format, path, rest @ ..] = args.as_slice() else {
         return usage();
+    };
+    let json = match rest {
+        [] => false,
+        [flag] if flag == "--json" => true,
+        _ => return usage(),
     };
     let is_segment = format == OsStr::new("segment");
     if command != OsStr::new("inspect") || !(is_segment || format == OsStr::new("wal")) {
@@ -32,9 +38,10 @@ fn main() -> ExitCode {
         }
     };
     if is_segment {
-        return report_segment(path, &bytes);
+        return report_segment(path, &bytes, json);
     }
-    match inspect_wal(&bytes, io::stdout().lock()) {
+    let inspect = if json { inspect_wal_json } else { inspect_wal };
+    match inspect(&bytes, io::stdout().lock()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             match error {
@@ -48,8 +55,13 @@ fn main() -> ExitCode {
     }
 }
 
-fn report_segment(path: &Path, bytes: &[u8]) -> ExitCode {
-    match inspect_segment(bytes, io::stdout().lock()) {
+fn report_segment(path: &Path, bytes: &[u8], json: bool) -> ExitCode {
+    let inspect = if json {
+        inspect_segment_json
+    } else {
+        inspect_segment
+    };
+    match inspect(bytes, io::stdout().lock()) {
         Ok(()) => return ExitCode::SUCCESS,
         Err(SegmentInspectError::Output(error)) => {
             eprintln!("cannot write segment report: {error}")
@@ -107,8 +119,9 @@ fn parse_u32(value: &OsStr) -> Option<u32> {
 }
 
 fn usage() -> ExitCode {
-    eprintln!("Usage: blackbox-cli inspect wal <path>");
-    eprintln!("       blackbox-cli inspect segment <path> (read-only; verifies CRC-32C)");
+    eprintln!("Usage: blackbox-cli inspect wal <path> [--json]");
+    eprintln!("       blackbox-cli inspect segment <path> [--json] (read-only; verifies CRC-32C)");
+    eprintln!("       --json emits one JSON object per line with decimal timestamp strings");
     eprintln!("       blackbox-cli range <dir> <start_ns> <end_ns> <series>...");
     ExitCode::from(2)
 }
