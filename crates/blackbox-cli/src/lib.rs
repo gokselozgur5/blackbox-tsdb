@@ -16,7 +16,7 @@ pub use frame::{decode_payload, encode_frame, IngestSample, SAMPLE_FRAME_LEN, SA
 pub use queue::{FrameQueue, IngestGate};
 pub use range::{stream_range, RangeError};
 pub use reader::read_sample;
-pub use segview::{inspect_segment, SegmentInspectError};
+pub use segview::{inspect_segment, inspect_segment_json, SegmentInspectError};
 pub use server::{serve_client, IngestConfig, IngestServer, StagingLimit};
 pub use staging::{ClientStaging, StagingBudget};
 pub use store::IngestStore;

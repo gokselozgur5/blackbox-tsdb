@@ -34,3 +34,28 @@ pub fn inspect_segment(bytes: &[u8], mut out: impl Write) -> Result<(), SegmentI
     }
     Ok(())
 }
+
+/// Report validated segment metadata and blocks as newline-delimited JSON.
+pub fn inspect_segment_json(bytes: &[u8], mut out: impl Write) -> Result<(), SegmentInspectError> {
+    let view = SegmentView::open(bytes).map_err(SegmentInspectError::InvalidSegment)?;
+    let blackbox_segment::footer::SegmentHeader {
+        flags,
+        min_t_ns,
+        max_t_ns,
+        block_count,
+    } = view.header();
+    writeln!(
+        out,
+        r#"{{"type":"segment","flags":{flags},"min_t_ns":"{min_t_ns}","max_t_ns":"{max_t_ns}","blocks":{block_count},"digest":"verified"}}"#
+    ).map_err(SegmentInspectError::Output)?;
+    for (entry, _) in view.blocks() {
+        let (series, min_t_ns, max_t_ns) = (entry.series_id.0, entry.min_t_ns, entry.max_t_ns);
+        let (start, samples) = (entry.offset, entry.sample_count);
+        let end = u64::from(start) + u64::from(entry.len);
+        writeln!(
+            out,
+            r#"{{"type":"block","series":{series},"min_t_ns":"{min_t_ns}","max_t_ns":"{max_t_ns}","start":{start},"end":{end},"samples":{samples},"digest":"verified"}}"#
+        ).map_err(SegmentInspectError::Output)?;
+    }
+    Ok(())
+}
