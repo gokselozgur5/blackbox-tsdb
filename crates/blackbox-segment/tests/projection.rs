@@ -90,3 +90,40 @@ fn projection_matches_full_scan_across_overlapping_blocks() {
         })
     ));
 }
+
+#[test]
+fn projection_reports_selected_xor_corruption_and_continues() {
+    let (original, entries) = image();
+    let mut bytes = original.clone();
+    let entry = entries[2];
+    let start = entry.offset as usize;
+    let end = start + entry.len as usize;
+    let timestamp_bits = u32::from_le_bytes(bytes[start + 16..start + 20].try_into().unwrap());
+    let xor_start = start + 20 + timestamp_bits.div_ceil(8) as usize;
+
+    // Reuse an XOR window on the second value before any window has been defined.
+    bytes[xor_start + 8] = 0x80;
+    let crc = checksum(&bytes[start + 4..end]);
+    bytes[start..start + 4].copy_from_slice(&crc.to_le_bytes());
+    // A bad checksum in another series must not affect the selected series.
+    bytes[entries[1].offset as usize] ^= 1;
+
+    let view = IndexedSegmentView::open(&bytes).unwrap();
+    let mut scan = view.scan_series_timestamps(SeriesId(1), 2, 3).unwrap();
+    assert!(matches!(
+        scan.next(),
+        Some(Err(blackbox_segment::views::SegmentError::Block {
+            offset,
+            error: blackbox_segment::blocks::BlockError::ValueDecode(_),
+        })) if offset == entry.offset
+    ));
+    assert_eq!(scan.collect::<Result<Vec<_>, _>>().unwrap(), [3, 3]);
+
+    let good = IndexedSegmentView::open(&original).unwrap();
+    assert_eq!(
+        good.scan_series_timestamps(SeriesId(1), 2, 3)
+            .unwrap()
+            .count(),
+        4
+    );
+}
