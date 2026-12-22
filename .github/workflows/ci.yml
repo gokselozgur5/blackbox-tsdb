@@ -19,3 +19,19 @@ jobs:
       - run: cargo +stable clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo +stable test --locked --workspace --all-targets
       - run: cargo +stable test --locked -p blackbox-wal --release
+
+  wal-portability:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y gcc-multilib
+      - run: rustup toolchain install stable --profile minimal --target i686-unknown-linux-gnu
+      - name: Compare 64-bit and 32-bit WAL frames
+        run: |
+          BLACKBOX_WAL_PORTABILITY_OUTPUT="$RUNNER_TEMP/wal-x86_64.bin" \
+            cargo +stable test --locked -p blackbox-wal --test portability --target x86_64-unknown-linux-gnu
+          BLACKBOX_WAL_PORTABILITY_OUTPUT="$RUNNER_TEMP/wal-i686.bin" \
+            cargo +stable test --locked -p blackbox-wal --test portability --target i686-unknown-linux-gnu
+          cmp "$RUNNER_TEMP/wal-x86_64.bin" "$RUNNER_TEMP/wal-i686.bin"
