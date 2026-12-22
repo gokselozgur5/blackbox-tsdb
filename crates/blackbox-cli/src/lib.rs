@@ -21,4 +21,4 @@ pub use server::{serve_client, IngestConfig, IngestServer, StagingLimit};
 pub use staging::{ClientStaging, StagingBudget};
 pub use store::IngestStore;
 pub use sync::SyncGate;
-pub use walview::{inspect_wal, InspectError};
+pub use walview::{inspect_wal, inspect_wal_json, InspectError};
