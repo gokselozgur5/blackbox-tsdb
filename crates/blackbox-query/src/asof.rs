@@ -18,22 +18,33 @@ pub struct AsofRow {
 /// When `max_age_ns` is `Some(age)`, a match whose lag exceeds `age`
 /// nanoseconds is dropped. `None` leaves every backward match in place.
 pub fn backward(left: &[Sample], right: &[Sample], max_age_ns: Option<i64>) -> Vec<AsofRow> {
-    let mut rows = Vec::with_capacity(left.len());
+    backward_candidates(left, right)
+        .map(|(left, candidate)| AsofRow {
+            left,
+            right: candidate.filter(|right| within_tolerance(age_ns(left, *right), max_age_ns)),
+        })
+        .collect()
+}
+
+fn backward_candidates<'a>(
+    left: &'a [Sample],
+    right: &'a [Sample],
+) -> impl Iterator<Item = (Sample, Option<Sample>)> + 'a {
     let mut index = 0;
     let mut last = None;
-    for &sample in left {
+    left.iter().copied().map(move |sample| {
         while index < right.len() && right[index].t_ns <= sample.t_ns {
             last = Some(right[index]);
             index += 1;
         }
-        let right = last.filter(|matched| match max_age_ns {
-            None => true,
-            Some(age) => (sample.t_ns as i128) - (matched.t_ns as i128) <= age as i128,
-        });
-        rows.push(AsofRow {
-            left: sample,
-            right,
-        });
-    }
-    rows
+        (sample, last)
+    })
+}
+
+fn age_ns(left: Sample, right: Sample) -> u64 {
+    left.t_ns.abs_diff(right.t_ns)
+}
+
+fn within_tolerance(age_ns: u64, max_age_ns: Option<i64>) -> bool {
+    max_age_ns.is_none_or(|max| i128::from(age_ns) <= i128::from(max))
 }
