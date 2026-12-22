@@ -31,30 +31,43 @@ impl XorEncoder {
     /// Returns a write error if the record cannot fit or allocation fails.
     pub fn push(&mut self, bits: u64) -> Result<(), WriteError> {
         let mut window = self.window;
-        let fields = match self.previous.map(|previous| previous ^ bits) {
+        let fields = self.next_fields(bits, &mut window);
+        self.writer.try_write_fields(&fields, usize::MAX)?;
+        self.previous = Some(bits);
+        self.window = window;
+        Ok(())
+    }
+
+    /// Predict the bit length of the next raw value without advancing the encoder.
+    pub fn next_bit_len(&self, bits: u64) -> usize {
+        let mut window = self.window;
+        self.next_fields(bits, &mut window)
+            .into_iter()
+            .map(|(_, width)| usize::from(width))
+            .sum()
+    }
+
+    fn next_fields(&self, bits: u64, window: &mut Option<(u8, u8)>) -> [(u64, u8); 2] {
+        match self.previous.map(|previous| previous ^ bits) {
             None => [(bits, 64), (0, 0)],
             Some(0) => [(0, 1), (0, 0)],
             Some(xor) => {
                 let leading = xor.leading_zeros() as u8;
                 let trailing = xor.trailing_zeros() as u8;
-                match window {
+                match *window {
                     Some((left, right)) if leading >= left && trailing >= right => {
                         [(0b10, 2), (xor >> right, 64 - left - right)]
                     }
                     _ => {
                         let left = leading.min(31);
                         let width = 64 - left - trailing;
-                        window = Some((left, trailing));
+                        *window = Some((left, trailing));
                         let header = (0b11 << 11) | (u64::from(left) << 6) | u64::from(width % 64);
                         [(header, 13), (xor >> trailing, width)]
                     }
                 }
             }
-        };
-        self.writer.try_write_fields(&fields, usize::MAX)?;
-        self.previous = Some(bits);
-        self.window = window;
-        Ok(())
+        }
     }
 
     /// Return the number of encoded bits, excluding padding.
