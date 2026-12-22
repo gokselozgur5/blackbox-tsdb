@@ -266,6 +266,14 @@ pub(crate) fn sample_decoders(
     Ok((timestamps, values))
 }
 
+pub(crate) fn timestamp_decoder(
+    header: BlockHeader,
+    block: &[u8],
+) -> Result<DeltaDecoder<'_>, BlockError> {
+    let [timestamp_stream, _] = header.streams(block)?;
+    make_timestamp_decoder(timestamp_stream)
+}
+
 fn make_timestamp_decoder((bytes, bits): (&[u8], usize)) -> Result<DeltaDecoder<'_>, BlockError> {
     DeltaDecoder::new(bytes, bits).map_err(|error| BlockError::TimestampDecode(error.into()))
 }
