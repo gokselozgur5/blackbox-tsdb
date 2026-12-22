@@ -41,12 +41,22 @@ fn wal_json_preserves_wide_timestamps_and_a_damaged_tail() {
     bytes.push(0);
     let (status, text) = inspect("wal", &bytes, false);
     assert_eq!(status, 1);
-    assert!(text.ends_with("tail=incomplete-frame offset=36\n"));
+    assert_eq!(
+        text,
+        "header flags=3 created_ns=9223372036854775807\n\
+         record offset=16 series=7 t_ns=-9223372036854775808 frame_bytes=20\n\
+         tail=incomplete-frame offset=36\n"
+    );
     let (status, json) = inspect("wal", &bytes, true);
     assert_eq!(status, 1);
-    assert!(json.contains("\"created_ns\":\"9223372036854775807\""));
-    assert!(json.contains("\"t_ns\":\"-9223372036854775808\""));
-    assert!(json.contains("\"status\":\"incomplete-frame\",\"offset\":36"));
+    assert_eq!(
+        json,
+        concat!(
+            "{\"type\":\"header\",\"flags\":3,\"created_ns\":\"9223372036854775807\"}\n",
+            "{\"type\":\"record\",\"offset\":16,\"series\":7,\"t_ns\":\"-9223372036854775808\",\"frame_bytes\":20}\n",
+            "{\"type\":\"tail\",\"status\":\"incomplete-frame\",\"offset\":36}\n",
+        )
+    );
 }
 
 #[test]
