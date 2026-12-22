@@ -1,6 +1,7 @@
 use blackbox_segment::{
     blocks::{decode_block, encode_block, Sample, SeriesId},
     directory::DirectoryEntry,
+    prune::PruneError,
     views::IndexedSegmentView,
 };
 
@@ -64,13 +65,28 @@ fn image() -> (Vec<u8>, Vec<DirectoryEntry>) {
 }
 
 #[test]
-fn fixture_has_overlapping_blocks_in_scan_order() {
+fn projection_matches_full_scan_across_overlapping_blocks() {
     let (bytes, _) = image();
     let view = IndexedSegmentView::open(&bytes).unwrap();
-    let timestamps = view
-        .scan_series(SeriesId(1), 2, 3)
+    let series = SeriesId(1);
+    let full = view
+        .scan_series(series, 2, 3)
         .unwrap()
-        .map(|sample| sample.unwrap().t_ns)
-        .collect::<Vec<_>>();
-    assert_eq!(timestamps, [2, 3, 3, 3]);
+        .map(|sample| sample.map(|sample| sample.t_ns))
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    let projected = view
+        .scan_series_timestamps(series, 2, 3)
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(projected, full);
+    assert_eq!(projected, [2, 3, 3, 3]);
+    assert!(matches!(
+        view.scan_series_timestamps(series, 3, 2),
+        Err(PruneError::ReversedBounds {
+            start_ns: 3,
+            end_ns: 2
+        })
+    ));
 }
