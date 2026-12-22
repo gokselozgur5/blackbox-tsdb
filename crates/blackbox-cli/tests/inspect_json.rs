@@ -48,3 +48,45 @@ fn wal_json_preserves_wide_timestamps_and_a_damaged_tail() {
     assert!(json.contains("\"t_ns\":\"-9223372036854775808\""));
     assert!(json.contains("\"status\":\"incomplete-frame\",\"offset\":36"));
 }
+
+#[test]
+fn segment_json_matches_ordered_text_and_reports_a_stable_error() {
+    // Series 8 precedes series 3 on disk. The latter carries i64::MAX.
+    let mut bytes: Vec<_> =
+        "42 53 45 47 01 00 00 00 f5 ff ff ff ff ff ff ff ff ff ff ff ff ff ff 7f 02 00 00 00 19 6d 9a 2e
+         27 e1 11 9f 08 00 00 00 01 00 00 00 a0 00 00 00 40 00 00 00 ff ff ff ff ff ff ff f5 3f f4 00 00
+         00 00 00 00 dd 0d f3 d5 03 00 00 00 01 00 00 00 a0 00 00 00 40 00 00 00 7f ff ff ff ff ff ff ff
+         3f f4 00 00 00 00 00 00 08 00 00 00 01 00 00 00 f5 ff ff ff ff ff ff ff f5 ff ff ff ff ff ff ff
+         20 00 00 00 24 00 00 00 03 00 00 00 01 00 00 00 ff ff ff ff ff ff ff 7f ff ff ff ff ff ff ff 7f
+         44 00 00 00 24 00 00 00 68 00 00 00 00 00 00 00 23 89 c8 73 47 45 53 42"
+        .split_ascii_whitespace()
+        .map(|byte| u8::from_str_radix(byte, 16).unwrap())
+        .collect();
+    let (status, text) = inspect("segment", &bytes, false);
+    assert_eq!(status, 0);
+    assert_eq!(
+        text,
+        "segment flags=0 min_t_ns=-11 max_t_ns=9223372036854775807 blocks=2 digest=verified\n\
+         block series=3 min_t_ns=9223372036854775807 max_t_ns=9223372036854775807 bytes=68..104 samples=1 digest=verified\n\
+         block series=8 min_t_ns=-11 max_t_ns=-11 bytes=32..68 samples=1 digest=verified\n"
+    );
+    let (status, json) = inspect("segment", &bytes, true);
+    assert_eq!(status, 0);
+    assert_eq!(
+        json,
+        concat!(
+            "{\"type\":\"segment\",\"flags\":0,\"min_t_ns\":\"-11\",\"max_t_ns\":\"9223372036854775807\",\"blocks\":2,\"digest\":\"verified\"}\n",
+            "{\"type\":\"block\",\"series\":3,\"min_t_ns\":\"9223372036854775807\",\"max_t_ns\":\"9223372036854775807\",\"start\":68,\"end\":104,\"samples\":1,\"digest\":\"verified\"}\n",
+            "{\"type\":\"block\",\"series\":8,\"min_t_ns\":\"-11\",\"max_t_ns\":\"-11\",\"start\":32,\"end\":68,\"samples\":1,\"digest\":\"verified\"}\n",
+        )
+    );
+    bytes[28] ^= 1;
+    assert_eq!(inspect("segment", &bytes, false), (1, String::new()));
+    assert_eq!(
+        inspect("segment", &bytes, true),
+        (
+            1,
+            "{\"type\":\"error\",\"code\":\"header-checksum-mismatch\"}\n".into()
+        )
+    );
+}
