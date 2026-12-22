@@ -1,6 +1,7 @@
 use blackbox_segment::{
     blocks::{decode_block, encode_block, Sample, SeriesId},
     directory::DirectoryEntry,
+    views::IndexedSegmentView,
 };
 
 fn checksum(bytes: &[u8]) -> u32 {
@@ -37,4 +38,39 @@ fn fixture_block_has_expected_bounds_and_checksum() {
     let entry = append_block(&mut bytes, 1, [3, 3, 5]);
     let decoded = decode_block(&bytes).unwrap();
     assert_eq!(decoded.bounds(), Some((entry.min_t_ns, entry.max_t_ns)));
+}
+
+fn image() -> (Vec<u8>, Vec<DirectoryEntry>) {
+    let mut bytes = b"BSEG\x01\0\0\0".to_vec();
+    bytes.extend([0i64, 31].into_iter().flat_map(i64::to_le_bytes));
+    bytes.extend(4u32.to_le_bytes());
+    bytes.extend(checksum(&bytes).to_le_bytes());
+    let mut entries = Vec::new();
+    for (id, times) in [
+        (1, [3, 3, 5]),
+        (2, [1, 2, 3]),
+        (1, [0, 2, 3]),
+        (1, [29, 30, 31]),
+    ] {
+        entries.push(append_block(&mut bytes, id, times));
+    }
+    let index = bytes.len();
+    bytes.extend(entries.iter().flat_map(|entry| entry.to_bytes()));
+    let crc = checksum(&bytes[index..]);
+    bytes.extend((index as u64).to_le_bytes());
+    bytes.extend(crc.to_le_bytes());
+    bytes.extend(b"GESB");
+    (bytes, entries)
+}
+
+#[test]
+fn fixture_has_overlapping_blocks_in_scan_order() {
+    let (bytes, _) = image();
+    let view = IndexedSegmentView::open(&bytes).unwrap();
+    let timestamps = view
+        .scan_series(SeriesId(1), 2, 3)
+        .unwrap()
+        .map(|sample| sample.unwrap().t_ns)
+        .collect::<Vec<_>>();
+    assert_eq!(timestamps, [2, 3, 3, 3]);
 }
