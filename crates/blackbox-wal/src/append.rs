@@ -167,3 +167,53 @@ impl<'a, B: crate::AppendIo + ?Sized> WalAppender<'a, B> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{AppendIo, RepairIo};
+    struct ShortBatch;
+
+    impl RepairIo for ShortBatch {
+        fn read_snapshot(&mut self) -> io::Result<Vec<u8>> {
+            Ok(b"BWAL\x01\0\0\0\0\0\0\0\0\0\0\0".to_vec())
+        }
+
+        fn truncate(&mut self, _: u64) -> io::Result<()> {
+            unreachable!()
+        }
+
+        fn sync(&mut self) -> io::Result<()> {
+            panic!("failed batch must not sync")
+        }
+    }
+
+    impl AppendIo for ShortBatch {
+        fn write_at_end(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            match bytes.len() {
+                52 => Ok(33),
+                19 => Err(io::ErrorKind::BrokenPipe.into()),
+                len => panic!("unexpected write length {len}"),
+            }
+        }
+    }
+
+    #[test]
+    fn failed_batch_counts_only_complete_frames_before_the_write_error() {
+        let mut backend = ShortBatch;
+        let mut wal = WalAppender::open(&mut backend).unwrap();
+        let mut batch = Vec::new();
+        let sample = Sample {
+            t_ns: 1,
+            value: 2.0,
+        };
+        wal.stage(&mut batch, SeriesId(3), sample).unwrap();
+        wal.stage(&mut batch, SeriesId(3), sample).unwrap();
+        assert_eq!(
+            wal.persist(&batch),
+            Err(AppendError::Io(io::ErrorKind::BrokenPipe))
+        );
+        assert_eq!((wal.written_end(), wal.durable_end()), (42, 16));
+        assert_eq!(wal.persist(&batch), Err(AppendError::Poisoned));
+    }
+}
