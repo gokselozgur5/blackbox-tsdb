@@ -68,3 +68,41 @@ fn block(index: u64) -> Block {
     }
     Block { timestamps, values }
 }
+
+/// An encoded stream with the bit offset at the end of each record.
+struct Stream {
+    bytes: Vec<u8>,
+    valid_bits: usize,
+    ends: Vec<usize>,
+}
+
+fn encode(block: &Block) -> (Stream, Stream) {
+    let mut timestamps = DeltaEncoder::default();
+    let mut timestamp_ends = Vec::with_capacity(SAMPLES);
+    for &timestamp in &block.timestamps {
+        timestamps
+            .push(timestamp)
+            .expect("generated timestamps are monotonic");
+        timestamp_ends.push(timestamps.bit_len());
+    }
+    let mut values = XorEncoder::default();
+    let mut value_ends = Vec::with_capacity(SAMPLES);
+    for &bits in &block.values {
+        values.push(bits).expect("in-memory write");
+        value_ends.push(values.bit_len());
+    }
+    let timestamp_bits = timestamps.bit_len();
+    let value_bits = values.bit_len();
+    (
+        Stream {
+            bytes: timestamps.finish(),
+            valid_bits: timestamp_bits,
+            ends: timestamp_ends,
+        },
+        Stream {
+            bytes: values.finish(),
+            valid_bits: value_bits,
+            ends: value_ends,
+        },
+    )
+}
