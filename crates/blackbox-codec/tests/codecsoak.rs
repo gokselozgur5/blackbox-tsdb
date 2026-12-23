@@ -302,8 +302,16 @@ fn check_damage<T: PartialEq + std::fmt::Debug>(
             let mut bytes = stream.bytes.clone();
             bytes[byte] ^= mask;
             let first_damaged_bit = byte * 8 + mask.leading_zeros() as usize;
-            let outcome = decode(&bytes, stream.valid_bits).and_then(|(decoded, _)| {
-                check_mutated(&decoded, expected, &stream.ends, first_damaged_bit)
+            let outcome = decode(&bytes, stream.valid_bits).and_then(|(decoded, error)| {
+                if first_damaged_bit < stream.valid_bits {
+                    return check_mutated(&decoded, expected, &stream.ends, first_damaged_bit);
+                }
+                if decoded == expected && error.is_none() {
+                    return Ok(());
+                }
+                Err(format!(
+                    "padding mutation decoded {decoded:?} with terminal error {error:?}, expected {expected:?} and a clean end"
+                ))
             });
             outcome.map_err(|reason| replay(index, label, &bytes, stream.valid_bits, reason))?;
         }
@@ -340,6 +348,15 @@ fn mutated_first_word_changes_both_decoded_records() {
 
     // Flip the last bit of the first word, keeping the following tag intact.
     bytes[7] ^= 1;
+    assert_eq!(decode_timestamps(&bytes, 65), Ok((vec![1, 1], None)));
+    assert_eq!(decode_values(&bytes, 65), Ok((vec![1, 1], None)));
+}
+
+#[test]
+fn mutated_padding_preserves_complete_decodes() {
+    // A 64-bit word equal to 1 followed by tag 0 encodes two copies of 1.
+    // The last seven bits are outside the 65-bit logical stream.
+    let bytes = [0, 0, 0, 0, 0, 0, 0, 1, 0x7f];
     assert_eq!(decode_timestamps(&bytes, 65), Ok((vec![1, 1], None)));
     assert_eq!(decode_values(&bytes, 65), Ok((vec![1, 1], None)));
 }
