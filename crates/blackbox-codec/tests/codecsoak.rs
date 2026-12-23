@@ -310,3 +310,36 @@ fn check_damage<T: PartialEq + std::fmt::Debug>(
     }
     Ok(())
 }
+
+#[test]
+fn mutated_tail_bytes_keep_intact_records_and_bound_progress() {
+    for index in 0..BLOCKS {
+        let source = block(index);
+        let (timestamps, values) = encode(&source);
+        let checked = check_damage(
+            index,
+            "timestamp",
+            &timestamps,
+            &source.timestamps,
+            decode_timestamps,
+        )
+        .and_then(|()| check_damage(index, "value", &values, &source.values, decode_values));
+        if let Err(report) = checked {
+            panic!("{report}");
+        }
+    }
+}
+
+#[test]
+fn mutated_first_word_changes_both_decoded_records() {
+    // A literal 64-bit zero followed by tag 0 means the next timestamp has
+    // the same delta (zero) and the next XOR value repeats the first value.
+    let mut bytes = [0; 9];
+    assert_eq!(decode_timestamps(&bytes, 65), Ok((vec![0, 0], None)));
+    assert_eq!(decode_values(&bytes, 65), Ok((vec![0, 0], None)));
+
+    // Flip the last bit of the first word, keeping the following tag intact.
+    bytes[7] ^= 1;
+    assert_eq!(decode_timestamps(&bytes, 65), Ok((vec![1, 1], None)));
+    assert_eq!(decode_values(&bytes, 65), Ok((vec![1, 1], None)));
+}
