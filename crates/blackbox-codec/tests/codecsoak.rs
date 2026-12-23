@@ -206,3 +206,42 @@ fn undamaged_mixed_blocks_decode_to_source() {
         assert_eq!(decoded, Ok((source.values, None)), "block {index} values");
     }
 }
+
+/// Check that a cut stream yields exactly the oracle records that end within
+/// the cut. The next record must be a clean end or a truncation error.
+fn check_truncated<T: PartialEq + std::fmt::Debug>(
+    decoded: &[T],
+    error: Option<bool>,
+    expected: &[T],
+    ends: &[usize],
+    valid_bits: usize,
+) -> Result<(), String> {
+    let complete = ends.iter().take_while(|&&end| end <= valid_bits).count();
+    if decoded != &expected[..complete] {
+        return Err(format!(
+            "decoded {decoded:?}, expected {:?}",
+            &expected[..complete]
+        ));
+    }
+    let cursor = if complete == 0 { 0 } else { ends[complete - 1] };
+    match error {
+        None if cursor == valid_bits => Ok(()),
+        Some(true) if cursor < valid_bits => Ok(()),
+        other => Err(format!("error {other:?} at bit {cursor} of {valid_bits}")),
+    }
+}
+
+/// Truncate `stream` to `cut` valid bits and compare the decode with the oracle.
+fn check_cut<T: PartialEq + std::fmt::Debug>(
+    index: u64,
+    label: &str,
+    stream: &Stream,
+    cut: usize,
+    expected: &[T],
+    decode: impl Fn(&[u8], usize) -> Result<(Vec<T>, Option<bool>), String>,
+) -> Result<(), String> {
+    let bytes = &stream.bytes[..cut.div_ceil(8)];
+    decode(bytes, cut)
+        .and_then(|(decoded, error)| check_truncated(&decoded, error, expected, &stream.ends, cut))
+        .map_err(|reason| replay(index, label, bytes, cut, reason))
+}
