@@ -160,3 +160,49 @@ fn replay(index: u64, label: &str, bytes: &[u8], valid_bits: usize, reason: Stri
         hex(bytes)
     )
 }
+
+#[test]
+fn seeded_generator_is_repeatable() {
+    let mut first = Rng(BLOCKS);
+    let mut second = Rng(BLOCKS);
+    let mut other = Rng(BLOCKS + 1);
+    let sequence: Vec<u64> = (0..SAMPLES).map(|_| first.next()).collect();
+    let repeat: Vec<u64> = (0..SAMPLES).map(|_| second.next()).collect();
+    let different: Vec<u64> = (0..SAMPLES).map(|_| other.next()).collect();
+    assert_eq!(sequence, repeat, "same seed must replay");
+    assert_ne!(sequence, different, "adjacent seeds must differ");
+}
+
+#[test]
+fn generated_blocks_are_monotonic_and_sized() {
+    for index in 0..BLOCKS {
+        let block = block(index);
+        assert_eq!(block.timestamps.len(), SAMPLES, "block {index} timestamps");
+        assert_eq!(block.values.len(), SAMPLES, "block {index} values");
+        assert!(
+            block.timestamps.windows(2).all(|pair| pair[0] <= pair[1]),
+            "block {index} timestamps decrease"
+        );
+        assert_eq!(
+            block,
+            self::block(index),
+            "block {index} is not deterministic"
+        );
+    }
+}
+
+#[test]
+fn undamaged_mixed_blocks_decode_to_source() {
+    for index in 0..BLOCKS {
+        let source = block(index);
+        let (timestamps, values) = encode(&source);
+        let decoded = decode_timestamps(&timestamps.bytes, timestamps.valid_bits);
+        assert_eq!(
+            decoded,
+            Ok((source.timestamps, None)),
+            "block {index} timestamps"
+        );
+        let decoded = decode_values(&values.bytes, values.valid_bits);
+        assert_eq!(decoded, Ok((source.values, None)), "block {index} values");
+    }
+}
