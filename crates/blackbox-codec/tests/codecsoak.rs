@@ -245,3 +245,26 @@ fn check_cut<T: PartialEq + std::fmt::Debug>(
         .and_then(|(decoded, error)| check_truncated(&decoded, error, expected, &stream.ends, cut))
         .map_err(|reason| replay(index, label, bytes, cut, reason))
 }
+
+#[test]
+fn truncated_mixed_blocks_decode_to_bit_exact_prefix() {
+    for index in 0..BLOCKS {
+        let source = block(index);
+        let (timestamps, values) = encode(&source);
+        for cut in timestamps.valid_bits.saturating_sub(8 * TAIL_BYTES)..=timestamps.valid_bits {
+            check_cut(
+                index,
+                "timestamp",
+                &timestamps,
+                cut,
+                &source.timestamps,
+                decode_timestamps,
+            )
+            .unwrap_or_else(|report| panic!("{report}"));
+        }
+        for cut in values.valid_bits.saturating_sub(8 * TAIL_BYTES)..=values.valid_bits {
+            check_cut(index, "value", &values, cut, &source.values, decode_values)
+                .unwrap_or_else(|report| panic!("{report}"));
+        }
+    }
+}
