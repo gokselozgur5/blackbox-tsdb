@@ -44,4 +44,8 @@ fn failed_sync_leaves_a_complete_frame_written_but_not_durable() {
     );
     assert_eq!((wal.written_end(), wal.durable_end()), (68, 42));
     assert_eq!(wal.append(series, sample), Err(AppendError::Poisoned));
+
+    let reopened = WalAppender::open(&mut backend).unwrap();
+    assert_eq!(reopened.written_end(), 68);
+    assert_eq!(Option::<usize>::from(reopened.durable_end()), None);
 }
