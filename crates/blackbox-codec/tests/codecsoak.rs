@@ -39,3 +39,32 @@ impl Rng {
         z ^ (z >> 31)
     }
 }
+
+/// The source samples of one block, which serve as the oracle.
+#[derive(Debug, PartialEq)]
+struct Block {
+    timestamps: Vec<i64>,
+    values: Vec<u64>,
+}
+
+/// Build block `index` with monotonic timestamps and mixed binary64 payloads.
+fn block(index: u64) -> Block {
+    let mut rng = Rng(index.wrapping_mul(0x1234_5678_9abc_def1) ^ 0x5eed);
+    let mut timestamp = (rng.next() >> 2) as i64;
+    let mut timestamps = Vec::with_capacity(SAMPLES);
+    let mut values = Vec::with_capacity(SAMPLES);
+    for _ in 0..SAMPLES {
+        timestamps.push(timestamp);
+        timestamp += match rng.next() % 4 {
+            0 => 0,
+            1 => (rng.next() % 128) as i64,
+            2 => (rng.next() % (1 << 20)) as i64,
+            _ => (rng.next() % (1 << 40)) as i64,
+        };
+        values.push(match rng.next() % 3 {
+            0 => EDGE_BITS[(rng.next() % EDGE_BITS.len() as u64) as usize],
+            _ => rng.next(),
+        });
+    }
+    Block { timestamps, values }
+}
