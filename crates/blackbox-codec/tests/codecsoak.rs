@@ -268,3 +268,45 @@ fn truncated_mixed_blocks_decode_to_bit_exact_prefix() {
         }
     }
 }
+
+/// Check that a damaged byte leaves every record ending before it intact.
+/// Later records may decode to other values, but decoding must terminate.
+fn check_mutated<T: PartialEq + std::fmt::Debug>(
+    decoded: &[T],
+    expected: &[T],
+    ends: &[usize],
+    first_damaged_bit: usize,
+) -> Result<(), String> {
+    let intact = ends
+        .iter()
+        .take_while(|&&end| end <= first_damaged_bit)
+        .count();
+    if decoded.len() < intact || decoded[..intact] != expected[..intact] {
+        return Err(format!(
+            "damage at bit {first_damaged_bit} changed records before it: {decoded:?}"
+        ));
+    }
+    Ok(())
+}
+
+/// Flip each mask into each of the last bytes and check the damaged decode.
+fn check_damage<T: PartialEq + std::fmt::Debug>(
+    index: u64,
+    label: &str,
+    stream: &Stream,
+    expected: &[T],
+    decode: impl Fn(&[u8], usize) -> Result<(Vec<T>, Option<bool>), String>,
+) -> Result<(), String> {
+    for byte in stream.bytes.len().saturating_sub(TAIL_BYTES)..stream.bytes.len() {
+        for mask in MASKS {
+            let mut bytes = stream.bytes.clone();
+            bytes[byte] ^= mask;
+            let first_damaged_bit = byte * 8 + mask.leading_zeros() as usize;
+            let outcome = decode(&bytes, stream.valid_bits).and_then(|(decoded, _)| {
+                check_mutated(&decoded, expected, &stream.ends, first_damaged_bit)
+            });
+            outcome.map_err(|reason| replay(index, label, &bytes, stream.valid_bits, reason))?;
+        }
+    }
+    Ok(())
+}
