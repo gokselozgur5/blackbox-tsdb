@@ -31,21 +31,30 @@ impl AppendIo for Backend {
 fn failed_sync_leaves_a_complete_frame_written_but_not_durable() {
     let mut backend = Backend(b"BWAL\x01\0\0\0\0\0\0\0\0\0\0\0".to_vec());
     let mut wal = WalAppender::open(&mut backend).unwrap();
+    assert_eq!((wal.written_end(), wal.confirmed_durable_end()), (16, None));
     let sample = Sample {
         t_ns: 1,
         value: 2.0,
     };
     let series = SeriesId(3);
     wal.append(series, sample).unwrap();
-    assert_eq!((wal.written_end(), wal.durable_end()), (42, 42));
+    assert_eq!(
+        (wal.written_end(), wal.confirmed_durable_end()),
+        (42, Some(42))
+    );
     assert_eq!(
         wal.append(series, sample),
         Err(AppendError::Io(io::ErrorKind::Other))
     );
-    assert_eq!((wal.written_end(), wal.durable_end()), (68, 42));
+    assert_eq!(
+        (wal.written_end(), wal.confirmed_durable_end()),
+        (68, Some(42))
+    );
     assert_eq!(wal.append(series, sample), Err(AppendError::Poisoned));
 
-    let reopened = WalAppender::open(&mut backend).unwrap();
+    let mut reopened = WalAppender::open(&mut backend).unwrap();
     assert_eq!(reopened.written_end(), 68);
-    assert_eq!(Option::<usize>::from(reopened.durable_end()), None);
+    assert_eq!(reopened.confirmed_durable_end(), None);
+    reopened.append(series, sample).unwrap();
+    assert_eq!(reopened.confirmed_durable_end(), Some(94));
 }

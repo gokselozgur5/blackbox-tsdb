@@ -48,6 +48,7 @@ pub struct WalAppender<'a, B: ?Sized> {
     timestamps: HashMap<SeriesId, i64>,
     durable_end: usize,
     written_end: usize,
+    synced: bool,
     poisoned: bool,
 }
 
@@ -64,6 +65,7 @@ impl<'a, B: crate::AppendIo + ?Sized> WalAppender<'a, B> {
             timestamps: scan_timestamps(&bytes)?,
             durable_end: bytes.len(),
             written_end: bytes.len(),
+            synced: false,
             poisoned: false,
         })
     }
@@ -110,8 +112,14 @@ impl<'a, B: crate::AppendIo + ?Sized> WalAppender<'a, B> {
         self.written_end
     }
 
-    /// Returns the end of the last successfully synced batch or the verified opening length.
-    pub fn durable_end(&self) -> usize {
+    /// Returns the end of the last successful sync in this session.
+    ///
+    /// Opening validates readable bytes without confirming durability.
+    pub fn confirmed_durable_end(&self) -> Option<usize> {
+        self.synced.then_some(self.durable_end)
+    }
+
+    pub(crate) fn durable_end(&self) -> usize {
         self.durable_end
     }
 
@@ -147,6 +155,7 @@ impl<'a, B: crate::AppendIo + ?Sized> WalAppender<'a, B> {
             .sync()
             .map_err(|error| AppendError::Io(error.kind()))?;
         self.durable_end = next_end;
+        self.synced = true;
         self.poisoned = false;
         Ok(())
     }
@@ -213,7 +222,8 @@ mod tests {
             wal.persist(&batch),
             Err(AppendError::Io(io::ErrorKind::BrokenPipe))
         );
-        assert_eq!((wal.written_end(), wal.durable_end()), (42, 16));
+        assert_eq!(wal.written_end(), 42);
+        assert_eq!(wal.confirmed_durable_end(), None);
         assert_eq!(wal.persist(&batch), Err(AppendError::Poisoned));
     }
 }
