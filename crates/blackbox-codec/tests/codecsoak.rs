@@ -106,3 +106,45 @@ fn encode(block: &Block) -> (Stream, Stream) {
         },
     )
 }
+
+/// Collect items until the logical end or the first error. Giving up after
+/// `limit` calls keeps a damaged stream from stalling the test.
+fn drain<T, E>(
+    mut next: impl FnMut() -> Result<Option<T>, E>,
+    limit: usize,
+) -> Result<(Vec<T>, Option<E>), String> {
+    let mut items = Vec::new();
+    for _ in 0..limit {
+        match next() {
+            Ok(Some(item)) => items.push(item),
+            Ok(None) => return Ok((items, None)),
+            Err(error) => return Ok((items, Some(error))),
+        }
+    }
+    Err(format!(
+        "no terminal state after {limit} calls and {} items",
+        items.len()
+    ))
+}
+
+/// Decode timestamps. The error is `Some(true)` for a truncated record.
+fn decode_timestamps(bytes: &[u8], valid_bits: usize) -> Result<(Vec<i64>, Option<bool>), String> {
+    let mut decoder =
+        DeltaDecoder::new(bytes, valid_bits).map_err(|error| format!("bounds: {error:?}"))?;
+    let (items, error) = drain(|| decoder.next_timestamp(), valid_bits + 2)?;
+    Ok((
+        items,
+        error.map(|error| matches!(error, UndeltaError::Read(_))),
+    ))
+}
+
+/// Decode binary64 bits. The error is `Some(true)` for a truncated record.
+fn decode_values(bytes: &[u8], valid_bits: usize) -> Result<(Vec<u64>, Option<bool>), String> {
+    let mut decoder =
+        XorDecoder::new(bytes, valid_bits).map_err(|error| format!("bounds: {error:?}"))?;
+    let (items, error) = drain(|| decoder.next_bits(), valid_bits + 2)?;
+    Ok((
+        items,
+        error.map(|error| matches!(error, UnwindowError::Read(_))),
+    ))
+}
