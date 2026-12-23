@@ -46,7 +46,8 @@ fn check_timestamp(
 pub struct WalAppender<'a, B: ?Sized> {
     backend: &'a mut B,
     timestamps: HashMap<SeriesId, i64>,
-    end: usize,
+    durable_end: usize,
+    written_end: usize,
     poisoned: bool,
 }
 
@@ -61,7 +62,8 @@ impl<'a, B: crate::AppendIo + ?Sized> WalAppender<'a, B> {
         Ok(Self {
             backend,
             timestamps: scan_timestamps(&bytes)?,
-            end: bytes.len(),
+            durable_end: bytes.len(),
+            written_end: bytes.len(),
             poisoned: false,
         })
     }
@@ -103,15 +105,21 @@ impl<'a, B: crate::AppendIo + ?Sized> WalAppender<'a, B> {
         Ok(bytes)
     }
 
-    pub(crate) fn durable_end(&self) -> usize {
-        self.end
+    /// Returns the end of the last complete written frame or the verified opening length.
+    pub fn written_end(&self) -> usize {
+        self.written_end
+    }
+
+    /// Returns the end of the last successfully synced batch or the verified opening length.
+    pub fn durable_end(&self) -> usize {
+        self.durable_end
     }
 
     fn batch_end(&self, batch: &[u8]) -> Result<usize, AppendError> {
         if self.poisoned {
             return Err(AppendError::Poisoned);
         }
-        Self::checked_end(self.end, batch.len())
+        Self::checked_end(self.durable_end, batch.len())
     }
 
     fn checked_end(end: usize, len: usize) -> Result<usize, AppendError> {
@@ -126,11 +134,29 @@ impl<'a, B: crate::AppendIo + ?Sized> WalAppender<'a, B> {
         let next_end = self.batch_end(bytes)?;
         self.poisoned = true;
         let mut remaining = bytes;
+        if let Err(error) = self.write_batch(&mut remaining) {
+            let mut written = &bytes[..bytes.len() - remaining.len()];
+            while let Ok((_, _, consumed)) = decode_sample(written, self.written_end as u64) {
+                self.written_end += consumed;
+                written = &written[consumed..];
+            }
+            return Err(error);
+        }
+        self.written_end = next_end;
+        self.backend
+            .sync()
+            .map_err(|error| AppendError::Io(error.kind()))?;
+        self.durable_end = next_end;
+        self.poisoned = false;
+        Ok(())
+    }
+
+    fn write_batch(&mut self, remaining: &mut &[u8]) -> Result<(), AppendError> {
         while !remaining.is_empty() {
             match self.backend.write_at_end(remaining) {
                 Ok(0) => return Err(AppendError::Io(io::ErrorKind::WriteZero)),
                 Ok(written) => {
-                    remaining = remaining
+                    *remaining = remaining
                         .get(written..)
                         .ok_or(AppendError::Io(io::ErrorKind::InvalidData))?;
                 }
@@ -138,11 +164,6 @@ impl<'a, B: crate::AppendIo + ?Sized> WalAppender<'a, B> {
                 Err(error) => return Err(AppendError::Io(error.kind())),
             }
         }
-        self.backend
-            .sync()
-            .map_err(|error| AppendError::Io(error.kind()))?;
-        self.end = next_end;
-        self.poisoned = false;
         Ok(())
     }
 }
