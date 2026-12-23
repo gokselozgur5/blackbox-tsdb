@@ -73,10 +73,15 @@ impl<'a> SliceBitReader<'a> {
     pub fn position(&self) -> usize {
         self.position
     }
-}
 
-impl<'a> BitReader<'a> for SliceBitReader<'a> {
-    fn read_bits(&mut self, bit_len: u8) -> Result<u64, StorageError> {
+    /// Return the next field without advancing the position.
+    ///
+    /// Bits are returned in the low bits, most significant bit first within
+    /// the field. A zero-width peek returns zero, including at the logical end.
+    ///
+    /// # Errors
+    /// Returns a bounds violation if `bit_len` exceeds 64 or the remaining bits.
+    pub fn peek_bits(&self, bit_len: u8) -> Result<u64, StorageError> {
         let len = usize::from(bit_len);
         if len > 64 || len > self.remaining_bits() {
             return Err(StorageError::BoundsViolation {
@@ -89,7 +94,14 @@ impl<'a> BitReader<'a> for SliceBitReader<'a> {
         for bit in self.position..end {
             value = (value << 1) | u64::from((self.bytes[bit / 8] >> (7 - bit % 8)) & 1);
         }
-        self.position = end;
+        Ok(value)
+    }
+}
+
+impl<'a> BitReader<'a> for SliceBitReader<'a> {
+    fn read_bits(&mut self, bit_len: u8) -> Result<u64, StorageError> {
+        let value = self.peek_bits(bit_len)?;
+        self.position += usize::from(bit_len);
         Ok(value)
     }
 }
