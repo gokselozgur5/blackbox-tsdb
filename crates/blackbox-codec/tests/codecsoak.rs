@@ -148,3 +148,15 @@ fn decode_values(bytes: &[u8], valid_bits: usize) -> Result<(Vec<u64>, Option<bo
         error.map(|error| matches!(error, UnwindowError::Read(_))),
     ))
 }
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// Describe a failing entry so that it can be replayed from its block index.
+fn replay(index: u64, label: &str, bytes: &[u8], valid_bits: usize, reason: String) -> String {
+    format!(
+        "replay block {index}, {label} stream, {valid_bits} valid bits, bytes {}: {reason}",
+        hex(bytes)
+    )
+}
