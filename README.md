@@ -4,6 +4,8 @@ Crash-safe embedded time-series storage engine specification for high-rate robot
 
 > **Status:** Pre-implementation architecture specification. All workspace crates listed below define the planned storage engine boundary starting with `v0.1.0`.
 
+[Open the hosted replay demo](https://gokselozgur.com/blackbox-tsdb-replay/)
+
 ## Specification Documents
 
 | Document | Scope |
