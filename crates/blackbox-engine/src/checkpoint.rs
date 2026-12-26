@@ -2,9 +2,9 @@
 
 use crate::{
     head::RestoreError,
+    rewrite::{read_samples, Samples},
     seal::{seal, FileSeal, SealError},
 };
-use blackbox_segment::footer::SegmentView;
 use blackbox_wal::{
     crc32c, decode_record, AppendError, AppendIo, MarkKind, Sample, SealMark, SeriesId,
     WalAppender, WalRecord, WAL_HEADER_LEN,
@@ -115,7 +115,8 @@ impl Log {
         mut covered: Records,
     ) -> (usize, Records) {
         let key = (mark.image_len(), mark.image_crc());
-        let held = held.get(&key).copied().unwrap_or(0);
+        let count = |series: &Samples| series.values().map(Vec::len).sum();
+        let held = held.get(&key).map_or(0, count);
         while covered.len() < held && end > 0 {
             end -= 1;
             let (earlier, records) = self.committed.remove(end);
@@ -186,20 +187,16 @@ impl Log {
     }
 }
 
-/// The samples in a segment image, or none if it cannot be read.
-fn sample_count(image: &[u8]) -> usize {
-    SegmentView::open(image).map_or(0, |view| {
-        let entries = view.directory().entries().iter();
-        entries.map(|entry| entry.sample_count as usize).sum()
-    })
-}
-
 /// The samples of each supplied image by its length and checksum.
-type HeldSamples = HashMap<(u64, u32), usize>;
+type HeldSamples = HashMap<(u64, u32), Samples>;
 
 /// Reads every image once, so that a seal finds its image without hashing.
+/// An image that cannot be read holds no samples.
 fn held_samples(images: &[Vec<u8>]) -> HeldSamples {
-    let entry = |image: &Vec<u8>| ((image.len() as u64, crc32c(image)), sample_count(image));
+    let entry = |image: &Vec<u8>| {
+        let samples = read_samples(image).unwrap_or_default();
+        ((image.len() as u64, crc32c(image)), samples)
+    };
     images.iter().map(entry).collect()
 }
 
@@ -304,7 +301,10 @@ mod tests {
     fn held_samples_are_found_by_image_length_and_checksum() {
         let images = [image_of(1), image_of(2), b"unreadable".to_vec()];
         let held = held_samples(&images);
-        let count = |image: &Vec<u8>| held.get(&(image.len() as u64, crc32c(image))).copied();
+        let count = |image: &Vec<u8>| {
+            let samples = held.get(&(image.len() as u64, crc32c(image)));
+            samples.map(|series| series.values().map(Vec::len).sum())
+        };
         let counts = images.each_ref().map(count);
         assert_eq!(counts, [Some(1), Some(2), Some(0)]);
     }
