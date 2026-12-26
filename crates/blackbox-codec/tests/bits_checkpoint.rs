@@ -1,6 +1,6 @@
 use blackbox_codec::{BitReader, CheckpointError, SliceBitReader};
 
-const BLOCK: [u8; 4] = [0b1011_0110, 0b0101_1100, 0b1110_0010, 0b0110_1001];
+static BLOCK: [u8; 4] = [0b1011_0110, 0b0101_1100, 0b1110_0010, 0b0110_1001];
 
 fn suffix(reader: &mut SliceBitReader<'_>) -> [u64; 3] {
     [3, 11, 7].map(|width| reader.read_bits(width).unwrap())
