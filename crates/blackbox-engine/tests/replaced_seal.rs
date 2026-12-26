@@ -258,3 +258,57 @@ fn two_committed_seals_of_one_image_are_both_read() {
     let read = recover(&store, &["g1.seg", "b/g1.seg"]);
     assert_eq!(read, Ok(vec![100, 100]));
 }
+
+/// Appends `sample`, if any, and seals the image of `times` into `name`.
+/// The write of the committed mark fails when `fails` is set.
+fn seal_into(
+    store: &Store,
+    engine: &Engine,
+    name: &str,
+    sample: Option<i64>,
+    times: &[i64],
+    fails: bool,
+) {
+    let mut log = RecordingIo::new(store.wal());
+    if fails {
+        // The committed mark is call 5 after a new sample and call 3 without one.
+        let kind = io::ErrorKind::Other;
+        log.inject(
+            if sample.is_some() { 5 } else { 3 },
+            InjectedFault::Fail { kind },
+        );
+    }
+    let mut wal = WalAppender::open(&mut log).unwrap();
+    if let Some(t_ns) = sample {
+        let sample = Sample { t_ns, value: 1.0 };
+        engine.append(&mut wal, ONE, sample).unwrap();
+    }
+    let result = engine.seal_file_checkpointed(&mut wal, &store.file(name), image_of(times));
+    let unresolved = matches!(result, Err(EngineError::Checkpoint(_)));
+    assert!(
+        if fails { unresolved } else { result.is_ok() },
+        "{result:?}"
+    );
+}
+
+/// Commits one sample at 100 as `a/g1.seg`, then reopens the engine.
+fn reopened_after_commit(name: &str) -> (Store, Engine) {
+    let store = Store::new(name);
+    for dir in ["a", "b", "c"] {
+        fs::create_dir(store.file(dir)).unwrap();
+    }
+    let engine = Engine::new(Head::new(2, 8));
+    seal_into(&store, &engine, "a/g1.seg", Some(100), &[100], false);
+    let bytes = fs::read(store.file("log.wal")).unwrap();
+    let engine = Engine::reopen(Head::new(2, 8), vec![image()], &bytes).unwrap();
+    (store, engine)
+}
+
+#[test]
+fn a_committed_seal_under_another_name_does_not_cover_an_unresolved_file() {
+    let (store, engine) = reopened_after_commit("another-name");
+    seal_into(&store, &engine, "g2.seg", Some(100), &[100], true);
+    seal_into(&store, &engine, "g3.seg", None, &[100], false);
+    let read = recover(&store, &["a/g1.seg", "g2.seg", "g3.seg"]);
+    assert_eq!(read, replaced(&store, "g2.seg"));
+}
