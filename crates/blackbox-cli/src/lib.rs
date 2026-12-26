@@ -10,6 +10,7 @@ mod server;
 mod staging;
 mod store;
 mod sync;
+mod traceview;
 mod walview;
 
 pub use frame::{decode_payload, encode_frame, IngestSample, SAMPLE_FRAME_LEN, SAMPLE_PAYLOAD_LEN};
@@ -21,4 +22,5 @@ pub use server::{serve_client, IngestConfig, IngestServer, StagingLimit};
 pub use staging::{ClientStaging, StagingBudget};
 pub use store::IngestStore;
 pub use sync::SyncGate;
+pub use traceview::trace_points;
 pub use walview::{inspect_wal, inspect_wal_json, InspectError};
