@@ -1,6 +1,27 @@
 use blackbox_cli::{IngestSample, IngestStore};
-use blackbox_wal::{SeriesId, WalFrame, WalHeader};
+use blackbox_wal::{AppendIo, RepairIo, SealMark, SeriesId, WalAppender, WalFrame, WalHeader};
 use std::{fs, io};
+
+struct Memory(Vec<u8>);
+
+impl RepairIo for Memory {
+    fn read_snapshot(&mut self) -> io::Result<Vec<u8>> {
+        Ok(self.0.clone())
+    }
+    fn truncate(&mut self, _: u64) -> io::Result<()> {
+        unreachable!()
+    }
+    fn sync(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl AppendIo for Memory {
+    fn write_at_end(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+}
 
 fn one_sample_log() -> Vec<u8> {
     let header = WalHeader {
@@ -36,4 +57,21 @@ fn opens_a_log_without_seal_marks() {
     assert_eq!(accepted.len(), 1);
     assert_eq!(accepted[0].series, SeriesId(1));
     assert_eq!(accepted[0].sample.t_ns, 100);
+}
+
+#[test]
+fn refuses_seal_marks_by_name_and_keeps_the_log() {
+    let mut log = Memory(one_sample_log());
+    assert_eq!(log.0.len(), 42);
+    let begin = SealMark::begin(4, 0xdeadbeef, b"g1.seg").unwrap();
+    let mut wal = WalAppender::open(&mut log).unwrap();
+    wal.append_mark(&begin).unwrap();
+    wal.append_mark(&begin.committed()).unwrap();
+    let (opened, after) = open_log("sealed", &log.0);
+    assert_eq!(after, log.0);
+    let error = opened.unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    let message = error.to_string();
+    assert!(message.contains("seal mark"), "{message}");
+    assert!(message.contains("offset 42"), "{message}");
 }
