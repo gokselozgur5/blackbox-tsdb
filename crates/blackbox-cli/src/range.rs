@@ -173,8 +173,8 @@ pub(crate) fn is_gone(path: &Path, error: &io::Error) -> bool {
     error.kind() == io::ErrorKind::NotFound && fs::symlink_metadata(path).is_err()
 }
 
-/// Lists the segments of `dir`, sorted by path, each with its file identity.
-fn list_segments(dir: &Path) -> Result<Vec<(PathBuf, Identity)>, RangeError> {
+/// Lists the segments of `dir` once, sorted by path, each with its file identity.
+fn list_once(dir: &Path) -> Result<Vec<(PathBuf, Identity)>, RangeError> {
     'list: loop {
         let mut listed = Vec::new();
         for entry in fs::read_dir(dir).map_err(RangeError::Io)? {
@@ -194,18 +194,40 @@ fn list_segments(dir: &Path) -> Result<Vec<(PathBuf, Identity)>, RangeError> {
     }
 }
 
+/// Returns true if every entry of `first` is in `second` with an equal identity.
+/// Both are sorted by path. Names that are only in `second` are allowed.
+fn holds_all(first: &[(PathBuf, Identity)], second: &[(PathBuf, Identity)]) -> bool {
+    let mut rest = second.iter();
+    first
+        .iter()
+        .all(|entry| rest.find(|(name, _)| *name >= entry.0) == Some(entry))
+}
+
 /// Reads every segment of `dir`, sorted by path.
 ///
 /// A published segment does not change, so an image in `known`, which is sorted
 /// by path, is taken over only if the path still names the same file.
 /// The directory is listed again if a listed file is removed or replaced before
 /// it is read.
-fn load_segments(dir: &Path, mut known: Vec<Segment>) -> Result<Vec<Segment>, RangeError> {
+///
+/// One listing can hold a new file under a reused name and miss the segment that
+/// was merged under another name, so a listing is used only if it keeps every
+/// entry of the one before it, which for the first pass is `listed`. New names
+/// alone cause no new round. A segment that is published, merged and removed
+/// between or during two listings is in neither of them and is not detected.
+fn load_segments(
+    dir: &Path,
+    mut known: Vec<Segment>,
+    listed: &mut Vec<(PathBuf, Identity)>,
+) -> Result<Vec<Segment>, RangeError> {
     loop {
-        let listed = list_segments(dir)?;
+        let first = std::mem::replace(listed, list_once(dir)?);
+        if !holds_all(&first, listed) {
+            continue;
+        }
         let mut fresh = Vec::new();
         let mut changed = false;
-        for (path, identity) in &listed {
+        for (path, identity) in listed.iter() {
             if let Ok(index) = known.binary_search_by(|(name, ..)| name.cmp(path)) {
                 if *identity == known[index].2 {
                     continue;
@@ -265,9 +287,11 @@ fn has_mark_after(log: &[u8], mut offset: usize) -> bool {
 fn load_store(dir: &Path) -> Result<(Vec<Segment>, Option<Vec<u8>>), RangeError> {
     let path = dir.join("ingest.wal");
     let mut segments = Vec::new();
+    // Taken before the log is read, so that a pass lists the directory only once.
+    let mut listed = list_once(dir)?;
     loop {
         let log = read_log(&path)?;
-        segments = load_segments(dir, segments)?;
+        segments = load_segments(dir, segments, &mut listed)?;
         let Some(later) = read_log(&path)? else {
             return Ok((segments, log));
         };
@@ -384,6 +408,31 @@ pub fn stream_range(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn listing(entries: &[(&str, u64)]) -> Vec<(PathBuf, Identity)> {
+        let entry = |&(name, len): &(&str, u64)| {
+            let identity = Identity {
+                len,
+                modified: None,
+                #[cfg(unix)]
+                node: (1, 1),
+            };
+            (PathBuf::from(name), identity)
+        };
+        entries.iter().map(entry).collect()
+    }
+
+    #[test]
+    fn a_listing_stands_only_if_no_listed_segment_changed() {
+        let first = listing(&[("a", 1), ("b", 1)]);
+        let stands = |second| holds_all(&first, &listing(second));
+        assert!(stands(&[("a", 1), ("b", 1), ("c", 1)]));
+        assert!(!stands(&[("c", 1)]));
+        assert!(!stands(&[("a", 1), ("b", 2), ("c", 1)]));
+        assert!(stands(&[("0", 1), ("a", 1), ("aa", 1), ("b", 1)]));
+        assert!(!stands(&[("a", 1)]));
+        assert!(!stands(&[]));
+    }
 
     #[test]
     fn a_record_that_is_still_being_written_is_left_out() {
