@@ -53,7 +53,8 @@ impl Engine {
     ///
     /// Images equal to the image of a retried seal are refused with
     /// `ReplacedImage` when there are more of them than this log committed.
-    /// Images from an earlier log are not counted.
+    /// An image sealed under an earlier log counts as supplied, but its seal
+    /// does not count as committed, so a complete set can be refused.
     pub fn reopen(head: Head, sealed: Vec<Vec<u8>>, wal: &[u8]) -> Result<Self, RestoreError> {
         let head = head.restored(&sealed)?.replayed(wal)?;
         checkpoint::scan(wal)?
