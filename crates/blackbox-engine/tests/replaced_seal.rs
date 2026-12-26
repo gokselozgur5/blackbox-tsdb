@@ -159,7 +159,8 @@ fn reopen_does_not_read_a_segment_published_under_two_names_twice() {
     let engine = interrupted(&store);
     retry(&store, &engine, "g2.seg");
     let read = reopen(&store, 2);
-    assert!(matches!(read, Err(RestoreError::Checkpoint(_))), "{read:?}");
+    let refused = CheckpointError::ReplacedImage { index: 1 };
+    assert_eq!(read, Err(RestoreError::Checkpoint(refused)));
     assert_eq!(reopen(&store, 1), Ok(vec![100]));
 }
 
@@ -278,6 +279,7 @@ fn two_committed_seals_of_one_image_are_both_read() {
     }
     let read = recover(&store, &["g1.seg", "b/g1.seg"]);
     assert_eq!(read, Ok(vec![100, 100]));
+    assert_eq!(reopen(&store, 2), Ok(vec![100, 100]));
 }
 
 /// Appends `sample`, if any, and seals the image of `times` into `name`.
