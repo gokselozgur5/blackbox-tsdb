@@ -204,6 +204,26 @@ fn resumes(engine: &Engine, disk: &mut Disk, kept: &[Entry]) -> bool {
     })
 }
 
+// Each recovered series must refuse a timestamp older than its last one.
+fn refuses_older(engine: &Engine, kept: &[Entry]) -> bool {
+    // An empty WAL leaves only the engine's own frontier to refuse.
+    let mut empty = Disk::new();
+    let Ok(mut wal) = WalAppender::open(&mut empty) else {
+        return false;
+    };
+    (1..=3).all(|series| {
+        let last = kept.iter().rev().find(|entry| entry.0 == series);
+        last.is_none_or(|&(_, prev_ns, bits)| {
+            let value = f64::from_bits(bits);
+            let t_ns = prev_ns - 1;
+            let sample = Sample { t_ns, value };
+            let result = engine.append(&mut wal, SeriesId(series), sample);
+            let error = format!("{result:?}");
+            error.contains("OutOfOrderTimestamp") && error.contains(&format!("prev_ns: {prev_ns},"))
+        })
+    })
+}
+
 // Crashes and restarts once. Returns whether the interrupted sample survived.
 fn check(seed: u64, plan: &Plan) -> bool {
     let mut io = RecordingIo::new(Disk::new());
@@ -221,10 +241,11 @@ fn check(seed: u64, plan: &Plan) -> bool {
     let kept = if present { &with_interrupted } else { &oracle };
     let restarted = reopen(&disk);
     let rebuilt = restarted.as_ref().is_some_and(|e| visible(e, kept));
+    let refused = restarted.as_ref().is_some_and(|e| refuses_older(e, kept));
     let resumed = restarted.is_some_and(|e| resumes(&e, &mut disk, kept));
     assert!(
-        live && replayed && rebuilt && resumed && recovered.as_ref() == Some(kept),
-        "seed {seed:#x}\n{plan:?}\nacknowledged {oracle:?}\nrecovered {recovered:?}\nrebuilt {rebuilt}\nresumed {resumed}\n{calls:#?}"
+        live && replayed && rebuilt && refused && resumed && recovered.as_ref() == Some(kept),
+        "seed {seed:#x}\n{plan:?}\nacknowledged {oracle:?}\nrecovered {recovered:?}\nrebuilt {rebuilt}\nrefused {refused}\nresumed {resumed}\n{calls:#?}"
     );
     present
 }
