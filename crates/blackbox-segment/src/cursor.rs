@@ -2,9 +2,10 @@
 
 use crate::{
     blocks::{
-        decode_block, read_sample, read_timestamp, sample_decoders, timestamp_decoder, Sample,
+        read_sample, read_timestamp, sample_decoders, timestamp_decoder, BlockError, Sample,
         SeriesId,
     },
+    directory::DirectoryEntry,
     footer::{block_bytes, validate_entry, SegmentError},
     prune::PruneError,
     views::IndexedSegmentView,
@@ -52,7 +53,8 @@ impl IndexedSegmentView<'_> {
 
     /// Yield the items of [`Self::scan_series`] in exactly the reverse order.
     ///
-    /// Overlapping blocks are not merged by time. A bad block yields one error before scanning continues.
+    /// Overlapping blocks are not merged by time. At most one block is held
+    /// decoded, and a bad block yields one error before scanning continues.
     pub fn scan_series_reverse(
         &self,
         series_id: SeriesId,
@@ -64,21 +66,43 @@ impl IndexedSegmentView<'_> {
         }
         let selected: Vec<_> = self.directory.select(series_id, start_ns, end_ns).collect();
         Ok(selected.into_iter().rev().flat_map(move |entry| {
-            let bytes = block_bytes(self.image, entry);
-            let decoded = validate_entry(entry, bytes).and_then(|_| {
-                decode_block(bytes).map_err(|error| SegmentError::Block {
-                    offset: entry.offset,
-                    error,
-                })
-            });
-            let (mut samples, error) = match decoded {
-                Ok(block) => (block.samples, None),
+            let (samples, error) = match self.decode_range(entry, start_ns, end_ns) {
+                Ok(samples) => (samples, None),
                 Err(error) => (Vec::new(), Some(error)),
             };
-            samples.retain(|sample| (start_ns..=end_ns).contains(&sample.t_ns));
             let samples = samples.into_iter().rev().map(Ok);
             error.into_iter().map(Err).chain(samples)
         }))
+    }
+
+    /// Validate one block and decode its samples inside the inclusive range.
+    fn decode_range(
+        &self,
+        entry: &DirectoryEntry,
+        start_ns: i64,
+        end_ns: i64,
+    ) -> Result<Vec<Sample>, SegmentError> {
+        let bytes = block_bytes(self.image, entry);
+        let (header, _) = validate_entry(entry, bytes)?;
+        let block_error = |error| SegmentError::Block {
+            offset: entry.offset,
+            error,
+        };
+        let (mut times, mut values) = sample_decoders(header, bytes).map_err(block_error)?;
+        let mut samples = Vec::new();
+        samples
+            .try_reserve_exact(entry.sample_count as usize)
+            .map_err(|_| block_error(BlockError::AllocationFailed))?;
+        for _ in 0..entry.sample_count {
+            let sample = read_sample(&mut times, &mut values).map_err(block_error)?;
+            if sample.t_ns > end_ns {
+                break;
+            }
+            if sample.t_ns >= start_ns {
+                samples.push(sample);
+            }
+        }
+        Ok(samples)
     }
 
     /// Yield matching timestamps in directory order, preserving duplicates.
