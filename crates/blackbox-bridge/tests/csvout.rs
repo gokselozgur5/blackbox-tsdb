@@ -96,3 +96,17 @@ fn mixed_replay_reimports_exact_timestamps_series_and_values() {
     let second_at_tie = csv.find("imu.ay,1700000000000000000,2.5\n").unwrap();
     assert!(first_at_tie < second_at_tie);
 }
+
+#[test]
+fn signed_zero_quoted_delimiters_and_exceptional_values_round_trip() {
+    let csv = round_trip(&[
+        (FIRST, 1, (-0.0f64).to_bits()),
+        (FIRST, 2, 0.0f64.to_bits()),
+        (SECOND, 3, f64::INFINITY.to_bits()),
+        (FIRST, 4, f64::NEG_INFINITY.to_bits()),
+        (SECOND, 5, 0x7ff8_0000_0000_0042),
+        (FIRST, 6, 0xfff0_0000_0000_0001),
+        (SECOND, 7, f64::MAX.to_bits()),
+    ]);
+    assert!(csv.contains("\"imu,\"\"ax\"\"\r\nraw\",1,-0\n"));
+}
