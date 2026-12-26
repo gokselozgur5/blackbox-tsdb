@@ -80,3 +80,14 @@ fn failed_barrier_reaches_the_ticket_and_stays_failed() {
     }
     assert_eq!(disk.syncs, 1);
 }
+
+#[test]
+fn barrier_reports_a_batch_that_already_failed_in_poll() {
+    let mut disk = disk(1);
+    let mut group = open(&mut disk);
+    let ticket = group.enqueue(0, SERIES, sample(1)).unwrap();
+    assert_eq!(group.poll(10), Err(sync_failure()));
+    assert_eq!(group.flush(), Ok(false));
+    assert_eq!(group.barrier(), Err(sync_failure()));
+    assert_eq!(ticket.outcome(), Some(&Err(sync_failure())));
+}
