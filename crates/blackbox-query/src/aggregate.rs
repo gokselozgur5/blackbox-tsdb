@@ -142,6 +142,37 @@ fn step(open: &mut Option<WindowAggregate>, window: Window, value: f64) -> Optio
     }
 }
 
+/// Aggregation over a column that arrives in pages.
+///
+/// The window still open at the end of a page is carried into the next one.
+/// A clone of this value is the saved continuation.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PartialAggregate {
+    width: i64,
+    open: Option<WindowAggregate>,
+}
+
+impl PartialAggregate {
+    /// Start a paged aggregation with the given window width.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AggregateError::Window`] when the width is not positive.
+    pub fn new(width: i64) -> Result<Self, AggregateError> {
+        if width <= 0 {
+            return Err(WindowError::NonPositiveWidth { width }.into());
+        }
+        Ok(Self { width, open: None })
+    }
+
+    /// Emit the open window at end of input.
+    ///
+    /// The window is removed from this value, so a second call returns `None`.
+    pub fn finish(&mut self) -> Option<WindowAggregate> {
+        self.open.take()
+    }
+}
+
 /// Combine partial rows produced by [`aggregate`] over pieces of one column.
 ///
 /// Rows for the same window become one row, ordered by window. An empty
