@@ -72,3 +72,28 @@ fn forward_scan_merges_a_nested_block() {
     let actual = scan(&[&[100, 200], &[150, 160]], false);
     assert_eq!(actual, [(100, 0.0), (150, 1.0), (160, 1.0), (200, 0.0)]);
 }
+
+#[test]
+fn reverse_scan_is_the_exact_reverse_of_the_forward_scan() {
+    let cases: [&[&[i64]]; 6] = [
+        &[&[100, 200], &[150, 160]],
+        &[&[100, 150], &[150, 160]],
+        &[&[100, 150], &[120, 150], &[130, 150]],
+        &[&[0, 10], &[5, 15], &[12, 20], &[20, 20]],
+        &[&[0, 90], &[10, 20], &[15, 40], &[30, 50], &[90, 95]],
+        &[&[1, 2], &[3, 4], &[5, 6]],
+    ];
+    for blocks in cases {
+        let forward = scan(blocks, false);
+        assert!(forward.is_sorted_by_key(|&(t_ns, value)| (t_ns, value as u64)));
+        let mut expected = forward;
+        expected.reverse();
+        assert_eq!(scan(blocks, true), expected, "{blocks:?}");
+    }
+}
+
+#[test]
+fn repeated_timestamps_across_blocks_are_kept() {
+    let actual = scan(&[&[100, 150], &[150, 160]], false);
+    assert_eq!(actual, [(100, 0.0), (150, 0.0), (150, 1.0), (160, 1.0)]);
+}
