@@ -205,3 +205,28 @@ fn nested_bit_lengths_are_rejected_with_a_fresh_block_checksum() {
         }
     }
 }
+
+#[test]
+fn seeded_wide_extent_values_are_rejected_after_resealing() {
+    let control = image();
+    let index = control.len() - FOOTER - 2 * ENTRY_LEN;
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut random = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    for case in 0..2048 {
+        let pick = random() as usize;
+        let at = index + [24, 28][pick % 2] + ENTRY_LEN * (pick / 2 % 2);
+        let value = random() as u32;
+        let mut bytes = control.clone();
+        bytes[at..][..4].copy_from_slice(&value.to_le_bytes());
+        if bytes == control {
+            continue;
+        }
+        reseal_footer(&mut bytes);
+        assert_rejected(&format!("case {case}: byte {at} = {value}"), &bytes);
+    }
+}
