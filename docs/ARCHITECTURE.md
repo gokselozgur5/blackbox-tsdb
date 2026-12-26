@@ -41,6 +41,7 @@ flowchart TD
 | --- | --- | --- |
 | `.wal` Header | `16 B` | `magic: *b"BWAL" (0..4)`, `version: u16 (4..6)`, `flags: u16 (6..8)`, `created_ns: i64 (8..16)` |
 | `.wal` Frame | `18+N B` | `crc32c: u32 (0..4 over 4..18+N)`, `len: u16 (4..6)`, `series_id: u32 (6..10)`, `t_ns: i64 (10..18)`, `payload (18..18+N)` |
+| `.wal` Seal Mark | `38..256 B` | A frame with `series_id` 0, `t_ns` 0 and a payload that is never 8 bytes: `magic: *b"SEAL" (0..4)`, `kind: u8` (1 begin, 2 committed, 3 aborted), 3 zero bytes, `image_len: u64 (8..16)`, `image_crc32c: u32 (16..20)`, then for begin only the destination file name (1..218 B UTF-8) |
 | `.seg` Header | `32 B` | `magic: *b"BSEG" (0..4)`, `ver: u16`, `flags: u16`, `min_t_ns: i64`, `max_t_ns: i64`, `blocks: u32`, `hdr_crc32c: u32` |
 | `.seg` Block | `16+M B` | `block_crc32c: u32 (0..4)`, `series_id: u32 (4..8)`, `samples: u32 (8..12)`, `bit_len: u32 (12..16)`, `bitstream (16..16+M)` |
 | `.seg` Index & Footer | `32*K+16 B` | `K` entries of `(series_id, count, min_t_ns, max_t_ns, offset, len)` followed by `(index_offset: u64, idx_crc32c: u32, *b"GESB")` |
