@@ -52,9 +52,17 @@ fn a_recovered_segment_expires_with_its_file() {
     };
     engine.append(&mut wal, SeriesId(1), sample).unwrap();
     engine.seal_file(&old, image(1)).unwrap();
+    let kept = root.join("kept.seg");
+    let later = Sample {
+        t_ns: 100,
+        ..sample
+    };
+    engine.append(&mut wal, SeriesId(1), later).unwrap();
+    engine.seal_file(&kept, image(100)).unwrap();
     drop(engine);
 
-    let sealed = vec![(old.clone(), fs::read(&old).unwrap())];
+    let read = |path: &std::path::PathBuf| (path.clone(), fs::read(path).unwrap());
+    let sealed = vec![read(&old), read(&kept)];
     let engine = Engine::recover(Head::new(1, 4), sealed, &mut open("second.wal")).unwrap();
     let policy = RetentionPolicy {
         max_age_ns: Some(10),
@@ -62,8 +70,9 @@ fn a_recovered_segment_expires_with_its_file() {
     };
     assert_eq!(engine.expire(policy, 100).unwrap(), 1);
     let snapshot = engine.snapshot().unwrap();
-    assert!(snapshot.scan(SeriesId(1), 0, 100).unwrap().is_empty());
+    assert_eq!(snapshot.scan(SeriesId(1), 0, 100).unwrap(), [later]);
     engine.retry_retired().unwrap();
     assert!(!old.exists());
+    assert!(kept.exists());
     fs::remove_dir_all(root).unwrap();
 }
