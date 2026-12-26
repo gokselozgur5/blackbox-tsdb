@@ -5,6 +5,7 @@ use blackbox_segment::{
     directory::{DirectoryEntry, DirectoryError, ENTRY_LEN},
     views::{IndexedSegmentView, SegmentError, SegmentView},
 };
+use std::panic::{catch_unwind, AssertUnwindSafe};
 
 fn checksum(bytes: &[u8]) -> u32 {
     !bytes.iter().fold(u32::MAX, |crc, &byte| {
@@ -64,6 +65,8 @@ fn unmodified_control_image_opens_and_scans() {
 }
 
 const FOOTER: usize = 16;
+/// Far above what a two-block image needs, far below a length-driven reservation.
+const ALLOCATION_LIMIT: u64 = 4096;
 
 /// Recompute the directory CRC for whatever range the footer now names.
 fn reseal_footer(bytes: &mut [u8]) {
@@ -78,15 +81,27 @@ fn reseal_footer(bytes: &mut [u8]) {
     }
 }
 
+/// Run one open or scan and bound what it holds on the heap at any time.
+fn bounded<T>(input: &str, run: impl FnOnce() -> T) -> T {
+    let mut outcome = None;
+    let caught = AssertUnwindSafe(|| outcome = Some(run()));
+    let mut panicked = false;
+    let used = allocation_counter::measure(|| panicked = catch_unwind(caught).is_err());
+    assert!(!panicked, "first failing input: {input}: panicked");
+    assert!(
+        used.bytes_max <= ALLOCATION_LIMIT,
+        "first failing input: {input}: held {} bytes",
+        used.bytes_max
+    );
+    outcome.unwrap()
+}
+
 /// Require both views to reject the image for a reason other than a checksum.
 fn assert_rejected(input: &str, bytes: &[u8]) {
-    let outcome = std::panic::catch_unwind(|| {
+    let (full, indexed) = bounded(input, || {
         let full = SegmentView::open(bytes).map(drop);
         (full, IndexedSegmentView::open(bytes).map(drop))
     });
-    let Ok((full, indexed)) = outcome else {
-        panic!("first failing input: {input}: panicked");
-    };
     for result in [full, indexed] {
         assert!(
             matches!(&result, Err(error) if !matches!(error,
@@ -150,7 +165,7 @@ fn extents(bytes: &[u8]) -> Vec<(usize, usize)> {
 
 /// Require open and both scans to report a structured block error.
 fn assert_block_rejected(input: &str, bytes: &[u8], series: u32) {
-    let outcome = std::panic::catch_unwind(|| {
+    let errors = bounded(input, || {
         let view = IndexedSegmentView::open(bytes).unwrap();
         let id = SeriesId(series);
         let samples = view.scan_series(id, 0, 100).unwrap();
@@ -159,9 +174,6 @@ fn assert_block_rejected(input: &str, bytes: &[u8], series: u32) {
         let time = times.filter_map(Result::err).next();
         [SegmentView::open(bytes).err(), sample, time]
     });
-    let Ok(errors) = outcome else {
-        panic!("first failing input: {input}: panicked");
-    };
     for error in errors {
         assert!(
             matches!(error, Some(SegmentError::Block { .. })),
