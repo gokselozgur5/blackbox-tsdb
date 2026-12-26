@@ -64,8 +64,14 @@ impl IndexedSegmentView<'_> {
         if start_ns > end_ns {
             return Err(PruneError::ReversedBounds { start_ns, end_ns });
         }
-        let selected: Vec<_> = self.directory.select(series_id, start_ns, end_ns).collect();
-        Ok(selected.into_iter().rev().flat_map(move |entry| {
+        let entries = self.directory.entries();
+        let end = entries.partition_point(|e| (e.series_id, e.min_t_ns) <= (series_id, end_ns));
+        let selected = entries[..end]
+            .iter()
+            .rev()
+            .take_while(move |entry| entry.series_id == series_id)
+            .filter(move |entry| entry.max_t_ns >= start_ns);
+        Ok(selected.flat_map(move |entry| {
             let (samples, error) = match self.decode_range(entry, start_ns, end_ns) {
                 Ok(samples) => (samples, None),
                 Err(error) => (Vec::new(), Some(error)),

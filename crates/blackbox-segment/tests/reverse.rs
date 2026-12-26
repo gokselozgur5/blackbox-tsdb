@@ -81,3 +81,20 @@ fn every_range_matches_the_forward_scan_reversed() {
         }
     }
 }
+
+#[test]
+fn peak_heap_use_is_one_decoded_block() {
+    let times: Vec<[(i64, f64); 3]> = (0..64)
+        .map(|i| [0, 1, 2].map(|j| (i * 3 + j, 0.0)))
+        .collect();
+    let blocks: Vec<&[(i64, f64)]> = times.iter().map(|block| &block[..]).collect();
+    let bytes = image(&blocks);
+    let view = IndexedSegmentView::open(&bytes).unwrap();
+    let mut count = 0;
+    let heap = allocation_counter::measure(|| {
+        let reverse = view.scan_series_reverse(SERIES, 0, 191).unwrap();
+        count = reverse.map(Result::unwrap).count();
+    });
+    assert_eq!(count, 192);
+    assert_eq!(heap.bytes_max, 3 * std::mem::size_of::<Sample>() as u64);
+}
