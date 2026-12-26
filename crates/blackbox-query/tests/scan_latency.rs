@@ -56,3 +56,17 @@ fn image() -> Vec<u8> {
     bytes.extend(b"GESB");
     bytes
 }
+
+fn scan(image: &[u8], start_ns: i64, end_ns: i64) -> Vec<(SeriesId, Sample)> {
+    scan_selection(&[image], &[SeriesId(1)], start_ns, end_ns)
+        .expect("scan")
+        .collect::<Result<Vec<_>, _>>()
+        .expect("rows")
+}
+
+#[test]
+fn range_across_a_block_edge_returns_one_row_from_each_side() {
+    let rows = scan(&image(), 499, 500);
+    let found: Vec<_> = rows.iter().map(|(id, s)| (id.0, s.t_ns)).collect();
+    assert_eq!(found, [(1, 499), (1, 500)]);
+}
