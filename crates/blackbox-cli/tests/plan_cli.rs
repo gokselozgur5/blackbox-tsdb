@@ -5,6 +5,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 /// A sealed image that holds one sample at `t_ns`.
@@ -134,5 +135,47 @@ fn byte_limit_preview_reports_size_and_matches_execution() {
         max_bytes: Some(1),
     };
     assert_eq!(execute_on_copy(&dir, policy), ["a.seg", "b.seg"]);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_dangling_segment_link_fails_and_is_named() {
+    let dir = store("link");
+    std::os::unix::fs::symlink(dir.join("absent"), dir.join("l.seg")).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_blackbox-cli"))
+        .args(["plan", dir.to_str().unwrap(), "10", "--max-age", "5"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("l.seg"), "{stderr}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_segment_that_disappears_is_listed_again() {
+    let dir = store("gone");
+    let done = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let (staged, segment) = (dir.join("b.tmp"), dir.join("b.seg"));
+            while !done.load(Ordering::Relaxed) {
+                fs::remove_file(&segment).unwrap();
+                // Renamed into place, so no preview reads a half-written image.
+                fs::write(&staged, image(10)).unwrap();
+                fs::rename(&staged, &segment).unwrap();
+            }
+        });
+        // Stops the writer also when a preview fails its assertion.
+        let runs = std::panic::catch_unwind(|| {
+            for _ in 0..100 {
+                let shown = preview(&dir, "--max-age", "5");
+                assert!(shown.matches("a.seg").count() <= 1, "{shown}");
+                assert!(shown.matches("b.seg").count() <= 1, "{shown}");
+            }
+        });
+        done.store(true, Ordering::Relaxed);
+        runs.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+    });
     fs::remove_dir_all(dir).unwrap();
 }
