@@ -22,7 +22,7 @@ pub enum CheckpointError {
     OpenSeal { offset: u64 },
     /// The file that an open seal names holds another image.
     ImageMismatch(PathBuf),
-    /// This file holds the image of a seal that was retried under another name,
+    /// This file holds the image of a seal that was retried as another file,
     /// so reading it could return its samples twice.
     ReplacedSeal(PathBuf),
     /// The file of an open seal could not be published again.
@@ -50,7 +50,7 @@ pub(crate) struct Log {
     pub(crate) unsealed: Vec<(SeriesId, Sample)>,
     /// An unresolved begin mark, the samples before it and its offset.
     pub(crate) open: Option<(SealMark, usize, u64)>,
-    /// Unresolved begin marks that a begin mark of another name replaced.
+    /// Unresolved begin marks that a begin mark of another name or image replaced.
     replaced: Vec<SealMark>,
 }
 
@@ -121,13 +121,18 @@ pub(crate) fn scan(wal: &[u8]) -> Result<Log, RestoreError> {
         match record {
             WalRecord::Sample(series, sample) => unsealed.push((series, sample)),
             WalRecord::Mark(mark) if mark.kind() == MarkKind::Begin => {
-                // The latest begin mark of a name decides what its file means.
-                replaced.retain(|earlier| earlier.name() != mark.name());
+                // Two begin marks are one seal when both the name and the image match.
+                let same = |earlier: &SealMark| {
+                    earlier.name() == mark.name() && earlier.committed() == mark.committed()
+                };
+                replaced.retain(|earlier| !same(earlier));
                 let next = (mark, unsealed.len(), offset as u64);
                 if let Some((earlier, ..)) = open.replace(next.clone()) {
                     // A file that an earlier commit published is read for that commit.
                     let published = committed.contains(&earlier.committed());
-                    if earlier.name() != next.0.name() && !published {
+                    let retried = earlier.name() == next.0.name()
+                        && earlier.committed() == next.0.committed();
+                    if !retried && !published {
                         replaced.push(earlier);
                     }
                 }
