@@ -138,24 +138,43 @@ fn load_head(bytes: &[u8], segments: &[Segment]) -> Result<Vec<(SeriesId, Sample
 ///
 /// A published segment does not change, so an image in `known`, which is sorted
 /// by path, is taken over instead of being read again.
+/// The directory is listed again if a listed file is removed before it is read.
 fn load_segments(dir: &Path, mut known: Vec<Segment>) -> Result<Vec<Segment>, RangeError> {
-    let mut paths = Vec::new();
-    for entry in fs::read_dir(dir).map_err(RangeError::Io)? {
-        let path = entry.map_err(RangeError::Io)?.path();
-        if path.extension().and_then(|ext| ext.to_str()) == Some("seg") {
-            paths.push(path);
+    loop {
+        let mut paths = Vec::new();
+        for entry in fs::read_dir(dir).map_err(RangeError::Io)? {
+            let path = entry.map_err(RangeError::Io)?.path();
+            if path.extension().and_then(|ext| ext.to_str()) == Some("seg") {
+                paths.push(path);
+            }
+        }
+        paths.sort();
+        let mut fresh = Vec::new();
+        let mut removed = false;
+        for path in &paths {
+            if known.binary_search_by(|(name, _)| name.cmp(path)).is_ok() {
+                continue;
+            }
+            match fs::read(path) {
+                Ok(image) => fresh.push((path.clone(), image)),
+                // A path that still exists, such as a dangling link, is an error.
+                Err(error)
+                    if error.kind() == io::ErrorKind::NotFound
+                        && fs::symlink_metadata(path).is_err() =>
+                {
+                    removed = true;
+                    break;
+                }
+                Err(error) => return Err(RangeError::Io(error)),
+            }
+        }
+        known.extend(fresh);
+        known.sort_by(|a, b| a.0.cmp(&b.0));
+        if !removed {
+            known.retain(|(path, _)| paths.binary_search(path).is_ok());
+            return Ok(known);
         }
     }
-    paths.sort();
-    let mut images = Vec::new();
-    for path in paths {
-        let image = match known.binary_search_by(|(name, _)| name.cmp(&path)) {
-            Ok(i) => std::mem::take(&mut known[i].1),
-            Err(_) => fs::read(&path).map_err(RangeError::Io)?,
-        };
-        images.push((path, image));
-    }
-    Ok(images)
 }
 
 fn read_log(path: &Path) -> Result<Option<Vec<u8>>, RangeError> {
