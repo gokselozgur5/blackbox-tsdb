@@ -1,4 +1,4 @@
-use crate::{crc32c, SeriesId, StorageError, WalFrame};
+use crate::{crc32c, Sample, SeriesId, StorageError, WalFrame};
 
 const MAGIC: [u8; 4] = *b"SEAL";
 // Keeps a mark frame within 256 bytes, where tail repair checks every offset.
@@ -80,4 +80,28 @@ impl SealMark {
         }
         .encode(offset)
     }
+}
+
+/// One record of a sample WAL.
+#[derive(Clone, Debug, PartialEq)]
+pub enum WalRecord {
+    Sample(SeriesId, Sample),
+    Mark(SealMark),
+}
+
+/// Decodes one record and returns it with the consumed byte count.
+pub fn decode_record(bytes: &[u8], offset: u64) -> Result<(WalRecord, usize), StorageError> {
+    let (frame, consumed) = WalFrame::decode(bytes, offset)?;
+    // Build the sample from this frame so that its checksum is computed once.
+    if let Ok(payload) = <[u8; 8]>::try_from(frame.payload) {
+        let sample = Sample {
+            t_ns: frame.t_ns,
+            value: f64::from_bits(u64::from_le_bytes(payload)),
+        };
+        return Ok((WalRecord::Sample(frame.series, sample), consumed));
+    }
+    Err(StorageError::BoundsViolation {
+        offset,
+        len: frame.payload.len(),
+    })
 }
