@@ -1,4 +1,4 @@
-use blackbox_wal::{decode_record, SealMark, WalRecord};
+use blackbox_wal::{decode_record, SealMark, SeriesId, StorageError, WalFrame, WalRecord};
 
 // Image length 100, image CRC 0x12345678, name `a.seg`.
 const BEGIN: &str = "6c55f11d19000000000000000000000000005345414c01000000\
@@ -41,5 +41,39 @@ fn every_kind_has_the_documented_bytes_and_decodes_back() {
         assert_eq!(hex(&bytes), golden);
         let decoded = decode_record(&bytes, 16).unwrap();
         assert_eq!(decoded, (WalRecord::Mark(mark), bytes.len()));
+    }
+}
+
+// A frame with a valid checksum around an arbitrary mark payload.
+fn frame(series: u32, t_ns: i64, payload: &[u8]) -> Vec<u8> {
+    let series = SeriesId(series);
+    WalFrame {
+        series,
+        t_ns,
+        payload,
+    }
+    .encode(16)
+    .unwrap()
+}
+
+#[test]
+fn a_frame_that_breaks_the_mark_layout_is_rejected() {
+    let good = begin(b"a").unwrap().committed().encode(16).unwrap()[18..].to_vec();
+    let with = |at: usize, byte: u8| {
+        let mut payload = good.clone();
+        payload[at] = byte;
+        payload
+    };
+    let named = [good.as_slice(), b"a"].concat();
+    let mut long = [good.as_slice(), &[b'a'; 219]].concat();
+    long[4] = 1;
+    let bad = [good[..19].to_vec(), good[..9].to_vec(), with(0, b's')];
+    let kinds = [with(4, 0), with(4, 4), with(5, 1), with(4, 1), named, long];
+    let mut frames: Vec<_> = bad.iter().chain(&kinds).map(|p| frame(0, 0, p)).collect();
+    frames.extend([frame(1, 0, &good), frame(0, 1, &good)]);
+    for bytes in frames {
+        let (offset, len) = (16, bytes.len() - 18);
+        let expected = Err(StorageError::BoundsViolation { offset, len });
+        assert_eq!(decode_record(&bytes, 16), expected, "{}", hex(&bytes));
     }
 }
