@@ -294,6 +294,22 @@ fn batch_flush_failure_keeps_accepted_empty() {
 }
 
 #[cfg(unix)]
+#[test]
+fn flush_failure_test_passes_with_output_in_a_file() {
+    let dir = fixture();
+    let log = dir.join("output.log");
+    let file = fs::File::create(&log).unwrap();
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "batch_flush_failure_keeps_accepted_empty"])
+        .stdout(file.try_clone().unwrap())
+        .stderr(file)
+        .status()
+        .unwrap();
+    assert!(status.success(), "{}", fs::read_to_string(&log).unwrap());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(unix)]
 fn set_file_size_limit(limit: u64) {
     let mut current = FileSizeLimit { current: 0, max: 0 };
     unsafe {
