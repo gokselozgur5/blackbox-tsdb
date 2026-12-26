@@ -127,8 +127,17 @@ impl<'a, B: AppendIo + ?Sized> WalGroup<'a, B> {
     pub fn close(&mut self) -> Result<(), GroupError> {
         if !self.closed {
             self.closed = true;
-            self.flush()?;
+            return self.barrier();
         }
+        self.failure.clone().map_or(Ok(()), Err)
+    }
+
+    /// Syncs pending samples and reports whether every submitted batch is durable.
+    ///
+    /// Unlike [`Self::flush`], an earlier batch failure is returned again, without
+    /// I/O. Success resolves all earlier tickets and leaves the session open.
+    pub fn barrier(&mut self) -> Result<(), GroupError> {
+        self.flush()?;
         self.failure.clone().map_or(Ok(()), Err)
     }
 
