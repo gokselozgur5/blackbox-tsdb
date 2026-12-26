@@ -218,6 +218,8 @@ impl Engine {
     ///
     /// The operation must durably remove the specified file, treating an
     /// already absent file as success. It must not call engine writer methods.
+    /// It is not called again for a file that it already removed, even if it
+    /// returned an error; later retries only sync the parent directory.
     pub fn retry_retired_with(
         &self,
         unlink: impl FnMut(&Path) -> std::io::Result<()>,
