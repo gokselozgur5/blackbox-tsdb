@@ -1,7 +1,9 @@
 //! Restart cost as the unsealed tail grows over one fixed sealed image.
 
-use blackbox_segment::{blocks, directory::DirectoryEntry, footer::SegmentView};
-use blackbox_wal::{crc32c, Sample};
+use blackbox_engine::{engine::Engine, head::Head};
+use blackbox_segment::{blocks, directory::DirectoryEntry};
+use blackbox_wal::{crc32c, AppendIo, RepairIo, Sample, SeriesId, WalAppender, WalHeader};
+use std::{io, path::PathBuf};
 
 const SEALED: i64 = 10_000;
 
@@ -38,9 +40,63 @@ fn sealed_image() -> Vec<u8> {
     bytes
 }
 
+fn digest(samples: impl IntoIterator<Item = Sample>) -> u32 {
+    let row = |s: Sample| [s.t_ns.to_le_bytes(), s.value.to_bits().to_le_bytes()].concat();
+    crc32c(&samples.into_iter().flat_map(row).collect::<Vec<_>>())
+}
+
+/// An in-memory log that counts the bytes handed to recovery.
+struct Log(Vec<u8>, usize);
+
+impl RepairIo for Log {
+    fn read_snapshot(&mut self) -> io::Result<Vec<u8>> {
+        self.1 += self.0.len();
+        Ok(self.0.clone())
+    }
+
+    fn truncate(&mut self, _: u64) -> io::Result<()> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
+    fn sync(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl AppendIo for Log {
+    fn write_at_end(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.extend(bytes);
+        Ok(bytes.len())
+    }
+}
+
+fn log_with_tail(tail: i64) -> Log {
+    let (flags, created_ns) = (0, 0);
+    let mut log = Log(WalHeader { flags, created_ns }.encode().to_vec(), 0);
+    let records: Vec<_> = (SEALED..SEALED + tail)
+        .map(|n| (SeriesId(1), sample(n)))
+        .collect();
+    let mut wal = WalAppender::open(&mut log).unwrap();
+    wal.append_batch(&records).unwrap();
+    log.1 = 0;
+    log
+}
+
 #[test]
-fn the_fixed_image_is_a_valid_segment() {
+fn restart_replays_the_whole_log_and_recovers_every_input() {
     let image = sealed_image();
-    let segment = SegmentView::open(&image).unwrap();
-    assert_eq!(segment.directory().entries()[0].sample_count, 10_000);
+    let replayed = [0, 1000, 2000].map(|tail| {
+        let mut log = log_with_tail(tail);
+        let original = log.0.clone();
+        let sealed = vec![(PathBuf::from("sealed.bseg"), image.clone())];
+        let engine = Engine::recover(Head::new(1, 2000), sealed, &mut log).unwrap();
+        let snapshot = engine.snapshot().unwrap();
+        let found = snapshot.scan(SeriesId(1), i64::MIN, i64::MAX).unwrap();
+        assert_eq!(digest(found), digest((0..SEALED + tail).map(sample)));
+        assert_eq!(log.1, original.len(), "tail of {tail}");
+        assert_eq!(log.0, original, "recovery changed the log");
+        log.1
+    });
+    assert_eq!(replayed[1] - replayed[0], replayed[2] - replayed[1]);
+    assert!(replayed[1] > replayed[0]);
 }
