@@ -65,3 +65,16 @@ fn reports_four_damaged_copies_by_region() {
     both[end - 64] ^= 1;
     assert_eq!(found(&both), [(Region::Directory, end - 64..end)]);
 }
+
+#[test]
+fn reports_header_bounds_that_no_block_reaches() {
+    let mut image = ORIGINAL.to_vec();
+    image[16] += 1;
+    let checksum = !image[..28].iter().fold(u32::MAX, |crc, &byte| {
+        (0..8).fold(crc ^ u32::from(byte), |crc, _| {
+            (crc >> 1) ^ (0x82f6_3b78 * (crc & 1))
+        })
+    });
+    image[28..32].copy_from_slice(&checksum.to_le_bytes());
+    assert_eq!(found(&image), [(Region::Header, 0..32)]);
+}
