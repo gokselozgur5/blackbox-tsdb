@@ -22,6 +22,9 @@ pub enum CheckpointError {
     OpenSeal { offset: u64 },
     /// The file that an open seal names holds another image.
     ImageMismatch(PathBuf),
+    /// This file holds the image of a seal that was retried under another name,
+    /// so reading it could return its samples twice.
+    ReplacedSeal(PathBuf),
     /// The file of an open seal could not be published again.
     Publish(std::io::ErrorKind),
     /// The resolution of an open seal could not be made durable.
@@ -47,17 +50,27 @@ pub(crate) struct Log {
     pub(crate) unsealed: Vec<(SeriesId, Sample)>,
     /// An unresolved begin mark, the samples before it and its offset.
     pub(crate) open: Option<(SealMark, usize, u64)>,
+    /// Unresolved begin marks that a begin mark of another name replaced.
+    replaced: Vec<SealMark>,
 }
 
 impl Log {
     /// Decides an open seal from the supplied files. It happened if the file it
     /// names holds its image, whose samples are then dropped, and did not happen
     /// if no file has that name. Returns the mark and the index of the file.
+    /// Refuses a file that holds the image of a replaced seal.
     pub(crate) fn decide(
         &mut self,
         paths: &[PathBuf],
         images: &[Vec<u8>],
     ) -> Result<Option<(SealMark, Option<usize>)>, CheckpointError> {
+        for mark in &self.replaced {
+            let name = Some(OsStr::new(mark.name()));
+            let holds = |i: &usize| paths[*i].file_name() == name && mark.names_image(&images[*i]);
+            if let Some(i) = (0..paths.len()).find(holds) {
+                return Err(CheckpointError::ReplacedSeal(paths[i].clone()));
+            }
+        }
         let Some((mark, cut, _)) = self.open.take() else {
             return Ok(None);
         };
@@ -98,7 +111,9 @@ pub(crate) fn settle<B: AppendIo + ?Sized>(
 pub(crate) fn scan(wal: &[u8]) -> Result<Log, RestoreError> {
     let mut unsealed = Vec::new();
     // The last unresolved begin mark, the samples before it and its offset.
-    let mut open = None;
+    let mut open: Option<(SealMark, usize, u64)> = None;
+    let mut replaced: Vec<SealMark> = Vec::new();
+    let mut committed = Vec::new();
     let mut offset = WAL_HEADER_LEN;
     while offset < wal.len() {
         let (record, consumed) =
@@ -106,22 +121,36 @@ pub(crate) fn scan(wal: &[u8]) -> Result<Log, RestoreError> {
         match record {
             WalRecord::Sample(series, sample) => unsealed.push((series, sample)),
             WalRecord::Mark(mark) if mark.kind() == MarkKind::Begin => {
-                open = Some((mark, unsealed.len(), offset as u64));
+                // The latest begin mark of a name decides what its file means.
+                replaced.retain(|earlier| earlier.name() != mark.name());
+                let next = (mark, unsealed.len(), offset as u64);
+                if let Some((earlier, ..)) = open.replace(next.clone()) {
+                    // A file that an earlier commit published is read for that commit.
+                    let published = committed.contains(&earlier.committed());
+                    if earlier.name() != next.0.name() && !published {
+                        replaced.push(earlier);
+                    }
+                }
             }
             WalRecord::Mark(mark) => {
                 let unmatched = CheckpointError::UnmatchedMark {
                     offset: offset as u64,
                 };
-                let (_, cut, _) = open
+                let (begin, cut, _) = open
                     .take()
                     .filter(|(begin, ..)| mark == begin.committed() || mark == begin.aborted())
                     .ok_or(RestoreError::Checkpoint(unmatched))?;
                 if mark.kind() == MarkKind::Committed {
                     unsealed.drain(..cut);
+                    committed.push(begin.committed());
                 }
             }
         }
         offset += consumed;
     }
-    Ok(Log { unsealed, open })
+    Ok(Log {
+        unsealed,
+        open,
+        replaced,
+    })
 }
