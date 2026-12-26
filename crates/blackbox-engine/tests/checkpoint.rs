@@ -6,8 +6,8 @@ use blackbox_engine::{
 };
 use blackbox_segment::{blocks, directory::DirectoryEntry, footer::SegmentView};
 use blackbox_wal::{
-    crc32c, decode_record, AppendIo, InjectedFault, LockedWal, RecordingIo, Sample, SeriesId,
-    WalAppender, WalHeader, WalRecord, WAL_HEADER_LEN,
+    crc32c, decode_record, AppendIo, InjectedFault, LockedWal, RecordingIo, Sample, SealMark,
+    SeriesId, WalAppender, WalHeader, WalRecord, WAL_HEADER_LEN,
 };
 use std::{fs, io, path::PathBuf};
 
@@ -321,4 +321,30 @@ fn a_read_only_reopen_refuses_an_open_seal() {
     let reopened = Engine::reopen(Head::new(2, 8), vec![image(&[100])], &log);
     assert_eq!(reopened.err(), refused);
     assert_eq!(Head::new(2, 8).replayed(&log).err(), refused);
+}
+
+#[test]
+fn a_resolution_without_its_open_seal_is_refused() {
+    let image = image(&[100]);
+    let begin = SealMark::begin(image.len() as u64, crc32c(&image), b"g1.seg").unwrap();
+    let other = SealMark::begin(1, 2, b"g1.seg").unwrap();
+    for marks in [
+        vec![begin.committed()],
+        vec![begin.aborted()],
+        vec![begin.clone(), other.committed()],
+        vec![begin.clone(), begin.aborted(), begin.committed()],
+    ] {
+        let store = Store::new("unmatched");
+        let mut file = store.wal();
+        let mut wal = WalAppender::open(&mut file).unwrap();
+        let mut offset = 0;
+        for mark in &marks {
+            offset = wal.written_end() as u64;
+            wal.append_mark(mark).unwrap();
+        }
+        drop(file);
+        let unmatched = CheckpointError::UnmatchedMark { offset };
+        let refused = Some(RestoreError::Checkpoint(unmatched));
+        assert_eq!(recover(&store, &[]).err(), refused, "{marks:?}");
+    }
 }
