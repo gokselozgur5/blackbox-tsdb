@@ -2,7 +2,9 @@
 
 use crate::blocks::crc32c;
 use crate::directory::{BlockDirectory, ENTRY_LEN};
-use crate::footer::{read_directory, SegmentError, SegmentFooter, SegmentHeader};
+use crate::footer::{
+    block_bytes, read_directory, validate_entry, SegmentError, SegmentFooter, SegmentHeader,
+};
 use std::ops::Range;
 
 /// The part of a segment image that a finding refers to.
@@ -37,11 +39,32 @@ pub fn scrub(image: &[u8]) -> Vec<Finding> {
     if image.len() < 32 || findings.iter().any(unknown) {
         return findings;
     }
-    let count = header.ok().map(|header| header.block_count);
-    if let Err(finding) = check_index(image, count) {
-        findings.push(finding);
+    let header = header.ok();
+    match check_index(image, header.map(|header| header.block_count)) {
+        Ok(directory) => check_blocks(image, &directory, &mut findings),
+        // No block is read unless the directory has been verified.
+        Err(finding) => findings.push(finding),
     }
     findings
+}
+
+/// Check every indexed block in file order.
+fn check_blocks(image: &[u8], directory: &BlockDirectory, findings: &mut Vec<Finding>) {
+    let mut entries: Vec<_> = directory.entries().iter().collect();
+    entries.sort_unstable_by_key(|entry| entry.offset);
+    for entry in entries {
+        match validate_entry(entry, block_bytes(image, entry)) {
+            Ok(_) => {}
+            Err(error) => {
+                let start = entry.offset as usize;
+                findings.push(Finding {
+                    region: Region::Data,
+                    span: start..start + entry.len as usize,
+                    error,
+                });
+            }
+        }
+    }
 }
 
 /// Load the directory, or say whether it or the footer is damaged.
