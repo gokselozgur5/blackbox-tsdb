@@ -68,7 +68,11 @@ impl Engine {
     }
 
     /// [Self::reopen] for a log the engine may write to and sealed files whose
-    /// names are known, as [Self::seal_file_checkpointed] leaves them.
+    /// names are known. A seal that [Self::seal_file_checkpointed] left open is
+    /// decided from those files and the decision is written to the log.
+    ///
+    /// Supply every published file of the log: a seal whose file is left out is
+    /// recorded as never published. The files are not registered for retention.
     pub fn recover<B: AppendIo + ?Sized>(
         head: Head,
         sealed: Vec<(PathBuf, Vec<u8>)>,
@@ -81,13 +85,13 @@ impl Engine {
         WalHeader::decode(&bytes).map_err(RestoreError::Wal)?;
         let (paths, images): (Vec<_>, Vec<_>) = sealed.into_iter().unzip();
         let mut log = checkpoint::scan(&bytes)?;
-        let completed = log
+        let decided = log
             .decide(&paths, &images)
             .map_err(RestoreError::Checkpoint)?;
         let head = head.restored(&images)?.replay(&log.unsealed)?;
-        if let Some((mark, index)) = completed {
-            checkpoint::commit(wal, &mark, &paths[index], &images[index])
-                .map_err(RestoreError::Checkpoint)?;
+        if let Some((mark, index)) = decided {
+            let file = index.map(|i| (paths[i].as_path(), images[i].as_slice()));
+            checkpoint::settle(wal, &mark, file).map_err(RestoreError::Checkpoint)?;
         }
         Ok(Self::with_images(head, images))
     }
