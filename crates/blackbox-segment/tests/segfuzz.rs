@@ -2,7 +2,7 @@
 
 use blackbox_segment::{
     blocks::{encode_block, Sample, SeriesId},
-    directory::DirectoryEntry,
+    directory::{DirectoryEntry, ENTRY_LEN},
     views::{IndexedSegmentView, SegmentError, SegmentView},
 };
 
@@ -61,4 +61,46 @@ fn unmodified_control_image_opens_and_scans() {
         let scan = view.scan_series(SeriesId(id), 0, 100).unwrap();
         assert_eq!(scan.collect::<Result<Vec<_>, _>>().unwrap().len(), 3);
     }
+}
+
+const FOOTER: usize = 16;
+
+/// Recompute the directory CRC for whatever range the footer now names.
+fn reseal_footer(bytes: &mut [u8]) {
+    let footer = bytes.len() - FOOTER;
+    let index = u64::from_le_bytes(bytes[footer..footer + 8].try_into().unwrap());
+    if let Some(directory) = usize::try_from(index)
+        .ok()
+        .and_then(|start| bytes[..footer].get(start..))
+    {
+        let crc = checksum(directory);
+        bytes[footer + 8..footer + 12].copy_from_slice(&crc.to_le_bytes());
+    }
+}
+
+/// Require both views to reject the image for a reason other than a checksum.
+fn assert_rejected(input: &str, bytes: &[u8]) {
+    let outcome = std::panic::catch_unwind(|| {
+        let full = SegmentView::open(bytes).map(drop);
+        (full, IndexedSegmentView::open(bytes).map(drop))
+    });
+    let Ok((full, indexed)) = outcome else {
+        panic!("first failing input: {input}: panicked");
+    };
+    for result in [full, indexed] {
+        assert!(
+            matches!(&result, Err(error) if !matches!(error,
+                SegmentError::DirectoryChecksumMismatch | SegmentError::HeaderChecksumMismatch)),
+            "first failing input: {input}: got {result:?}"
+        );
+    }
+}
+
+#[test]
+fn an_extent_past_the_block_region_is_rejected_after_resealing() {
+    let mut bytes = image();
+    let index = bytes.len() - FOOTER - 2 * ENTRY_LEN;
+    bytes[index + 28..][..4].copy_from_slice(&u32::MAX.to_le_bytes());
+    reseal_footer(&mut bytes);
+    assert_rejected("first directory entry length = u32::MAX", &bytes);
 }
