@@ -30,9 +30,11 @@ struct Identity {
 
 impl Identity {
     fn of(metadata: &fs::Metadata) -> Self {
+        // Writing to a pipe changes its length and time, but not which file it is.
+        let file = metadata.is_file();
         Self {
-            len: metadata.len(),
-            modified: metadata.modified().ok(),
+            len: if file { metadata.len() } else { 0 },
+            modified: metadata.modified().ok().filter(|_| file),
             #[cfg(unix)]
             node: (metadata.dev(), metadata.ino()),
         }
