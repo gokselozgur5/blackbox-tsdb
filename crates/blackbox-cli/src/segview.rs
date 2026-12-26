@@ -32,6 +32,7 @@ pub fn inspect_segment(bytes: &[u8], mut out: impl Write) -> Result<(), SegmentI
         )
         .map_err(SegmentInspectError::Output)?;
     }
+    out.flush().map_err(SegmentInspectError::Output)?;
     Ok(())
 }
 
@@ -68,6 +69,7 @@ pub fn inspect_segment_json(bytes: &[u8], mut out: impl Write) -> Result<(), Seg
             r#"{{"type":"block","series":{series},"min_t_ns":"{min_t_ns}","max_t_ns":"{max_t_ns}","start":{start},"end":{end},"samples":{samples},"digest":"verified"}}"#
         ).map_err(SegmentInspectError::Output)?;
     }
+    out.flush().map_err(SegmentInspectError::Output)?;
     Ok(())
 }
 
