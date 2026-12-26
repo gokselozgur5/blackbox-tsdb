@@ -27,3 +27,42 @@ fn image(t_ns: i64) -> Vec<u8> {
     image.extend(b"GESB");
     image
 }
+
+/// A directory with `a.seg` (max time 1) and `b.seg` (max time 10).
+fn store(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("blackbox-plan-{name}-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("a.seg"), image(1)).unwrap();
+    fs::write(dir.join("b.seg"), image(10)).unwrap();
+    dir
+}
+
+/// Every file of `dir` with its bytes, in name order.
+fn contents(dir: &PathBuf) -> Vec<(PathBuf, Vec<u8>)> {
+    let entries = fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path());
+    let mut files: Vec<_> = entries.map(|p| (p.clone(), fs::read(p).unwrap())).collect();
+    files.sort();
+    files
+}
+
+#[test]
+fn age_preview_names_only_the_expired_segment_and_changes_nothing() {
+    let dir = store("age");
+    let before = contents(&dir);
+    let output = Command::new(env!("CARGO_BIN_EXE_blackbox-cli"))
+        .args(["plan", dir.to_str().unwrap(), "10", "--max-age", "5"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let expected = format!(
+        "segment path={} reason=age bytes={}\ntotal retained_bytes={}\n",
+        dir.join("a.seg").display(),
+        image(1).len(),
+        image(10).len()
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
+    assert_eq!(contents(&dir), before);
+    fs::remove_dir_all(dir).unwrap();
+}
