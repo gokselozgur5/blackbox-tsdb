@@ -1,6 +1,6 @@
-use std::path::Path;
+use std::{io::Write, path::Path};
 
-use blackbox_query::lttb::downsample;
+use blackbox_query::{asof::backward, lttb::downsample};
 use blackbox_segment::blocks::Sample;
 use blackbox_wal::SeriesId;
 
@@ -19,6 +19,43 @@ pub fn trace_points(
 ) -> Result<Vec<Sample>, RangeError> {
     let traces = read_traces(dir, &[series], start_ns, end_ns)?;
     Ok(fit(&traces[0], columns))
+}
+
+/// Write up to `columns` rows of the first series with the others aligned to it.
+///
+/// Each other series shows its last value in the range at or before the row
+/// time, or `-` when it has none. The recording is only read.
+pub fn trace_view(
+    dir: &Path,
+    series: &[SeriesId],
+    start_ns: i64,
+    end_ns: i64,
+    columns: usize,
+    mut out: impl Write,
+) -> Result<(), RangeError> {
+    let traces = read_traces(dir, series, start_ns, end_ns)?;
+    let Some((first, others)) = traces.split_first() else {
+        return Ok(());
+    };
+    let base = fit(first, columns);
+    let aligned: Vec<_> = others.iter().map(|o| backward(&base, o, None)).collect();
+    write!(out, "t_ns").map_err(RangeError::Output)?;
+    for id in series {
+        write!(out, " series_{}", id.0).map_err(RangeError::Output)?;
+    }
+    writeln!(out).map_err(RangeError::Output)?;
+    for (row, sample) in base.iter().enumerate() {
+        write!(out, "{} {}", sample.t_ns, sample.value).map_err(RangeError::Output)?;
+        for column in &aligned {
+            match column[row].right {
+                Some(other) => write!(out, " {}", other.value),
+                None => write!(out, " -"),
+            }
+            .map_err(RangeError::Output)?;
+        }
+        writeln!(out).map_err(RangeError::Output)?;
+    }
+    Ok(())
 }
 
 /// Read every requested series from one snapshot, each in time order.

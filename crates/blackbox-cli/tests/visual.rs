@@ -1,4 +1,4 @@
-use blackbox_cli::trace_points;
+use blackbox_cli::{trace_points, trace_view};
 use blackbox_wal::{encode_sample, Sample, SeriesId, WalHeader};
 use std::{fs, path::PathBuf};
 
@@ -46,6 +46,25 @@ fn resizing_the_column_budget_leaves_the_recording_unchanged() {
     assert_eq!(times(1), [20]);
     assert_eq!(times(2), [10, 20]);
     assert_eq!(times(80), (10..=20).collect::<Vec<_>>());
+    assert_eq!(fs::read(dir.join("ingest.wal")).unwrap(), before);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn slower_series_align_to_the_first_without_looking_ahead() {
+    let rows = [(1, 10, 1.0), (1, 20, 2.0), (1, 30, 3.0), (2, 15, 7.0)];
+    let (dir, before) = recording("aligned", &rows);
+    let view = |start, end| {
+        let mut out = Vec::new();
+        let series = [SeriesId(1), SeriesId(2)];
+        trace_view(&dir, &series, start, end, 80, &mut out).unwrap();
+        String::from_utf8(out).unwrap()
+    };
+    assert_eq!(
+        view(10, 30),
+        "t_ns series_1 series_2\n10 1 -\n20 2 7\n30 3 7\n"
+    );
+    assert_eq!(view(40, 50), "t_ns series_1 series_2\n");
     assert_eq!(fs::read(dir.join("ingest.wal")).unwrap(), before);
     fs::remove_dir_all(dir).unwrap();
 }
