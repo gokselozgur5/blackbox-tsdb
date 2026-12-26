@@ -165,6 +165,36 @@ impl PartialAggregate {
         Ok(Self { width, open: None })
     }
 
+    /// Add one page and return the windows it closes.
+    ///
+    /// Timestamps must be nondecreasing within and across pages. Values are
+    /// accumulated as in [`aggregate`], one sample at a time, so the rows of
+    /// all pages and [`Self::finish`] equal one pass over the whole column.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`aggregate`]. The saved state is then unchanged.
+    pub fn push(
+        &mut self,
+        timestamps: &[i64],
+        values: &[f64],
+    ) -> Result<Vec<WindowAggregate>, AggregateError> {
+        if timestamps.len() != values.len() {
+            return Err(AggregateError::LengthMismatch {
+                timestamps: timestamps.len(),
+                values: values.len(),
+            });
+        }
+        let mut open = self.open;
+        let mut rows = Vec::new();
+        for (&t_ns, &value) in timestamps.iter().zip(values) {
+            let window = crate::windows::window(t_ns, self.width)?;
+            rows.extend(step(&mut open, window, value));
+        }
+        self.open = open;
+        Ok(rows)
+    }
+
     /// Emit the open window at end of input.
     ///
     /// The window is removed from this value, so a second call returns `None`.
