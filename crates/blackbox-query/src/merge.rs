@@ -10,8 +10,8 @@ pub type MergedSample = (SeriesId, Sample);
 
 /// Merge cursors whose samples have nondecreasing timestamps.
 ///
-/// A segment scan can be passed directly when its directory order also gives
-/// nondecreasing timestamps. Overlapping blocks can violate that requirement.
+/// A forward `IndexedSegmentView::scan_series` cursor can be passed directly,
+/// because it merges overlapping blocks into time order.
 /// The caller is responsible for supplying ordered cursors.
 ///
 /// Ties are ordered by series ID and then by input position. Each cursor's
