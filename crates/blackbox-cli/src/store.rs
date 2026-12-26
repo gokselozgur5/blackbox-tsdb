@@ -6,7 +6,7 @@ use blackbox_wal::{
     WalAppender, WalHeader, WalRecord, WAL_HEADER_LEN,
 };
 use std::{
-    fs::{self, OpenOptions},
+    fs::{self, OpenOptions, TryLockError},
     io,
     path::Path,
     sync::{
@@ -186,7 +186,7 @@ impl IngestStore {
             .append(true)
             .create(true)
             .open(&path)?;
-        let mut locked = LockedWal::lock(file)?;
+        let mut locked = LockedWal::try_lock(file).map_err(lock_error)?;
         write_missing_header(&mut locked)?;
         let mut wal_file = SyncWal {
             inner: Mutex::new(locked),
@@ -448,6 +448,16 @@ fn replay_accepted(engine: &Engine, accepted: &[IngestSample]) -> io::Result<()>
 fn marked_log(offset: usize) -> io::Error {
     let message = format!("ingest store cannot open a log with a seal mark at offset {offset}");
     io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+fn lock_error(error: TryLockError) -> io::Error {
+    match error {
+        TryLockError::WouldBlock => io::Error::new(
+            io::ErrorKind::WouldBlock,
+            "another process or store has the ingest log open",
+        ),
+        TryLockError::Error(error) => error,
+    }
 }
 
 fn repair_error(error: RepairError) -> io::Error {
