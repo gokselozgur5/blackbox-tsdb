@@ -321,3 +321,22 @@ fn an_open_seal_counts_beside_a_committed_seal_of_the_same_name() {
     let read = recover(&store, &["a/g1.seg", "b/g1.seg"]);
     assert_eq!(read, Ok(vec![100, 100]));
 }
+
+/// Leaves `b/g1.seg` unresolved, commits a larger image as `last` and recovers.
+fn recover_after_larger_commit(test: &str, last: &str) {
+    let (store, engine) = reopened_after_commit(test);
+    seal_into(&store, &engine, "b/g1.seg", Some(100), &[100], true);
+    seal_into(&store, &engine, last, Some(101), &[100, 101], false);
+    let read = recover(&store, &["a/g1.seg", "b/g1.seg", last]);
+    assert_eq!(read, replaced(&store, "b/g1.seg"));
+}
+
+#[test]
+fn a_larger_commit_under_the_same_name_does_not_cover_an_unresolved_file() {
+    recover_after_larger_commit("larger-same-name", "c/g1.seg");
+}
+
+#[test]
+fn a_larger_commit_under_another_name_does_not_cover_an_unresolved_file() {
+    recover_after_larger_commit("larger-other-name", "c/g3.seg");
+}
