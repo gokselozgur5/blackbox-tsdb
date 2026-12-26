@@ -68,3 +68,27 @@ pub(crate) fn same_destination(left: &Path, right: &Path) -> bool {
                     a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
                 }))
 }
+
+#[cfg(test)]
+mod tests {
+    #[cfg(unix)]
+    #[test]
+    fn same_destination_keeps_distinct_non_utf8_names_apart() {
+        use super::same_destination;
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt, path::Path};
+
+        let cases: [(&[u8], &[u8], bool); 4] = [
+            (b"\xff.seg", b"\xfe.seg", false),
+            (b"\xffA.seg", b"\xffa.seg", true),
+            (b"g1.seg", b"G1.seg", true),
+            (b"g1.seg", b"g2.seg", false),
+        ];
+        for (left, right, expected) in cases {
+            let same = same_destination(
+                Path::new(OsStr::from_bytes(left)),
+                Path::new(OsStr::from_bytes(right)),
+            );
+            assert_eq!(same, expected, "{left:?} against {right:?}");
+        }
+    }
+}
