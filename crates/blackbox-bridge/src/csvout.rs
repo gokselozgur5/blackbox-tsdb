@@ -30,11 +30,17 @@ where
     for row in rows {
         let (series, sample) = row.map_err(CsvOutError::Replay)?;
         let channel = channel_name(series).ok_or(CsvOutError::UnknownSeries { series })?;
-        output
-            .write_all(channel.as_bytes())
-            .map_err(CsvOutError::Io)?;
+        write_channel(&mut output, channel).map_err(CsvOutError::Io)?;
         writeln!(output, ",{},{}", sample.t_ns, sample.value).map_err(CsvOutError::Io)?;
         count += 1;
     }
     Ok(count)
+}
+
+fn write_channel(output: &mut impl Write, channel: &str) -> io::Result<()> {
+    if channel.contains([',', '"', '\r', '\n']) {
+        write!(output, "\"{}\"", channel.replace('"', "\"\""))
+    } else {
+        output.write_all(channel.as_bytes())
+    }
 }
