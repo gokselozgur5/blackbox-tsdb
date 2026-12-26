@@ -133,6 +133,11 @@ impl<B: ?Sized> RepairPlan<'_, B> {
     pub fn rejected_suffix_len(&self) -> u64 {
         self.snapshot.len() as u64 - self.scan.valid_prefix
     }
+
+    /// Returns the verified prefix of the planned snapshot.
+    pub fn verified_prefix(&self) -> &[u8] {
+        &self.snapshot[..self.scan.valid_prefix as usize]
+    }
 }
 
 impl<B: crate::RepairIo + ?Sized> RepairPlan<'_, B> {
