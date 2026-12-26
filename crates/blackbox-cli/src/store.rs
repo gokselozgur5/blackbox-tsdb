@@ -71,22 +71,26 @@ impl SyncWal {
     }
 }
 
-/// Writes `pending` in order and clears it once every byte is written.
+/// Writes `pending` in order and removes each byte once it is written, so a retry
+/// after an error continues where the last write stopped.
 fn write_pending(
     pending: &mut Vec<u8>,
     mut write: impl FnMut(&[u8]) -> io::Result<usize>,
 ) -> io::Result<()> {
-    let mut remaining = pending.as_slice();
-    while !remaining.is_empty() {
-        match write(remaining) {
-            Ok(0) => return Err(io::Error::from(io::ErrorKind::WriteZero)),
-            Ok(written) => remaining = &remaining[written..],
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-            Err(error) => return Err(error),
+    let mut done = 0;
+    let result = loop {
+        if done == pending.len() {
+            break Ok(());
         }
-    }
-    pending.clear();
-    Ok(())
+        match write(&pending[done..]) {
+            Ok(0) => break Err(io::ErrorKind::WriteZero.into()),
+            Ok(written) => done += written,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => break Err(error),
+        }
+    };
+    pending.drain(..done);
+    result
 }
 
 impl RepairIo for SyncWal {
