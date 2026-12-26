@@ -426,3 +426,32 @@ fn a_crash_between_any_two_steps_keeps_the_sample_once() {
         assert_eq!(records(&store), ["100", "Begin", "Committed"]);
     }
 }
+
+// A log as written by the build without seal marks: two samples of series 1.
+const UNMARKED: &[u8] = b"BWAL\x01\0\0\0\0\0\0\0\0\0\0\0\
+    \x58\x1d\xfe\x76\x08\0\x01\0\0\0\x64\0\0\0\0\0\0\0\0\0\0\0\0\0\xf0\x3f\
+    \xa6\x10\xf2\x84\x08\0\x01\0\0\0\x65\0\0\0\0\0\0\0\0\0\0\0\0\0\xf0\x3f";
+
+#[test]
+fn a_directory_without_marks_opens_as_before() {
+    let store = Store::new("unmarked");
+    fs::write(store.file("log.wal"), UNMARKED).unwrap();
+    fs::write(store.file("g0.seg"), image(&[50])).unwrap();
+    let engine = recover(&store, &["g0.seg"]).unwrap();
+    assert_eq!(scan(&engine), [50, 100, 101]);
+    let sealed = vec![image(&[50])];
+    let engine = Engine::reopen(Head::new(2, 8), sealed, UNMARKED).unwrap();
+    assert_eq!(scan(&engine), [50, 100, 101]);
+    assert_eq!(fs::read(store.file("log.wal")).unwrap(), UNMARKED);
+}
+
+// Without a mark nothing tells that the log was never rotated.
+#[test]
+fn an_unmarked_log_left_unrotated_behaves_as_before() {
+    let sealed = vec![image(&[101])];
+    let engine = Engine::reopen(Head::new(2, 8), sealed, &UNMARKED[..42]);
+    assert!(engine.is_err());
+    let sealed = vec![image(&[100])];
+    let engine = Engine::reopen(Head::new(2, 8), sealed, &UNMARKED[..42]).unwrap();
+    assert_eq!(scan(&engine), [100, 100]);
+}
