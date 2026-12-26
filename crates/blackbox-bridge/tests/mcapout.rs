@@ -4,7 +4,7 @@ use blackbox_engine::{engine::Engine, head::Head};
 use blackbox_wal::{
     AppendIo, ChannelKey, RepairIo, SeriesCatalog, SeriesId, WalAppender, WalHeader,
 };
-use std::io::{self, Write};
+use std::io::{self, BufWriter, Write};
 
 struct MemoryWal(Vec<u8>);
 
@@ -183,4 +183,28 @@ fn failed_footer_write_is_surfaced_to_the_caller() {
     assert_eq!(kept.len(), 1);
     assert_eq!(kept[0].t_ns, 7);
     assert_eq!(kept[0].value.to_bits(), 3.5f64.to_bits());
+}
+
+#[test]
+fn unflushable_output_is_not_reported_as_success() {
+    let (_wal_io, engine) = open();
+    let sink = FailAfter {
+        buf: Vec::new(),
+        limit: 0,
+    };
+    let output = BufWriter::with_capacity(4096, sink);
+    let result = export_mcap(output, &engine.snapshot().unwrap(), &[]);
+    assert_eq!(result, Err(McapOutError::Io));
+}
+
+#[test]
+fn successful_export_leaves_nothing_buffered() {
+    let (_wal_io, engine) = open();
+    let snap = engine.snapshot().unwrap();
+    let mut expected = Vec::new();
+    export_mcap(&mut expected, &snap, &[]).unwrap();
+    let mut output = BufWriter::with_capacity(4096, Vec::new());
+    export_mcap(&mut output, &snap, &[]).unwrap();
+    assert!(output.buffer().is_empty());
+    assert_eq!(output.get_ref(), &expected);
 }
