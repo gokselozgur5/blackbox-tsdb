@@ -8,6 +8,8 @@ use std::{
 pub(crate) struct RetiredSegment {
     path: PathBuf,
     generation: Weak<PublishedSegment>,
+    /// The file is gone, but its directory may not be synced yet.
+    unlinked: bool,
 }
 
 impl RetiredSegment {
@@ -15,22 +17,34 @@ impl RetiredSegment {
         Self {
             path,
             generation: Arc::downgrade(generation),
+            unlinked: false,
         }
     }
 }
 
+/// Remove the files whose last snapshot is released.
+///
+/// `unlink` is not called again for a file that it already removed, because
+/// the name may belong to a new file by then; only the directory is synced.
 pub(crate) fn retry(
     pending: &mut Vec<RetiredSegment>,
     mut unlink: impl FnMut(&Path) -> io::Result<()>,
 ) -> Result<(), ExpireError> {
     let mut failure = None;
-    pending.retain(|segment| {
+    pending.retain_mut(|segment| {
         if segment.generation.upgrade().is_some() {
             return true;
         }
-        match unlink(&segment.path) {
+        let result = if segment.unlinked {
+            sync_parent(&segment.path)
+        } else {
+            unlink(&segment.path)
+        };
+        match result {
             Ok(()) => false,
             Err(source) => {
+                segment.unlinked |= std::fs::symlink_metadata(&segment.path)
+                    .is_err_and(|error| error.kind() == io::ErrorKind::NotFound);
                 failure.get_or_insert_with(|| ExpireError::Unlink {
                     path: segment.path.clone(),
                     source,
@@ -48,6 +62,10 @@ pub(crate) fn unlink_file(path: &Path) -> io::Result<()> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error),
     }
+    sync_parent(path)
+}
+
+fn sync_parent(path: &Path) -> io::Result<()> {
     let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
     std::fs::File::open(parent)?.sync_all()
 }
