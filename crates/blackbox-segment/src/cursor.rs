@@ -99,6 +99,42 @@ impl IndexedSegmentView<'_> {
     ) -> Result<impl Iterator<Item = Result<Sample, SegmentError>> + '_, PruneError> {
         Ok(self.scan_series(series_id, start_ns, end_ns)?.take(limit))
     }
+
+    /// Return the first sample at or after `target_ns`, if there is one.
+    ///
+    /// Blocks of one series may overlap, so every block that could hold an
+    /// earlier match is validated and searched. A bad candidate is an error.
+    /// Equal timestamps resolve to the first block in directory order.
+    pub fn seek_series(
+        &self,
+        series_id: SeriesId,
+        target_ns: i64,
+    ) -> Result<Option<Sample>, SegmentError> {
+        let mut best: Option<Sample> = None;
+        for entry in self.directory.select(series_id, target_ns, i64::MAX) {
+            // Entries are ordered by minimum, so no later block can improve.
+            if best.is_some_and(|found| entry.min_t_ns >= found.t_ns) {
+                break;
+            }
+            let bytes = block_bytes(self.image, entry);
+            let (header, _) = validate_entry(entry, bytes)?;
+            let block_error = |error| SegmentError::Block {
+                offset: entry.offset,
+                error,
+            };
+            let (mut times, mut values) = sample_decoders(header, bytes).map_err(block_error)?;
+            for _ in 0..entry.sample_count {
+                let sample = read_sample(&mut times, &mut values).map_err(block_error)?;
+                if sample.t_ns >= target_ns {
+                    if best.is_none_or(|found| sample.t_ns < found.t_ns) {
+                        best = Some(sample);
+                    }
+                    break;
+                }
+            }
+        }
+        Ok(best)
+    }
 }
 
 #[cfg(test)]
