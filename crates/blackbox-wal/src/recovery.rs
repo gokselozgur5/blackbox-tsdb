@@ -68,6 +68,11 @@ fn downstream_is_clear(tail: &[u8], offset: usize) -> bool {
     let mut budget = tail.len().saturating_mul(4).max(MIN_CRC_BUDGET);
     for start in 1..tail.len() {
         let candidate = &tail[start..];
+        // An all-zero header never verifies (the CRC-32C of its zeroed fields is
+        // not zero), so zero runs need no CRC work and cost no budget.
+        if candidate.starts_with(&[0; 18]) {
+            continue;
+        }
         let Some(len) = frame_len(candidate).filter(|&len| len <= candidate.len()) else {
             continue;
         };
