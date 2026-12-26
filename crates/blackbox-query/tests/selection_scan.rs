@@ -1,5 +1,5 @@
 use blackbox_query::selection_scan::{scan_selection, SelectionScanError};
-use blackbox_segment::blocks::{encode_block, Sample, SeriesId};
+use blackbox_segment::blocks::{encode_block, BlockError, Sample, SeriesId};
 use blackbox_segment::directory::DirectoryEntry;
 use blackbox_segment::views::SegmentError;
 
@@ -170,4 +170,29 @@ fn overlapping_blocks_are_yielded_in_time_order() {
             Ok(4)
         ]
     );
+}
+
+#[test]
+fn block_with_data_after_its_last_sample_is_rejected() {
+    let mut bytes = image(&[(1, &[2, 3])]);
+    let index = bytes.len() - 16 - 32;
+    let mut entry = DirectoryEntry::from_bytes(bytes[index..index + 32].try_into().unwrap());
+    let start = entry.offset as usize;
+    // One more zero byte in the value stream reads as further repeated values.
+    let bit_len = u32::from_le_bytes(bytes[start + 12..start + 16].try_into().unwrap()) + 8;
+    bytes.insert(index, 0);
+    bytes[start + 12..start + 16].copy_from_slice(&bit_len.to_le_bytes());
+    entry.len += 1;
+    let crc = checksum(&bytes[start + 4..index + 1]);
+    bytes[start..start + 4].copy_from_slice(&crc.to_le_bytes());
+    bytes[index + 1..index + 33].copy_from_slice(&entry.to_bytes());
+    let footer = bytes.len() - 16;
+    bytes[footer..footer + 8].copy_from_slice(&(index as u64 + 1).to_le_bytes());
+    let crc = checksum(&entry.to_bytes());
+    bytes[footer + 8..footer + 12].copy_from_slice(&crc.to_le_bytes());
+    let error = SegmentError::Block {
+        offset: entry.offset,
+        error: BlockError::InvalidSampleCount,
+    };
+    assert_eq!(scanned(&bytes), [Err(SelectionScanError::Segment(error))]);
 }
