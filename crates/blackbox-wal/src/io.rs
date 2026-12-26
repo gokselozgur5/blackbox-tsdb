@@ -41,6 +41,11 @@ impl LockedWal {
             pending_truncation: false,
         })
     }
+
+    /// Returns true when the locked WAL has no bytes.
+    pub fn is_empty(&self) -> io::Result<bool> {
+        Ok(self.file.metadata()?.len() == 0)
+    }
 }
 
 impl RepairIo for LockedWal {
