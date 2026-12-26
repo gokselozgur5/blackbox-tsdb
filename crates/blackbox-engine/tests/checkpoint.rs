@@ -397,13 +397,18 @@ fn recovered_after_repair(store: &Store) -> Vec<i64> {
 }
 
 #[test]
-fn a_crash_while_publishing_keeps_the_sample_once() {
+fn a_crash_between_any_two_steps_keeps_the_sample_once() {
     let store = Store::new("matrix");
     seal_into(&store, &mut store.wal(), &[100]).1.unwrap();
     let log = fs::read(store.file("log.wal")).unwrap();
     // Header and sample end at 42; the begin mark ends where its frame does.
     let begun = 42 + 18 + 20 + "g1.seg".len();
     let full = image(&[100]).len();
+    // Before the begin mark is durable nothing else has started.
+    for cut in 42..begun {
+        crash_at(&store, &log[..cut], None, false);
+        assert_eq!(recovered_after_repair(&store), [100], "cut {cut}");
+    }
     // Staging, its file sync, the rename and the directory sync.
     let files = [None, Some(0), Some(full / 2), Some(full)].map(|staged| (staged, false));
     for (staged, renamed) in files.into_iter().chain([(None, true)]) {
@@ -413,5 +418,11 @@ fn a_crash_while_publishing_keeps_the_sample_once() {
             [100],
             "{staged:?} {renamed}"
         );
+    }
+    // The committed mark is written only after the file is durable.
+    for cut in begun + 1..=log.len() {
+        crash_at(&store, &log[..cut], None, true);
+        assert_eq!(recovered_after_repair(&store), [100], "cut {cut}");
+        assert_eq!(records(&store), ["100", "Begin", "Committed"]);
     }
 }
