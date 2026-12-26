@@ -46,6 +46,10 @@ impl Engine {
     /// Supply images in publication order and a head carrying the limits.
     /// Restored images have no registered file, so retention skips them.
     /// See [Head::restored] and [Head::replayed] for the input contract.
+    ///
+    /// Every generation needs its own destination name. This call learns no
+    /// file names, so a later seal into the name of an older file with the same
+    /// bytes reports success without writing a second copy.
     pub fn reopen(head: Head, sealed: Vec<Vec<u8>>, wal: &[u8]) -> Result<Self, RestoreError> {
         let head = head.restored(&sealed)?.replayed(wal)?;
         Ok(Self::with_images(head, sealed))
@@ -274,6 +278,10 @@ impl Engine {
     /// Retry a failed publication as for [Self::seal_file], through a new
     /// appender if writing a mark failed. The name of `path` must be 1 to 218
     /// bytes of UTF-8.
+    ///
+    /// Every generation needs its own destination name, across restarts too.
+    /// After [Self::recover] the names of the supplied files are refused; a
+    /// name that was not supplied is not known to be used.
     pub fn seal_file_checkpointed<B: AppendIo + ?Sized>(
         &self,
         wal: &mut WalAppender<'_, B>,
