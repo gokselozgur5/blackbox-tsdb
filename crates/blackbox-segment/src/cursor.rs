@@ -2,8 +2,8 @@
 
 use crate::{
     blocks::{
-        read_sample, read_timestamp, sample_decoders, timestamp_decoder, BlockError, Sample,
-        SeriesId,
+        read_sample, read_timestamp, sample_decoders, timestamp_decoder, BlockError, BlockHeader,
+        Sample, SeriesId,
     },
     directory::DirectoryEntry,
     footer::{block_bytes, validate_entry, SegmentError},
@@ -208,7 +208,11 @@ impl IndexedSegmentView<'_> {
         ))
     }
 
-    /// Validate one block and decode its samples inside the inclusive range.
+    /// Decode one block once, check it against its entry and keep the
+    /// samples inside the inclusive range.
+    ///
+    /// The checks match `validate_block` and `validate_entry`. `decode_block`
+    /// is not used because its buffer grows past the block's sample count.
     fn decode_range(
         &self,
         entry: &DirectoryEntry,
@@ -216,24 +220,41 @@ impl IndexedSegmentView<'_> {
         end_ns: i64,
     ) -> Result<Vec<Sample>, SegmentError> {
         let bytes = block_bytes(self.image, entry);
-        let (header, _) = validate_entry(entry, bytes)?;
         let block_error = |error| SegmentError::Block {
             offset: entry.offset,
             error,
         };
+        let header = BlockHeader::parse(bytes).map_err(block_error)?;
         let (mut times, mut values) = sample_decoders(header, bytes).map_err(block_error)?;
         let mut samples = Vec::new();
         samples
-            .try_reserve_exact(entry.sample_count as usize)
+            .try_reserve_exact(header.sample_count as usize)
             .map_err(|_| block_error(BlockError::AllocationFailed))?;
-        for _ in 0..entry.sample_count {
+        let (mut first, mut last) = (None, 0);
+        for _ in 0..header.sample_count {
             let sample = read_sample(&mut times, &mut values).map_err(block_error)?;
-            if sample.t_ns > end_ns {
-                break;
-            }
-            if sample.t_ns >= start_ns {
+            first.get_or_insert(sample.t_ns);
+            last = sample.t_ns;
+            if (start_ns..=end_ns).contains(&sample.t_ns) {
                 samples.push(sample);
             }
+        }
+        let more_times = times
+            .next_timestamp()
+            .map_err(|error| block_error(BlockError::TimestampDecode(error)))?;
+        let more_values = values
+            .next_bits()
+            .map_err(|error| block_error(BlockError::ValueDecode(error)))?;
+        if more_times.is_some() || more_values.is_some() {
+            return Err(block_error(BlockError::InvalidSampleCount));
+        }
+        if header.series_id != entry.series_id
+            || header.sample_count != entry.sample_count
+            || first.map(|first| (first, last)) != Some((entry.min_t_ns, entry.max_t_ns))
+        {
+            return Err(SegmentError::BlockMetadataMismatch {
+                offset: entry.offset,
+            });
         }
         Ok(samples)
     }
