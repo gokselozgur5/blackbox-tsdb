@@ -66,6 +66,25 @@ fn run() -> (Disk, Disk) {
     (catalog_io, wal_io)
 }
 
+// Reopens both files, registers channel B and resolves every recovered sample.
+fn recover(mut catalog_io: Disk, wal_io: Disk) -> Vec<Sample> {
+    let original = (catalog_io.bytes.clone(), wal_io.bytes.clone());
+    let mut catalog = SeriesCatalog::open(&mut catalog_io).unwrap();
+    catalog.register(key("B")).unwrap();
+    let mut samples = Vec::new();
+    let mut offset = WAL_HEADER_LEN;
+    while offset < wal_io.bytes.len() {
+        let tail = &wal_io.bytes[offset..];
+        let (id, sample, consumed) = decode_sample(tail, offset as u64).unwrap();
+        let resolved = catalog.iter().find(|entry| entry.0 == id);
+        let resolved = resolved.map(|entry| entry.1);
+        assert_eq!(resolved, Some(&key("A")), "files: {original:?}");
+        samples.push(sample);
+        offset += consumed;
+    }
+    samples
+}
+
 #[test]
 fn disk_crash_drops_only_unsynced_bytes() {
     let mut disk = Disk::default();
@@ -77,11 +96,9 @@ fn disk_crash_drops_only_unsynced_bytes() {
 }
 
 #[test]
-fn acknowledged_registration_survives_a_crash() {
+fn acknowledged_first_sample_resolves_after_a_crash() {
     let (mut catalog_io, mut wal_io) = run();
     catalog_io.crash();
     wal_io.crash();
-    let catalog = SeriesCatalog::open(&mut catalog_io).unwrap();
-    assert!(catalog.get(&key("A")).is_some());
-    assert!(wal_io.bytes.len() > WAL_HEADER_LEN);
+    assert_eq!(recover(catalog_io, wal_io), [FIRST]);
 }
