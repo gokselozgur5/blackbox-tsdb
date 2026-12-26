@@ -60,7 +60,10 @@ fn fresh_destination(
     state: &Snapshot,
     retired: &[crate::retire::RetiredSegment],
 ) -> Result<(), Error> {
-    use crate::{retire::same_destination, seal::SealError};
+    use crate::{
+        retire::{same_destination, same_file},
+        seal::SealError,
+    };
     use std::{fs, io};
 
     for candidate in [path, &path.with_extension("seg.tmp")] {
@@ -72,7 +75,9 @@ fn fresh_destination(
                     .path
                     .as_deref()
                     .or(segment.storage_path.as_deref())
-                    .is_some_and(|existing| same_destination(existing, candidate))
+                    .is_some_and(|existing| {
+                        same_destination(existing, candidate) || same_file(existing, candidate)
+                    })
             })
         {
             return Err(Error::Storage(SealError::Collision));
