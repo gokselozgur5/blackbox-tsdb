@@ -11,10 +11,21 @@ use crate::{
     views::IndexedSegmentView,
 };
 
+/// A merged item, ordered by its timestamp.
+trait Timed {
+    fn t_ns(&self) -> i64;
+}
+
+impl Timed for Sample {
+    fn t_ns(&self) -> i64 {
+        self.t_ns
+    }
+}
+
 /// One open block of a merge.
-struct Run<I> {
-    /// Next unyielded sample, or `None` until the block is read again.
-    head: Option<Sample>,
+struct Run<T, I> {
+    /// Next unyielded item, or `None` until the block is read again.
+    head: Option<T>,
     /// Directory position, which orders equal timestamps.
     key: (i64, u32),
     samples: I,
@@ -25,11 +36,11 @@ struct Run<I> {
 /// `blocks` and the items of each opened block must follow the scan direction.
 /// Runs that are not open together share one inline slot, so only overlapping
 /// blocks need heap space here.
-fn merge<'e, I: Iterator<Item = Result<Sample, SegmentError>>>(
+fn merge<'e, T: Timed, I: Iterator<Item = Result<T, SegmentError>>>(
     blocks: impl Iterator<Item = &'e DirectoryEntry>,
     descending: bool,
     mut open: impl FnMut(&'e DirectoryEntry) -> Result<I, SegmentError>,
-) -> impl Iterator<Item = Result<Sample, SegmentError>> {
+) -> impl Iterator<Item = Result<T, SegmentError>> {
     let precedes = move |a: (i64, (i64, u32)), b: (i64, (i64, u32))| {
         if descending {
             a > b
@@ -38,12 +49,12 @@ fn merge<'e, I: Iterator<Item = Result<Sample, SegmentError>>>(
         }
     };
     let mut blocks = blocks.peekable();
-    let mut lead: Option<Run<I>> = None;
-    let mut rest: Vec<Run<I>> = Vec::new();
+    let mut lead: Option<Run<T, I>> = None;
+    let mut rest: Vec<Run<T, I>> = Vec::new();
     std::iter::from_fn(move || loop {
         if let Some(run) = lead.as_mut().filter(|run| run.head.is_none()) {
             match run.samples.next() {
-                Some(Ok(sample)) => run.head = Some(sample),
+                Some(Ok(item)) => run.head = Some(item),
                 Some(Err(error)) => return Some(Err(error)),
                 None => lead = None,
             }
@@ -52,7 +63,7 @@ fn merge<'e, I: Iterator<Item = Result<Sample, SegmentError>>>(
             lead = rest.pop();
         }
         // Every run in `rest` holds a head, and so does `lead` by now.
-        let order = |run: &Run<I>| (run.head.map_or(0, |sample| sample.t_ns), run.key);
+        let order = |run: &Run<T, I>| (run.head.as_ref().map_or(0, Timed::t_ns), run.key);
         if let Some(run) = lead.as_mut() {
             for other in &mut rest {
                 if precedes(order(other), order(run)) {
