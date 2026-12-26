@@ -13,18 +13,27 @@ use std::{fs, io, path::PathBuf};
 
 /// A segment image holding one sample of series 1 at time 100.
 fn image() -> Vec<u8> {
+    image_of(&[100])
+}
+
+/// A segment image holding samples of series 1 at the given times.
+fn image_of(times: &[i64]) -> Vec<u8> {
     let series_id = blocks::SeriesId(1);
-    let (t_ns, value) = (100_i64, 1.0);
-    let block = blocks::encode_block(series_id, &[blocks::Sample { t_ns, value }]).unwrap();
+    let samples: Vec<_> = times
+        .iter()
+        .map(|&t_ns| blocks::Sample { t_ns, value: 1.0 })
+        .collect();
+    let (min_t_ns, max_t_ns) = (times[0], times[times.len() - 1]);
+    let block = blocks::encode_block(series_id, &samples).unwrap();
     let mut bytes = b"BSEG\x01\0\0\0".to_vec();
-    bytes.extend([t_ns.to_le_bytes(), t_ns.to_le_bytes()].concat());
+    bytes.extend([min_t_ns.to_le_bytes(), max_t_ns.to_le_bytes()].concat());
     bytes.extend(1u32.to_le_bytes());
     bytes.extend(crc32c(&bytes).to_le_bytes());
     let entry = DirectoryEntry {
         series_id,
-        sample_count: 1,
-        min_t_ns: t_ns,
-        max_t_ns: t_ns,
+        sample_count: times.len() as u32,
+        min_t_ns,
+        max_t_ns,
         offset: bytes.len() as u32,
         len: block.len() as u32,
     };
