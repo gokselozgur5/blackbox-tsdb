@@ -72,3 +72,29 @@ fn second_frame_reaching_the_threshold_flushes_both_with_one_sync() {
     }
     assert_eq!(disk.syncs, 1);
 }
+
+#[test]
+fn small_tail_stays_pending_until_the_deadline() {
+    let mut disk = disk();
+    {
+        let mut group = open(&mut disk, 2 * frame_len());
+        let ticket = group.enqueue(0, SERIES, SAMPLE).unwrap();
+        assert!(!group.poll(999_999).unwrap());
+        assert_eq!(ticket.outcome(), None);
+        assert!(group.poll(1_000_000).unwrap());
+        assert_eq!(ticket.outcome(), Some(&Ok(())));
+    }
+    assert_eq!(disk.syncs, 1);
+}
+
+#[test]
+fn frame_larger_than_the_threshold_is_durable_when_enqueue_returns() {
+    let mut disk = disk();
+    {
+        let mut group = open(&mut disk, 1);
+        let ticket = group.enqueue(0, SERIES, SAMPLE).unwrap();
+        assert_eq!(ticket.outcome(), Some(&Ok(())));
+        assert_eq!(group.durable_end(), WAL_HEADER_LEN + frame_len());
+    }
+    assert_eq!(disk.syncs, 1);
+}
