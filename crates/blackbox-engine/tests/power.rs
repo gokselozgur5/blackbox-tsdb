@@ -8,6 +8,7 @@ use blackbox_wal::{
 use std::io;
 
 const SEEDS: [u64; 10] = [1, 2, 3, 5, 8, 13, 21, 34, 55, 89];
+const SCHEDULES_PER_SEED: u64 = 1000;
 
 // Series, timestamp and value bits.
 type Entry = (u32, i64, u64);
@@ -236,9 +237,24 @@ fn acknowledged_a_survives_an_interrupted_b() {
 }
 
 #[test]
-fn a_seed_rebuilds_its_plan() {
-    let seed = SEEDS[0] << 32;
-    assert_eq!(format!("{:?}", plan(seed)), format!("{:?}", plan(seed)));
+fn ten_thousand_seeded_interruptions_lose_and_invent_nothing() {
+    let started = std::time::Instant::now();
+    let (mut present, mut absent) = (0, 0);
+    for base in SEEDS {
+        for index in 0..SCHEDULES_PER_SEED {
+            let seed = base << 32 | index;
+            if check(seed, &plan(seed)) {
+                present += 1;
+            } else {
+                absent += 1;
+            }
+        }
+    }
+    assert!(present + absent >= 10_000);
+    // Both allowed outcomes must occur, or the schedules test too little.
+    assert!(present > 0 && absent > 0);
+    let elapsed = started.elapsed();
+    eprintln!("present {present}, absent {absent}, {elapsed:?}");
 }
 
 #[test]
