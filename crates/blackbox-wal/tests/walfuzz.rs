@@ -1,4 +1,5 @@
-use blackbox_wal::{scan_recovery, StorageError};
+use blackbox_wal::{plan_repair, scan_recovery, RepairError, RepairIo, StorageError};
+use std::io;
 
 /// CRC-32C in its non-reflected form, so the reference shares no code with the library.
 fn reference_crc(bytes: &[u8]) -> u32 {
@@ -29,6 +30,23 @@ fn build_log(payloads: &[&[u8]]) -> (Vec<u8>, Vec<usize>) {
     (bytes, ends)
 }
 
+struct MemoryWal(Vec<u8>);
+
+impl RepairIo for MemoryWal {
+    fn read_snapshot(&mut self) -> io::Result<Vec<u8>> {
+        Ok(self.0.clone())
+    }
+
+    fn truncate(&mut self, len: u64) -> io::Result<()> {
+        self.0.truncate(len as usize);
+        Ok(())
+    }
+
+    fn sync(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 #[test]
 fn refuses_a_flipped_payload_bit_in_the_middle_of_three_frames() {
     let (mut input, ends) = build_log(&[b"first", b"second", b"third"]);
@@ -41,4 +59,8 @@ fn refuses_a_flipped_payload_bit_in_the_middle_of_three_frames() {
         ),
         "{result:?}"
     );
+    let mut wal = MemoryWal(input.clone());
+    let planned = plan_repair(&mut wal).map(|plan| plan.scan());
+    assert_eq!(planned, result.map_err(RepairError::InvalidWal));
+    assert_eq!(wal.0, input);
 }
