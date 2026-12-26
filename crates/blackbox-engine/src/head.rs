@@ -1,8 +1,8 @@
 use crate::budget::{Budget, BudgetError, Reservation, DEFAULT_BUFFER_BYTES};
+use crate::checkpoint;
 use crate::reservations::SeriesBuffer;
 use blackbox_wal::{
-    decode_sample, AppendError, AppendIo, RepairIo, Sample, SeriesId, StorageError, WalAppender,
-    WalHeader, WAL_HEADER_LEN,
+    AppendError, AppendIo, RepairIo, Sample, SeriesId, StorageError, WalAppender, WalHeader,
 };
 use std::{collections::HashMap, io, sync::Arc};
 
@@ -108,18 +108,23 @@ impl Head {
     /// Adds WAL records under the limits and ordering rule of [`Self::append`].
     ///
     /// The WAL must have a repaired tail and hold only unsealed records.
-    pub fn replayed(mut self, wal: &[u8]) -> Result<Self, RestoreError> {
+    pub fn replayed(self, wal: &[u8]) -> Result<Self, RestoreError> {
         WalHeader::decode(wal).map_err(RestoreError::Wal)?;
-        let mut sink = Replayed(&wal[..WAL_HEADER_LEN]);
+        self.replay(&checkpoint::scan(wal)?)
+    }
+
+    fn replay(mut self, records: &[(SeriesId, Sample)]) -> Result<Self, RestoreError> {
+        let header = WalHeader {
+            flags: 0,
+            created_ns: 0,
+        }
+        .encode();
+        let mut sink = Replayed(&header);
         let mut appender = WalAppender::open(&mut sink)
             .map_err(|error| RestoreError::Head(HeadError::Wal(error)))?;
-        let mut offset = WAL_HEADER_LEN;
-        while offset < wal.len() {
-            let (series, sample, consumed) =
-                decode_sample(&wal[offset..], offset as u64).map_err(RestoreError::Wal)?;
+        for &(series, sample) in records {
             self.append(&mut appender, series, sample)
                 .map_err(RestoreError::Head)?;
-            offset += consumed;
         }
         Ok(self)
     }

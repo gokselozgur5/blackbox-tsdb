@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 pub mod budget;
+mod checkpoint;
 pub mod compaction;
 pub mod crash_reduce;
 pub mod engine;
