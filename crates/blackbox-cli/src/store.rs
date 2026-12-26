@@ -428,7 +428,11 @@ fn marked_log(offset: usize) -> io::Error {
 }
 
 fn repair_error(error: RepairError) -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}"))
+    let kind = match error {
+        RepairError::Io(kind) => kind,
+        _ => io::ErrorKind::InvalidData,
+    };
+    io::Error::new(kind, format!("{error:?}"))
 }
 
 fn decode_accepted(bytes: &[u8]) -> io::Result<Vec<IngestSample>> {
