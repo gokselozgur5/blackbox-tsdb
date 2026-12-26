@@ -1,4 +1,8 @@
-//! Records a few samples and seals them into a file in a scratch directory.
+//! Backup and restore walkthrough on disposable local directories.
+//!
+//! Record samples, seal them to a file, copy the sealed file to a second
+//! directory and reopen from the copy. Run it with
+//! `cargo run -p blackbox-engine --example restore_example`.
 
 use blackbox_engine::{engine::Engine, head::Head};
 use blackbox_segment::{blocks, directory::DirectoryEntry};
@@ -118,7 +122,18 @@ pub fn restore(dir: &Path) -> Outcome<Vec<Sample>> {
 }
 
 fn main() -> Outcome<()> {
-    let original = Scratch::new()?;
+    let (original, copy) = (Scratch::new()?, Scratch::new()?);
     record(&original.0)?;
-    back_up(&original.0, &Scratch::new()?.0)
+    let before = contents(&original.0)?;
+    back_up(&original.0, &copy.0)?;
+    let restored = restore(&copy.0)?;
+    if contents(&original.0)? != before {
+        return Err("the original recording changed".into());
+    }
+    println!("restored samples: {}", restored.len());
+    for Sample { t_ns, value } in &restored {
+        println!("t_ns={t_ns} value_bits={:#018x}", value.to_bits());
+    }
+    println!("summary: restored from a sealed copy, original unchanged");
+    Ok(())
 }
