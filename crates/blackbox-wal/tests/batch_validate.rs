@@ -1,4 +1,6 @@
-use blackbox_wal::{AppendIo, BatchError, RepairIo, Sample, SeriesId, StorageError, WalAppender};
+use blackbox_wal::{
+    AppendError, AppendIo, BatchError, RepairIo, Sample, SeriesId, StorageError, WalAppender,
+};
 use std::io;
 
 #[derive(Default)]
@@ -76,4 +78,44 @@ fn backwards_final_sample_rejects_the_whole_batch_without_side_effects() {
     assert_eq!(wal.append_batch(&batch), rejected(3, 2, 5, 4));
     let (series, sample) = entry(1, 1);
     assert_eq!(wal.append(series, sample), Ok(()));
+}
+
+#[test]
+fn violation_against_a_durable_timestamp_reports_its_first_input_index() {
+    let mut backend = empty_wal();
+    let mut wal = WalAppender::open(&mut backend).unwrap();
+    let (series, sample) = entry(7, 100);
+    wal.append(series, sample).unwrap();
+    let batch = [entry(8, 1), entry(7, 99), entry(8, 0)];
+    assert_eq!(wal.append_batch(&batch), rejected(1, 7, 100, 99));
+    assert_eq!(
+        (wal.written_end(), wal.confirmed_durable_end()),
+        (42, Some(42))
+    );
+    drop(wal);
+    assert_eq!((backend.bytes.len(), backend.syncs), (42, 1));
+
+    let mut reopened = WalAppender::open(&mut backend).unwrap();
+    assert_eq!(reopened.append_batch(&batch), rejected(1, 7, 100, 99));
+}
+
+#[test]
+fn valid_batch_matches_single_appends_and_syncs_once() {
+    let batch = [entry(1, 10), entry(2, 5), entry(1, 10), entry(2, 6)];
+    let mut single = empty_wal();
+    let mut wal = WalAppender::open(&mut single).unwrap();
+    for (series, sample) in batch {
+        wal.append(series, sample).unwrap();
+    }
+
+    let mut backend = empty_wal();
+    let mut wal = WalAppender::open(&mut backend).unwrap();
+    assert_eq!(wal.append_batch(&batch), Ok(()));
+    assert_eq!(wal.confirmed_durable_end(), Some(120));
+    let (series, sample) = entry(1, 9);
+    assert!(matches!(
+        wal.append(series, sample),
+        Err(AppendError::Storage(_))
+    ));
+    assert_eq!((&backend.bytes, backend.syncs), (&single.bytes, 1));
 }
