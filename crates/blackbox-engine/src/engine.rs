@@ -52,6 +52,9 @@ impl Engine {
     /// bytes reports success without writing a second copy.
     pub fn reopen(head: Head, sealed: Vec<Vec<u8>>, wal: &[u8]) -> Result<Self, RestoreError> {
         let head = head.restored(&sealed)?.replayed(wal)?;
+        checkpoint::scan(wal)?
+            .refuse_replaced(&sealed)
+            .map_err(RestoreError::Checkpoint)?;
         Ok(Self::with_images(head, sealed))
     }
 

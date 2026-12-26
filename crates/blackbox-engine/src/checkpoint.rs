@@ -27,6 +27,9 @@ pub enum CheckpointError {
     /// Remove the named file and recover again. The samples stay in the log or
     /// in the segment of the later seal.
     ReplacedSeal(PathBuf),
+    /// The supplied image at `index` is one more copy of the image of a
+    /// retried seal than the log committed.
+    ReplacedImage { index: usize },
     /// The file of an open seal could not be published again.
     Publish(std::io::ErrorKind),
     /// The resolution of an open seal could not be made durable.
@@ -59,6 +62,22 @@ pub(crate) struct Log {
 }
 
 impl Log {
+    /// [Self::decide] for images without file names: for a seal that a later
+    /// begin mark followed, refuses more copies of its image than committed.
+    pub(crate) fn refuse_replaced(&self, images: &[Vec<u8>]) -> Result<(), CheckpointError> {
+        for mark in &self.followed {
+            let same = |seal: &&SealMark| {
+                seal.image_len() == mark.image_len() && seal.image_crc() == mark.image_crc()
+            };
+            let seals = self.committed.iter().filter(same).count();
+            let holds = |i: &usize| mark.names_image(&images[*i]);
+            if let Some(index) = (0..images.len()).filter(holds).nth(seals) {
+                return Err(CheckpointError::ReplacedImage { index });
+            }
+        }
+        Ok(())
+    }
+
     /// Decides an open seal from the supplied files. It happened if a file it
     /// names holds its image, whose samples are then dropped, and did not happen
     /// if no file has that name. Returns the mark and, if it happened, the
