@@ -1,6 +1,13 @@
+use blackbox_engine::{engine::Engine, head::Head};
 use blackbox_segment::{blocks, directory::DirectoryEntry, footer::SegmentView};
-use blackbox_wal::{crc32c, WalHeader, WAL_HEADER_LEN};
+use blackbox_wal::{crc32c, LockedWal, Sample, SeriesId, WalAppender, WalHeader};
 use std::{fs, path::PathBuf};
+
+const ONE: SeriesId = SeriesId(1);
+
+fn sample(t_ns: i64) -> Sample {
+    Sample { t_ns, value: 1.0 }
+}
 
 /// A segment image holding one sample of series 1 at each time.
 fn image(times: &[i64]) -> Vec<u8> {
@@ -57,6 +64,12 @@ impl Store {
     fn file(&self, name: &str) -> PathBuf {
         self.0.join(name)
     }
+
+    fn wal(&self) -> LockedWal {
+        let mut options = fs::OpenOptions::new();
+        let file = options.read(true).write(true).open(self.file("log.wal"));
+        LockedWal::lock(file.unwrap()).unwrap()
+    }
 }
 
 impl Drop for Store {
@@ -66,8 +79,17 @@ impl Drop for Store {
 }
 
 #[test]
-fn a_new_store_holds_only_a_log_header() {
-    let store = Store::new("header");
-    let log = fs::read(store.file("log.wal")).unwrap();
-    assert_eq!(log.len(), WAL_HEADER_LEN);
+fn a_checkpointed_seal_publishes_the_image_once() {
+    let store = Store::new("publish");
+    let engine = Engine::new(Head::new(2, 8));
+    let mut file = store.wal();
+    let mut wal = WalAppender::open(&mut file).unwrap();
+    engine.append(&mut wal, ONE, sample(100)).unwrap();
+    let path = store.file("g1.seg");
+    engine
+        .seal_file_checkpointed(&mut wal, &path, image(&[100]))
+        .unwrap();
+    assert_eq!(fs::read(&path).unwrap(), image(&[100]));
+    let view = engine.snapshot().unwrap();
+    assert_eq!(view.scan(ONE, 0, 200).unwrap(), [sample(100)]);
 }
