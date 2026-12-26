@@ -1,8 +1,8 @@
 use blackbox_bridge::csvin::{import_csv, CsvInError, CsvSchema};
-use blackbox_bridge::csvout::export_csv;
+use blackbox_bridge::csvout::{export_csv, CsvOutError};
 use blackbox_engine::{engine::Engine, head::Head};
 use blackbox_wal::{AppendIo, RepairIo, Sample, SeriesId, WalAppender, WalHeader};
-use std::io;
+use std::io::{self, BufWriter, Write};
 
 struct MemoryWal(Vec<u8>);
 
@@ -127,4 +127,32 @@ fn invalid_nan_payload_text_is_rejected() {
         let result = import_csv(csv.as_bytes(), &schema, &engine, &mut wal);
         assert_eq!(result, Err(CsvInError::Malformed { row: 2 }), "{value}");
     }
+}
+
+struct FailWrite;
+
+impl Write for FailWrite {
+    fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+        Err(io::ErrorKind::BrokenPipe.into())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+type Row = Result<(SeriesId, Sample), &'static str>;
+
+#[test]
+fn unflushable_output_is_not_reported_as_success() {
+    let output = BufWriter::with_capacity(64, FailWrite);
+    let result = export_csv(output, Vec::<Row>::new(), |_| None);
+    assert!(matches!(result, Err(CsvOutError::Io(_))), "{result:?}");
+}
+
+#[test]
+fn successful_export_leaves_nothing_buffered() {
+    let mut output = BufWriter::new(Vec::new());
+    export_csv(&mut output, Vec::<Row>::new(), |_| None).unwrap();
+    assert!(output.buffer().is_empty());
+    assert_eq!(output.get_ref().as_slice(), b"channel,t_ns,value\n");
 }
