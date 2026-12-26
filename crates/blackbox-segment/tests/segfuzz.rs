@@ -139,3 +139,43 @@ fn moved_footer_index_offsets_are_rejected_after_resealing() {
         assert_rejected(&format!("footer index offset = {value}"), &bytes);
     }
 }
+
+/// The file offsets and lengths of the blocks in a control image.
+fn extents(bytes: &[u8]) -> Vec<(usize, usize)> {
+    let view = SegmentView::open(bytes).unwrap();
+    view.blocks()
+        .map(|(entry, _)| (entry.offset as usize, entry.len as usize))
+        .collect()
+}
+
+/// Require open and both scans to report a structured block error.
+fn assert_block_rejected(input: &str, bytes: &[u8], series: u32) {
+    let outcome = std::panic::catch_unwind(|| {
+        let view = IndexedSegmentView::open(bytes).unwrap();
+        let id = SeriesId(series);
+        let samples = view.scan_series(id, 0, 100).unwrap();
+        let times = view.scan_series_timestamps(id, 0, 100).unwrap();
+        let sample = samples.filter_map(Result::err).next();
+        let time = times.filter_map(Result::err).next();
+        [SegmentView::open(bytes).err(), sample, time]
+    });
+    let Ok(errors) = outcome else {
+        panic!("first failing input: {input}: panicked");
+    };
+    for error in errors {
+        assert!(
+            matches!(error, Some(SegmentError::Block { .. })),
+            "first failing input: {input}: got {error:?}"
+        );
+    }
+}
+
+#[test]
+fn a_lengthened_payload_is_rejected_with_a_fresh_block_checksum() {
+    let mut bytes = image();
+    let (start, len) = extents(&bytes)[0];
+    bytes[start + 12..][..4].copy_from_slice(&u32::MAX.to_le_bytes());
+    let crc = checksum(&bytes[start + 4..start + len]);
+    bytes[start..][..4].copy_from_slice(&crc.to_le_bytes());
+    assert_block_rejected("series 1 payload bit length = u32::MAX", &bytes, 1);
+}
