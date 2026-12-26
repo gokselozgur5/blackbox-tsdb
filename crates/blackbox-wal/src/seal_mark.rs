@@ -80,6 +80,16 @@ impl SealMark {
         self.kind
     }
 
+    /// Returns the recorded image length in bytes.
+    pub fn image_len(&self) -> u64 {
+        self.image_len
+    }
+
+    /// Returns the recorded CRC32C checksum of the image.
+    pub fn image_crc(&self) -> u32 {
+        self.image_crc
+    }
+
     /// Returns true when `image` has the recorded length and checksum.
     pub fn names_image(&self, image: &[u8]) -> bool {
         self.image_len == image.len() as u64 && self.image_crc == crc32c(image)
