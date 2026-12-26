@@ -258,8 +258,8 @@ impl AppendIo for Memory {
     }
 }
 
-/// Import a recording into an empty store and export everything it holds.
-fn round_trip(recording: &[u8]) -> Vec<u8> {
+/// Import a recording into an empty store.
+fn import(recording: &[u8]) -> (Engine, Vec<McapChannel>) {
     let mut catalog_io = Memory(Vec::new());
     let header = WalHeader {
         flags: 0,
@@ -277,6 +277,12 @@ fn round_trip(recording: &[u8]) -> Vec<u8> {
             series,
         })
         .collect();
+    (engine, channels)
+}
+
+/// Import a recording into an empty store and export everything it holds.
+fn round_trip(recording: &[u8]) -> Vec<u8> {
+    let (engine, channels) = import(recording);
     let mut exported = Vec::new();
     export_mcap(&mut exported, &engine.snapshot().unwrap(), &channels).unwrap();
     exported
@@ -314,4 +320,27 @@ fn a_flipped_payload_bit_is_reported_with_its_record() {
     assert_eq!(report.as_deref(), Some(wanted));
     let short = first_mismatch(&expected, &expected[..1]).unwrap();
     assert!(short.ends_with("found no record"), "{short}");
+}
+
+#[test]
+fn an_imported_payload_keeps_its_bits_in_the_engine() {
+    let mut file = MAGIC.to_vec();
+    push_record(&mut file, 0x01, &[0; 8]);
+    channel(&mut file, 7, "/imu", &[]);
+    message(&mut file, 7, 7, 1.0f64.to_bits());
+    push_record(&mut file, 0x0f, &0u32.to_le_bytes());
+    push_record(&mut file, 0x02, &[0; 20]);
+    file.extend(MAGIC);
+    let read = records(&file).unwrap();
+    assert_eq!(read.len(), 1);
+    assert_eq!((read[0].log_time, read[0].bits), (7, 0x3FF0_0000_0000_0000));
+    let (engine, channels) = import(&file);
+    let snapshot = engine.snapshot().unwrap();
+    let held = snapshot.scan(channels[0].series, i64::MIN, i64::MAX);
+    let held: Vec<(i64, u64)> = held
+        .unwrap()
+        .into_iter()
+        .map(|sample| (sample.t_ns, sample.value.to_bits()))
+        .collect();
+    assert_eq!(held, [(7, read[0].bits)]);
 }
