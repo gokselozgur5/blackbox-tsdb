@@ -158,6 +158,34 @@ fn read_log(path: &Path) -> Result<Option<Vec<u8>>, RangeError> {
     fs::read(path).map(Some).map_err(RangeError::Io)
 }
 
+fn has_mark_after(log: &[u8], mut offset: usize) -> bool {
+    while let Some(rest) = log.get(offset..) {
+        match decode_record(rest, offset as u64) {
+            Ok((WalRecord::Mark(_), _)) => return true,
+            Ok((_, consumed)) => offset += consumed,
+            // The end of the log, or a record that is still being written.
+            Err(_) => break,
+        }
+    }
+    false
+}
+
+/// Reads the segments and a log that describes exactly them.
+///
+/// A begin mark is durable before its segment is published, so the first copy of
+/// the log stands if no mark follows its end once the segments are read.
+fn load_store(dir: &Path) -> Result<(Vec<Segment>, Option<Vec<u8>>), RangeError> {
+    let path = dir.join("ingest.wal");
+    loop {
+        let log = read_log(&path)?;
+        let segments = load_segments(dir)?;
+        let end = log.as_ref().map_or(WAL_HEADER_LEN, Vec::len);
+        if !read_log(&path)?.is_some_and(|later| has_mark_after(&later, end)) {
+            return Ok((segments, log));
+        }
+    }
+}
+
 fn channel_cursors(
     series: SeriesId,
     segments: &[Segment],
@@ -201,8 +229,7 @@ pub fn stream_range(
     if start_ns > end_ns {
         return Err(RangeError::ReversedBounds { start_ns, end_ns });
     }
-    let segments = load_segments(dir)?;
-    let log = read_log(&dir.join("ingest.wal"))?;
+    let (segments, log) = load_store(dir)?;
     let head = match &log {
         Some(bytes) => load_head(bytes, &segments)?,
         None => Vec::new(),
