@@ -13,6 +13,9 @@ use blackbox_wal::{
     WAL_HEADER_LEN,
 };
 
+/// The path and the image of one segment file.
+type Segment = (PathBuf, Vec<u8>);
+
 /// A range stream could not be read or written.
 #[derive(Debug)]
 pub enum RangeError {
@@ -83,15 +86,8 @@ pub(crate) fn write_row(
     out.write_all(&bytes).map_err(RangeError::Output)
 }
 
-fn load_head(
-    path: &Path,
-    segments: &[(PathBuf, Vec<u8>)],
-) -> Result<Vec<(SeriesId, Sample)>, RangeError> {
-    if !path.exists() {
-        return Ok(Vec::new());
-    }
-    let bytes = fs::read(path).map_err(RangeError::Io)?;
-    WalHeader::decode(&bytes).map_err(RangeError::InvalidWal)?;
+fn load_head(bytes: &[u8], segments: &[Segment]) -> Result<Vec<(SeriesId, Sample)>, RangeError> {
+    WalHeader::decode(bytes).map_err(RangeError::InvalidWal)?;
     let mut samples = Vec::new();
     // The last unresolved begin mark, the samples before it and its offset.
     let mut open: Option<(SealMark, usize, u64)> = None;
@@ -127,7 +123,7 @@ fn load_head(
         return Err(RangeError::OpenSeal { name, offset });
     }
     for mark in followed.iter().filter(|mark| !committed.contains(mark)) {
-        let holds = |(path, image): &(PathBuf, Vec<u8>)| {
+        let holds = |(path, image): &Segment| {
             path.file_name() == Some(OsStr::new(mark.name())) && mark.names_image(image)
         };
         if segments.iter().any(holds) {
@@ -138,7 +134,7 @@ fn load_head(
     Ok(samples)
 }
 
-fn load_segments(dir: &Path) -> Result<Vec<(PathBuf, Vec<u8>)>, RangeError> {
+fn load_segments(dir: &Path) -> Result<Vec<Segment>, RangeError> {
     let mut paths = Vec::new();
     for entry in fs::read_dir(dir).map_err(RangeError::Io)? {
         let path = entry.map_err(RangeError::Io)?.path();
@@ -155,9 +151,16 @@ fn load_segments(dir: &Path) -> Result<Vec<(PathBuf, Vec<u8>)>, RangeError> {
     Ok(images)
 }
 
+fn read_log(path: &Path) -> Result<Option<Vec<u8>>, RangeError> {
+    if !path.exists() {
+        return Ok(None);
+    }
+    fs::read(path).map(Some).map_err(RangeError::Io)
+}
+
 fn channel_cursors(
     series: SeriesId,
-    segments: &[(PathBuf, Vec<u8>)],
+    segments: &[Segment],
     head: &[(SeriesId, Sample)],
     start_ns: i64,
     end_ns: i64,
@@ -199,7 +202,11 @@ pub fn stream_range(
         return Err(RangeError::ReversedBounds { start_ns, end_ns });
     }
     let segments = load_segments(dir)?;
-    let head = load_head(&dir.join("ingest.wal"), &segments)?;
+    let log = read_log(&dir.join("ingest.wal"))?;
+    let head = match &log {
+        Some(bytes) => load_head(bytes, &segments)?,
+        None => Vec::new(),
+    };
     let mut sources = Vec::new();
     for &series in channels {
         for samples in channel_cursors(series, &segments, &head, start_ns, end_ns)? {
