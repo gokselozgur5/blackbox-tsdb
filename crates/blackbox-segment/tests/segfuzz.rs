@@ -183,6 +183,15 @@ fn assert_block_rejected(input: &str, bytes: &[u8], series: u32) {
 }
 
 #[test]
+#[should_panic(expected = "ChecksumMismatch")]
+fn block_assertion_refuses_a_stale_checksum() {
+    let mut bytes = image();
+    let (start, _) = extents(&bytes)[0];
+    bytes[start] ^= 1;
+    assert_block_rejected("stale block checksum", &bytes, 1);
+}
+
+#[test]
 fn nested_bit_lengths_are_rejected_with_a_fresh_block_checksum() {
     let control = image();
     for (series, (start, len)) in (1..).zip(extents(&control)) {
