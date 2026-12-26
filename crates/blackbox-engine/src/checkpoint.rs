@@ -94,7 +94,7 @@ impl Log {
     }
 
     /// A commit mark can reach the log although its sync failed. The retry then
-    /// commits an image with more samples than the records its own mark covers.
+    /// commits an image with samples that its own mark does not cover.
     /// Moves the committed seals that such a retry replaced to `followed`.
     fn supersede(&mut self, held: &HeldSamples) {
         let mut next = 0;
@@ -105,8 +105,9 @@ impl Log {
         }
     }
 
-    /// Replaces seals before index `end` until their records and `covered` add
-    /// up to the samples of the image of `mark`. Returns the new index and count.
+    /// Replaces seals before index `end` until their records and `covered` hold
+    /// every sample of the image of `mark`, counting repeats. Records that the
+    /// image lacks come from failed appends. Returns the new index and records.
     fn replace_earlier(
         &mut self,
         mark: &SealMark,
@@ -115,11 +116,12 @@ impl Log {
         mut covered: Records,
     ) -> (usize, Records) {
         let key = (mark.image_len(), mark.image_crc());
-        let count = |series: &Samples| series.values().map(Vec::len).sum();
-        let held = held.get(&key).map_or(0, count);
-        while covered.len() < held && end > 0 {
+        let mut missing = Missing::new(held.get(&key));
+        missing.cover(&covered);
+        while !missing.0.is_empty() && end > 0 {
             end -= 1;
             let (earlier, records) = self.committed.remove(end);
+            missing.cover(&records);
             covered.extend(records);
             self.followed.push(earlier);
         }
@@ -198,6 +200,34 @@ fn held_samples(images: &[Vec<u8>]) -> HeldSamples {
         ((image.len() as u64, crc32c(image)), samples)
     };
     images.iter().map(entry).collect()
+}
+
+/// How often each sample of an image, by series, time and value bits, is
+/// not yet covered by a record.
+struct Missing(HashMap<(u32, i64, u64), usize>);
+
+impl Missing {
+    fn new(image: Option<&Samples>) -> Self {
+        let mut missing = HashMap::new();
+        for (&series, samples) in image.into_iter().flatten() {
+            for &(t_ns, value) in samples {
+                *missing.entry((series, t_ns, value)).or_insert(0) += 1;
+            }
+        }
+        Self(missing)
+    }
+
+    fn cover(&mut self, records: &[(SeriesId, Sample)]) {
+        for (series, sample) in records {
+            let key = (series.0, sample.t_ns, sample.value.to_bits());
+            if let Some(count) = self.0.get_mut(&key) {
+                *count -= 1;
+                if *count == 0 {
+                    self.0.remove(&key);
+                }
+            }
+        }
+    }
 }
 
 /// Records the decision on an open seal in the log, after making every file of a
