@@ -4,6 +4,7 @@ use crate::{
     head::RestoreError,
     seal::{seal, FileSeal, SealError},
 };
+use blackbox_segment::footer::SegmentView;
 use blackbox_wal::{
     decode_record, AppendError, AppendIo, MarkKind, Sample, SealMark, SeriesId, WalAppender,
     WalRecord, WAL_HEADER_LEN,
@@ -73,7 +74,8 @@ pub(crate) struct Log {
 impl Log {
     /// [Self::decide] for images without file names: for a seal that a later
     /// begin mark followed, refuses more copies of its image than committed.
-    pub(crate) fn refuse_replaced(&self, images: &[Vec<u8>]) -> Result<(), CheckpointError> {
+    pub(crate) fn refuse_replaced(&mut self, images: &[Vec<u8>]) -> Result<(), CheckpointError> {
+        self.supersede(images);
         for mark in &self.followed {
             let same = |(seal, _): &&(SealMark, usize)| {
                 seal.image_len() == mark.image_len() && seal.image_crc() == mark.image_crc()
@@ -85,6 +87,38 @@ impl Log {
             }
         }
         Ok(())
+    }
+
+    /// A commit mark can reach the log although its sync failed. The retry then
+    /// commits an image with more samples than the records its own mark covers.
+    /// Moves the committed seals that such a retry replaced to `followed`.
+    fn supersede(&mut self, images: &[Vec<u8>]) {
+        let mut next = 0;
+        while let Some((mark, covered)) = self.committed.get(next).cloned() {
+            let (at, covered) = self.replace_earlier(&mark, images, next, covered);
+            self.committed[at].1 = covered;
+            next = at + 1;
+        }
+    }
+
+    /// Replaces seals before index `end` until their records and `covered` add
+    /// up to the samples of the image of `mark`. Returns the new index and count.
+    fn replace_earlier(
+        &mut self,
+        mark: &SealMark,
+        images: &[Vec<u8>],
+        mut end: usize,
+        mut covered: usize,
+    ) -> (usize, usize) {
+        let image = images.iter().find(|image| mark.names_image(image));
+        let held = image.map_or(0, |image| sample_count(image));
+        while covered < held && end > 0 {
+            end -= 1;
+            let (earlier, records) = self.committed.remove(end);
+            covered += records;
+            self.followed.push(earlier);
+        }
+        (end, covered)
     }
 
     /// Decides an open seal from the supplied files. It happened if a file it
@@ -99,6 +133,7 @@ impl Log {
         paths: &[PathBuf],
         images: &[Vec<u8>],
     ) -> Result<Option<(SealMark, Vec<usize>)>, CheckpointError> {
+        self.supersede(images);
         for mark in &self.followed {
             let name = Some(OsStr::new(mark.name()));
             let holds = |i: &usize| paths[*i].file_name() == name && mark.names_image(&images[*i]);
@@ -135,6 +170,14 @@ impl Log {
         }
         Ok(Some((mark, files)))
     }
+}
+
+/// The samples in a segment image, or none if it cannot be read.
+fn sample_count(image: &[u8]) -> usize {
+    SegmentView::open(image).map_or(0, |view| {
+        let entries = view.directory().entries().iter();
+        entries.map(|entry| entry.sample_count as usize).sum()
+    })
 }
 
 /// Records the decision on an open seal in the log, after making every file of a
