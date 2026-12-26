@@ -149,7 +149,7 @@ fn a_return_to_the_first_name_reads_the_sample_once() {
 }
 
 /// The first commit of a file is still read after a later seal reuses its name.
-/// Only a restarted engine accepts that name again.
+/// Only an engine that does not know the name, such as a reopened one, accepts it again.
 #[test]
 fn a_file_of_an_earlier_commit_is_not_refused() {
     let store = Store::new("earlier");
@@ -166,8 +166,8 @@ fn a_file_of_an_earlier_commit_is_not_refused() {
         .seal_file_checkpointed(&mut wal, &path, image())
         .unwrap();
     drop(file);
-    let sealed = vec![(path.clone(), image())];
-    let engine = Engine::recover(Head::new(2, 8), sealed, &mut store.wal()).unwrap();
+    let bytes = fs::read(store.file("log.wal")).unwrap();
+    let engine = Engine::reopen(Head::new(2, 8), vec![image()], &bytes).unwrap();
     let mut log = RecordingIo::new(store.wal());
     // Calls count from the opening read at 0; 5 writes the committed mark.
     let kind = io::ErrorKind::Other;
