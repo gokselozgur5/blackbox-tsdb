@@ -9,4 +9,5 @@ pub mod lttb;
 pub mod merge;
 pub mod selection_scan;
 pub mod series_rollup;
+pub mod vector;
 pub mod windows;
