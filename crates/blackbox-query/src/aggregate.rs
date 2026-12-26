@@ -56,12 +56,16 @@ fn start(window: Window, value: f64) -> WindowAggregate {
 fn observe(row: &mut WindowAggregate, value: f64) {
     row.count += 1;
     row.sum += value;
-    if row.min.is_nan() || value.is_nan() {
+    widen(row, value, value);
+}
+
+fn widen(row: &mut WindowAggregate, min: f64, max: f64) {
+    if row.min.is_nan() || min.is_nan() || max.is_nan() {
         row.min = f64::NAN;
         row.max = f64::NAN;
     } else {
-        row.min = row.min.min(value);
-        row.max = row.max.max(value);
+        row.min = row.min.min(min);
+        row.max = row.max.max(max);
     }
 }
 
