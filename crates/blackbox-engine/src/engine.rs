@@ -81,7 +81,7 @@ impl Engine {
         WalHeader::decode(&bytes).map_err(RestoreError::Wal)?;
         let images: Vec<_> = sealed.into_iter().map(|(_, image)| image).collect();
         let log = checkpoint::scan(&bytes)?;
-        let head = head.restored(&images)?.replay(&log)?;
+        let head = head.restored(&images)?.replay(&log.unsealed)?;
         Ok(Self::with_images(head, images))
     }
 

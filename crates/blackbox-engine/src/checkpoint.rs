@@ -8,13 +8,21 @@ use blackbox_wal::{decode_record, MarkKind, Sample, SeriesId, WalRecord, WAL_HEA
 pub enum CheckpointError {
     /// The mark at `offset` does not close an open seal of the same image.
     UnmatchedMark { offset: u64 },
+    /// The seal begun at `offset` is unresolved; only recovery can decide it.
+    OpenSeal { offset: u64 },
 }
 
-/// Returns the samples to replay from a log whose header has been checked:
-/// those that no committed seal covers.
-pub(crate) fn scan(wal: &[u8]) -> Result<Vec<(SeriesId, Sample)>, RestoreError> {
+/// The samples of a log that no committed seal covers.
+pub(crate) struct Log {
+    pub(crate) unsealed: Vec<(SeriesId, Sample)>,
+    /// The offset of an unresolved begin mark.
+    pub(crate) open: Option<u64>,
+}
+
+/// Reads the records of a log whose header has been checked.
+pub(crate) fn scan(wal: &[u8]) -> Result<Log, RestoreError> {
     let mut unsealed = Vec::new();
-    // The last unresolved begin mark and the number of samples before it.
+    // The last unresolved begin mark, the samples before it and its offset.
     let mut open = None;
     let mut offset = WAL_HEADER_LEN;
     while offset < wal.len() {
@@ -23,15 +31,15 @@ pub(crate) fn scan(wal: &[u8]) -> Result<Vec<(SeriesId, Sample)>, RestoreError> 
         match record {
             WalRecord::Sample(series, sample) => unsealed.push((series, sample)),
             WalRecord::Mark(mark) if mark.kind() == MarkKind::Begin => {
-                open = Some((mark, unsealed.len()));
+                open = Some((mark, unsealed.len(), offset as u64));
             }
             WalRecord::Mark(mark) => {
                 let unmatched = CheckpointError::UnmatchedMark {
                     offset: offset as u64,
                 };
-                let (_, cut) = open
+                let (_, cut, _) = open
                     .take()
-                    .filter(|(begin, _)| mark == begin.committed() || mark == begin.aborted())
+                    .filter(|(begin, ..)| mark == begin.committed() || mark == begin.aborted())
                     .ok_or(RestoreError::Checkpoint(unmatched))?;
                 if mark.kind() == MarkKind::Committed {
                     unsealed.drain(..cut);
@@ -40,5 +48,6 @@ pub(crate) fn scan(wal: &[u8]) -> Result<Vec<(SeriesId, Sample)>, RestoreError> 
         }
         offset += consumed;
     }
-    Ok(unsealed)
+    let open = open.map(|(.., offset)| offset);
+    Ok(Log { unsealed, open })
 }
