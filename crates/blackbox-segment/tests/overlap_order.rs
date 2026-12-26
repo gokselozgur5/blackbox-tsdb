@@ -1,0 +1,74 @@
+//! Range scans return time order when blocks of one series overlap.
+
+use blackbox_segment::{
+    blocks::{encode_block, Sample, SeriesId},
+    directory::DirectoryEntry,
+    views::IndexedSegmentView,
+};
+
+const SERIES: SeriesId = SeriesId(1);
+
+fn checksum(bytes: &[u8]) -> u32 {
+    !bytes.iter().fold(u32::MAX, |crc, &byte| {
+        (0..8).fold(crc ^ u32::from(byte), |crc, _| {
+            (crc >> 1) ^ (0x82f6_3b78 & 0u32.wrapping_sub(crc & 1))
+        })
+    })
+}
+
+/// Seal blocks in directory order; each value is its block index.
+fn image(blocks: &[&[i64]]) -> Vec<u8> {
+    let times = || blocks.iter().flat_map(|block| block.iter().copied());
+    let mut bytes = b"BSEG\x01\0\0\0".to_vec();
+    let bounds = [times().min().unwrap(), times().max().unwrap()];
+    bytes.extend(bounds.into_iter().flat_map(i64::to_le_bytes));
+    bytes.extend((blocks.len() as u32).to_le_bytes());
+    bytes.extend(checksum(&bytes).to_le_bytes());
+    let mut directory = Vec::new();
+    for (index, block_times) in blocks.iter().enumerate() {
+        let value = index as f64;
+        let samples: Vec<_> = block_times
+            .iter()
+            .map(|&t_ns| Sample { t_ns, value })
+            .collect();
+        let block = encode_block(SERIES, &samples).unwrap();
+        let entry = DirectoryEntry {
+            series_id: SERIES,
+            sample_count: samples.len() as u32,
+            min_t_ns: block_times[0],
+            max_t_ns: block_times[block_times.len() - 1],
+            offset: bytes.len() as u32,
+            len: block.len() as u32,
+        };
+        directory.extend(entry.to_bytes());
+        bytes.extend(block);
+    }
+    let index = bytes.len() as u64;
+    bytes.extend(&directory);
+    bytes.extend(index.to_le_bytes());
+    bytes.extend(checksum(&directory).to_le_bytes());
+    bytes.extend(b"GESB");
+    bytes
+}
+
+fn scan(blocks: &[&[i64]], reverse: bool) -> Vec<(i64, f64)> {
+    let bytes = image(blocks);
+    let view = IndexedSegmentView::open(&bytes).unwrap();
+    let pair = |sample: Result<Sample, _>| {
+        let sample: Sample = sample.unwrap();
+        (sample.t_ns, sample.value)
+    };
+    if reverse {
+        let scan = view.scan_series_reverse(SERIES, i64::MIN, i64::MAX);
+        scan.unwrap().map(pair).collect()
+    } else {
+        let scan = view.scan_series(SERIES, i64::MIN, i64::MAX);
+        scan.unwrap().map(pair).collect()
+    }
+}
+
+#[test]
+fn forward_scan_merges_a_nested_block() {
+    let actual = scan(&[&[100, 200], &[150, 160]], false);
+    assert_eq!(actual, [(100, 0.0), (150, 1.0), (160, 1.0), (200, 0.0)]);
+}
