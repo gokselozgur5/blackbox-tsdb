@@ -10,6 +10,7 @@ use std::{
     io,
     path::PathBuf,
     sync::atomic::{AtomicUsize, Ordering::SeqCst},
+    time::Instant,
 };
 
 static LIVE: AtomicUsize = AtomicUsize::new(0);
@@ -35,6 +36,7 @@ unsafe impl GlobalAlloc for Counting {
 static ALLOCATOR: Counting = Counting;
 
 const SEALED: i64 = 10_000;
+const RUNS: usize = 9;
 
 /// Input sample `n` of series 1: the first `SEALED` are sealed, the rest are the tail.
 fn sample(n: i64) -> Sample {
@@ -111,20 +113,53 @@ fn log_with_tail(tail: i64) -> Log {
     log
 }
 
+/// Recover once, timing and measuring only the recovery call.
+fn restart(image: &[u8], tail: i64) -> (usize, f64, usize) {
+    let mut log = log_with_tail(tail);
+    let original = log.0.clone();
+    let sealed = vec![(PathBuf::from("sealed.bseg"), image.to_vec())];
+    let head = Head::new(1, 2000);
+    let before = LIVE.load(SeqCst);
+    PEAK.store(before, SeqCst);
+    let started = Instant::now();
+    let engine = Engine::recover(head, sealed, &mut log).unwrap();
+    let micros = started.elapsed().as_secs_f64() * 1e6;
+    let peak = PEAK.load(SeqCst) - before;
+    let snapshot = engine.snapshot().unwrap();
+    let found = snapshot.scan(SeriesId(1), i64::MIN, i64::MAX).unwrap();
+    assert_eq!(digest(found), digest((0..SEALED + tail).map(sample)));
+    assert_eq!(log.1, original.len(), "tail of {tail}");
+    assert_eq!(log.0, original, "recovery changed the log");
+    (log.1, micros, peak)
+}
+
 #[test]
 fn restart_replays_the_whole_log_and_recovers_every_input() {
+    let setup = Instant::now();
     let image = sealed_image();
+    let image_ms = setup.elapsed().as_secs_f64() * 1e3;
+    let (arch, os) = (std::env::consts::ARCH, std::env::consts::OS);
+    let profile = if cfg!(debug_assertions) {
+        "debug"
+    } else {
+        "release"
+    };
+    println!("target {arch}-{os}, profile {profile}, {RUNS} runs per tail");
+    println!(
+        "sealed {SEALED} samples, {} bytes, setup {image_ms:.3} ms",
+        image.len()
+    );
     let replayed = [0, 1000, 2000].map(|tail| {
-        let mut log = log_with_tail(tail);
-        let original = log.0.clone();
-        let sealed = vec![(PathBuf::from("sealed.bseg"), image.clone())];
-        let engine = Engine::recover(Head::new(1, 2000), sealed, &mut log).unwrap();
-        let snapshot = engine.snapshot().unwrap();
-        let found = snapshot.scan(SeriesId(1), i64::MIN, i64::MAX).unwrap();
-        assert_eq!(digest(found), digest((0..SEALED + tail).map(sample)));
-        assert_eq!(log.1, original.len(), "tail of {tail}");
-        assert_eq!(log.0, original, "recovery changed the log");
-        log.1
+        let setup = Instant::now();
+        drop(log_with_tail(tail));
+        let log_ms = setup.elapsed().as_secs_f64() * 1e3;
+        let mut runs: Vec<_> = (0..RUNS).map(|_| restart(&image, tail)).collect();
+        runs.sort_by(|a, b| a.1.total_cmp(&b.1));
+        let (bytes, min, median, max) = (runs[0].0, runs[0].1, runs[RUNS / 2].1, runs[RUNS - 1].1);
+        let peak = runs.iter().map(|run| run.2).max().unwrap();
+        println!("tail {tail} records, replayed {bytes} bytes, log setup {log_ms:.3} ms");
+        println!("  recovery us min {min:.1} median {median:.1} max {max:.1}, peak {peak} bytes");
+        bytes
     });
     assert_eq!(replayed[1] - replayed[0], replayed[2] - replayed[1]);
     assert!(replayed[1] > replayed[0]);
