@@ -50,6 +50,10 @@ fn write_wal(path: &Path, samples: &[(SeriesId, Sample)]) {
 }
 
 fn write_segment(path: &Path, input: &[(SeriesId, Sample)]) {
+    fs::write(path, segment_image(input)).unwrap();
+}
+
+fn segment_image(input: &[(SeriesId, Sample)]) -> Vec<u8> {
     let mut series = std::collections::BTreeMap::<_, Vec<_>>::new();
     for &(id, sample) in input {
         series
@@ -86,7 +90,7 @@ fn write_segment(path: &Path, input: &[(SeriesId, Sample)]) {
     image.extend(index_offset.to_le_bytes());
     image.extend(crc32c(&directory).to_le_bytes());
     image.extend(b"GESB");
-    fs::write(path, image).unwrap();
+    image
 }
 
 fn row(series: u32, timestamp: i64, value: f64) -> [u8; 20] {
