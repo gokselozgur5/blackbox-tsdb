@@ -1,7 +1,10 @@
 //! Power-loss schedules checked against the appends the engine acknowledged.
 
-use blackbox_wal::{AppendIo, RepairIo, WalHeader};
+use blackbox_wal::{decode_sample, plan_repair, AppendIo, RepairIo, WalHeader, WAL_HEADER_LEN};
 use std::io;
+
+// Series, timestamp and value bits.
+type Entry = (u32, i64, u64);
 
 // An append-only file that separates written bytes from synced bytes.
 #[derive(Debug, PartialEq)]
@@ -48,6 +51,27 @@ impl AppendIo for Disk {
         self.bytes.extend_from_slice(bytes);
         Ok(bytes.len())
     }
+}
+
+// Repairs the WAL and decodes every record left in it.
+fn recover(disk: &mut Disk) -> Option<Vec<Entry>> {
+    let bytes = plan_repair(disk).ok()?.apply().ok()?;
+    let mut entries = Vec::new();
+    let mut offset = WAL_HEADER_LEN;
+    while offset < bytes.len() {
+        let (series, sample, consumed) = decode_sample(&bytes[offset..], offset as u64).ok()?;
+        entries.push((series.0, sample.t_ns, sample.value.to_bits()));
+        offset += consumed;
+    }
+    Some(entries)
+}
+
+#[test]
+fn recovery_drops_a_torn_tail() {
+    let mut disk = Disk::new();
+    disk.write_at_end(b"torn").unwrap();
+    disk.power_loss(2);
+    assert_eq!(recover(&mut disk), Some(Vec::new()));
 }
 
 #[test]
