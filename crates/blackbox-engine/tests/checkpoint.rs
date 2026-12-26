@@ -6,8 +6,8 @@ use blackbox_engine::{
 };
 use blackbox_segment::{blocks, directory::DirectoryEntry, footer::SegmentView};
 use blackbox_wal::{
-    crc32c, decode_record, AppendIo, InjectedFault, LockedWal, RecordingIo, Sample, SealMark,
-    SeriesId, WalAppender, WalHeader, WalRecord, WAL_HEADER_LEN,
+    crc32c, decode_record, AppendError, AppendIo, InjectedFault, LockedWal, RecordingIo, Sample,
+    SealMark, SeriesId, WalAppender, WalHeader, WalRecord, WAL_HEADER_LEN,
 };
 use std::{fs, io, path::PathBuf};
 
@@ -346,5 +346,31 @@ fn a_resolution_without_its_open_seal_is_refused() {
         let unmatched = CheckpointError::UnmatchedMark { offset };
         let refused = Some(RestoreError::Checkpoint(unmatched));
         assert_eq!(recover(&store, &[]).err(), refused, "{marks:?}");
+    }
+}
+
+// Recovery reads the log twice, then writes and syncs one mark.
+#[test]
+fn recovery_repeats_after_failing_to_record_its_decision() {
+    for (call, published) in [(2, true), (3, true), (2, false), (3, false)] {
+        let store = Store::new(&format!("decide-{call}-{published}"));
+        interrupted_seal(&store, &[100], 5);
+        if !published {
+            fs::remove_file(store.file("g1.seg")).unwrap();
+        }
+        let sealed = || match published {
+            true => vec![(store.file("g1.seg"), image(&[100]))],
+            false => Vec::new(),
+        };
+        let mut log = RecordingIo::new(store.wal());
+        let kind = io::ErrorKind::Other;
+        log.inject(call, InjectedFault::Fail { kind });
+        let failed = Engine::recover(Head::new(2, 8), sealed(), &mut log).err();
+        let mark = CheckpointError::Mark(AppendError::Io(kind));
+        assert_eq!(failed, Some(RestoreError::Checkpoint(mark)));
+        drop(log);
+        let engine = Engine::recover(Head::new(2, 8), sealed(), &mut store.wal());
+        assert_eq!(scan(&engine.unwrap()), [100], "{call} {published}");
+        assert_eq!(records(&store).len(), 3, "{call} {published}");
     }
 }
