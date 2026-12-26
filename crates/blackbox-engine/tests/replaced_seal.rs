@@ -86,11 +86,17 @@ const ONE: SeriesId = SeriesId(1);
 
 /// Appends a sample and seals it into `g1.seg`, failing the committed mark.
 fn interrupted(store: &Store) -> Engine {
+    interrupted_at(store, 5)
+}
+
+/// [interrupted] failing at `call`: 5 writes the committed mark and 6 syncs it,
+/// which leaves the whole mark in the log.
+fn interrupted_at(store: &Store, call: usize) -> Engine {
     let engine = Engine::new(Head::new(2, 8));
     let mut log = RecordingIo::new(store.wal());
     // The opening read, the sample and the begin mark come first.
     let kind = io::ErrorKind::Other;
-    log.inject(5, InjectedFault::Fail { kind });
+    log.inject(call, InjectedFault::Fail { kind });
     let mut wal = WalAppender::open(&mut log).unwrap();
     let sample = Sample {
         t_ns: 100,
@@ -254,6 +260,34 @@ fn a_larger_image_in_another_directory_is_not_read_twice() {
     let read = recover(&store, &["g1.seg", "b/g1.seg"]);
     assert_eq!(read, replaced(&store, "g1.seg"));
     assert_eq!(recover(&store, &["b/g1.seg"]), Ok(vec![100, 101]));
+}
+
+#[test]
+fn a_retry_after_an_unsynced_commit_is_not_read_twice() {
+    let store = Store::new("unsynced-commit");
+    let engine = interrupted_at(&store, 6);
+    retry_elsewhere(&store, &engine, &[]);
+    let read = recover(&store, &["g1.seg", "b/g1.seg"]);
+    assert_eq!(read, replaced(&store, "b/g1.seg"));
+    assert_eq!(recover(&store, &["b/g1.seg"]), Ok(vec![100]));
+}
+
+#[test]
+fn a_larger_retry_after_an_unsynced_commit_is_not_read_twice() {
+    let store = Store::new("unsynced-commit-larger");
+    let engine = interrupted_at(&store, 6);
+    retry_elsewhere(&store, &engine, &[101]);
+    let read = recover(&store, &["g1.seg", "b/g1.seg"]);
+    assert_eq!(read, replaced(&store, "g1.seg"));
+    assert_eq!(recover(&store, &["b/g1.seg"]), Ok(vec![100, 101]));
+}
+
+#[test]
+fn a_retry_under_the_same_name_after_an_unsynced_commit_reads_once() {
+    let store = Store::new("unsynced-commit-same-name");
+    let engine = interrupted_at(&store, 6);
+    retry(&store, &engine, "g1.seg");
+    assert_eq!(recover(&store, &["g1.seg"]), Ok(vec![100]));
 }
 
 #[test]
