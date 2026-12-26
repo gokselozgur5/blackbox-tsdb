@@ -4,8 +4,8 @@ use blackbox_engine::{
 };
 use blackbox_segment::{blocks, directory::DirectoryEntry, footer::SegmentView};
 use blackbox_wal::{
-    crc32c, AppendIo, InjectedFault, LockedWal, RecordingIo, Sample, SeriesId, WalAppender,
-    WalHeader,
+    crc32c, decode_record, AppendIo, InjectedFault, LockedWal, RecordingIo, Sample, SeriesId,
+    WalAppender, WalHeader, WalRecord, WAL_HEADER_LEN,
 };
 use std::{fs, io, path::PathBuf};
 
@@ -162,4 +162,35 @@ fn a_sample_below_the_sealed_frontier_does_not_stop_recovery() {
     interrupted_seal(&store, &[100, 101], 7);
     let engine = recover(&store, &["g1.seg"]).unwrap();
     assert_eq!(scan(&engine), [100, 101]);
+}
+
+/// The records of the log: the time of a sample or the kind of a mark.
+fn records(store: &Store) -> Vec<String> {
+    let log = fs::read(store.file("log.wal")).unwrap();
+    let (mut offset, mut records) = (WAL_HEADER_LEN, Vec::new());
+    while offset < log.len() {
+        let (record, consumed) = decode_record(&log[offset..], offset as u64).unwrap();
+        records.push(match record {
+            WalRecord::Sample(_, sample) => sample.t_ns.to_string(),
+            WalRecord::Mark(mark) => format!("{:?}", mark.kind()),
+        });
+        offset += consumed;
+    }
+    records
+}
+
+#[test]
+fn a_recovered_commit_is_logged_and_outlives_its_file() {
+    let store = Store::new("logged");
+    interrupted_seal(&store, &[100], 5);
+    let engine = recover(&store, &["g1.seg"]).unwrap();
+    assert_eq!(records(&store), ["100", "Begin", "Committed"]);
+    let mut file = store.wal();
+    let mut wal = WalAppender::open(&mut file).unwrap();
+    let early = engine.append(&mut wal, ONE, sample(99));
+    assert!(format!("{early:?}").contains("prev_ns: 100"), "{early:?}");
+    engine.append(&mut wal, ONE, sample(100)).unwrap();
+    drop(file);
+    // The segment has expired since: its records must not come back.
+    assert_eq!(scan(&recover(&store, &[]).unwrap()), [100]);
 }
