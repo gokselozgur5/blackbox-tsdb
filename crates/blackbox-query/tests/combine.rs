@@ -95,3 +95,19 @@ fn split_differs(values: &[f64], first: usize, second: usize) -> bool {
 fn inexact_split_sum_differs_from_one_pass_within_the_bound() {
     assert!(split_differs(&[0.1, 0.2, 0.3], 1, 3));
 }
+
+#[test]
+fn every_split_of_an_inexact_column_stays_within_the_bound() {
+    // Two-way splits are the three-way splits with an empty fragment.
+    let values = [0.1, 0.2, 0.3, -0.7, 1.1, 2300.7, -0.9, 0.001, -2300.1, 0.4];
+    let mut differing = 0;
+    for first in 0..=values.len() {
+        for second in first..=values.len() {
+            differing += usize::from(split_differs(&values, first, second));
+        }
+    }
+    assert!(
+        differing > 0,
+        "the column must round differently when split"
+    );
+}
