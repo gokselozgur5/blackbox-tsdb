@@ -1,5 +1,5 @@
 use crate::budget::{Budget, BudgetError, Reservation, DEFAULT_BUFFER_BYTES};
-use crate::checkpoint;
+use crate::checkpoint::{self, CheckpointError};
 use crate::reservations::SeriesBuffer;
 use blackbox_wal::{
     AppendError, AppendIo, RepairIo, Sample, SeriesId, StorageError, WalAppender, WalHeader,
@@ -22,6 +22,7 @@ pub enum RestoreError {
     Segment(blackbox_segment::footer::SegmentError),
     Wal(StorageError),
     Head(HeadError),
+    Checkpoint(CheckpointError),
 }
 
 /// Bounded per-series buffers for samples acknowledged during ingestion.
@@ -107,7 +108,8 @@ impl Head {
 
     /// Adds WAL records under the limits and ordering rule of [`Self::append`].
     ///
-    /// The WAL must have a repaired tail and hold only unsealed records.
+    /// The WAL must have a repaired tail. Records covered by a committed seal
+    /// mark are skipped; all others must be unsealed.
     pub fn replayed(self, wal: &[u8]) -> Result<Self, RestoreError> {
         WalHeader::decode(wal).map_err(RestoreError::Wal)?;
         self.replay(&checkpoint::scan(wal)?)
