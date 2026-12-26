@@ -114,6 +114,7 @@ fn log_with_tail(tail: i64) -> Log {
 }
 
 /// Recover once, timing and measuring only the recovery call.
+/// The peak is counted from the bytes that were live before that call.
 fn restart(image: &[u8], tail: i64) -> (usize, f64, usize) {
     let mut log = log_with_tail(tail);
     let original = log.0.clone();
@@ -158,7 +159,7 @@ fn restart_replays_the_whole_log_and_recovers_every_input() {
         let (bytes, min, median, max) = (runs[0].0, runs[0].1, runs[RUNS / 2].1, runs[RUNS - 1].1);
         let peak = runs.iter().map(|run| run.2).max().unwrap();
         println!("tail {tail} records, replayed {bytes} bytes, log setup {log_ms:.3} ms");
-        println!("  recovery us min {min:.1} median {median:.1} max {max:.1}, peak {peak} bytes");
+        println!("  recovery us min {min:.1} median {median:.1} max {max:.1}, peak {peak} bytes above the supplied image and log");
         bytes
     });
     assert_eq!(replayed[1] - replayed[0], replayed[2] - replayed[1]);
