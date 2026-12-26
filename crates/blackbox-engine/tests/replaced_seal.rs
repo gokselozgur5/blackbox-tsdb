@@ -192,3 +192,44 @@ fn a_file_of_an_earlier_commit_is_not_refused() {
     retry(&store, &engine, "g2.seg");
     assert_eq!(recover(&store, &["g1.seg", "g2.seg"]), Ok(vec![100, 100]));
 }
+
+/// Retries the seal into `b/g1.seg`, a second directory with the same file name.
+/// Each extra time is appended first and is part of the retried image.
+fn retry_elsewhere(store: &Store, engine: &Engine, extra: &[i64]) {
+    fs::create_dir(store.file("b")).unwrap();
+    let mut file = store.wal();
+    let mut wal = WalAppender::open(&mut file).unwrap();
+    for &t_ns in extra {
+        let sample = Sample { t_ns, value: 1.0 };
+        engine.append(&mut wal, ONE, sample).unwrap();
+    }
+    let image = image_of(&[&[100], extra].concat());
+    engine
+        .seal_file_checkpointed(&mut wal, &store.file("b/g1.seg"), image)
+        .unwrap();
+}
+
+fn replaced(store: &Store, name: &str) -> Result<Vec<i64>, RestoreError> {
+    let refused = CheckpointError::ReplacedSeal(store.file(name));
+    Err(RestoreError::Checkpoint(refused))
+}
+
+#[test]
+fn the_same_image_in_another_directory_is_not_read_twice() {
+    let store = Store::new("other-directory");
+    let engine = interrupted(&store);
+    retry_elsewhere(&store, &engine, &[]);
+    let read = recover(&store, &["g1.seg", "b/g1.seg"]);
+    assert_eq!(read, replaced(&store, "b/g1.seg"));
+    assert_eq!(recover(&store, &["b/g1.seg"]), Ok(vec![100]));
+}
+
+#[test]
+fn a_larger_image_in_another_directory_is_not_read_twice() {
+    let store = Store::new("larger-image");
+    let engine = interrupted(&store);
+    retry_elsewhere(&store, &engine, &[101]);
+    let read = recover(&store, &["g1.seg", "b/g1.seg"]);
+    assert_eq!(read, replaced(&store, "g1.seg"));
+    assert_eq!(recover(&store, &["b/g1.seg"]), Ok(vec![100, 101]));
+}
