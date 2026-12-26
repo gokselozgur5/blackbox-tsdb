@@ -37,6 +37,22 @@ impl std::fmt::Display for AggregateError {
 
 impl std::error::Error for AggregateError {}
 
+/// An error returned when partial rows do not share one window grid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CombineError {
+    /// A window differs in width or alignment from the first row's window.
+    GridMismatch { expected: Window, found: Window },
+}
+
+impl std::fmt::Display for CombineError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self::GridMismatch { expected, found } = *self;
+        write!(f, "window {found:?} is not on the grid of {expected:?}")
+    }
+}
+
+impl std::error::Error for CombineError {}
+
 impl From<WindowError> for AggregateError {
     fn from(error: WindowError) -> Self {
         Self::Window(error)
