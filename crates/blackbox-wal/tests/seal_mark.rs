@@ -1,7 +1,8 @@
 use blackbox_wal::{
-    decode_record, encode_sample, scan_recovery, RecoveryAction, Sample, SealMark, SeriesId,
-    StorageError, WalFrame, WalHeader, WalRecord,
+    decode_record, encode_sample, scan_recovery, AppendIo, RecoveryAction, RepairIo, Sample,
+    SealMark, SeriesId, StorageError, WalAppender, WalFrame, WalHeader, WalRecord,
 };
+use std::io;
 
 // Image length 100, image CRC 0x12345678, name `a.seg`.
 const BEGIN: &str = "6c55f11d19000000000000000000000000005345414c01000000\
@@ -107,4 +108,36 @@ fn every_torn_begin_mark_repairs_to_the_previous_record() {
         assert_eq!(scan.valid_prefix, boundary as u64, "cut {cut}");
         assert_eq!(scan.action, RecoveryAction::TruncateIncompleteFrame);
     }
+}
+
+struct Memory(Vec<u8>);
+
+impl RepairIo for Memory {
+    fn read_snapshot(&mut self) -> io::Result<Vec<u8>> {
+        Ok(self.0.clone())
+    }
+    fn truncate(&mut self, _: u64) -> io::Result<()> {
+        unreachable!()
+    }
+    fn sync(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl AppendIo for Memory {
+    fn write_at_end(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+}
+
+#[test]
+fn a_session_appends_marks_between_samples() {
+    let mut log = Memory(log_with_one_sample());
+    let mark = begin(b"a.seg").unwrap();
+    let mut wal = WalAppender::open(&mut log).unwrap();
+    wal.append_mark(&mark).unwrap();
+    wal.append_mark(&mark.committed()).unwrap();
+    assert_eq!(wal.written_end(), log.0.len());
+    assert!(WalAppender::open(&mut log).is_ok());
 }
