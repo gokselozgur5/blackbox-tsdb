@@ -41,21 +41,29 @@ pub fn scrub(image: &[u8]) -> Vec<Finding> {
     }
     let header = header.ok();
     match check_index(image, header.map(|header| header.block_count)) {
-        Ok(directory) => check_blocks(image, &directory, &mut findings),
+        Ok(directory) => check_blocks(image, header, &directory, &mut findings),
         // No block is read unless the directory has been verified.
         Err(finding) => findings.push(finding),
     }
     findings
 }
 
-/// Check every indexed block in file order.
-fn check_blocks(image: &[u8], directory: &BlockDirectory, findings: &mut Vec<Finding>) {
+/// Check every indexed block, then the header bounds against the blocks.
+fn check_blocks(
+    image: &[u8],
+    header: Option<SegmentHeader>,
+    directory: &BlockDirectory,
+    findings: &mut Vec<Finding>,
+) {
     let mut entries: Vec<_> = directory.entries().iter().collect();
     entries.sort_unstable_by_key(|entry| entry.offset);
+    let mut bounds = (i64::MAX, i64::MIN);
+    let mut intact = true;
     for entry in entries {
         match validate_entry(entry, block_bytes(image, entry)) {
-            Ok(_) => {}
+            Ok((_, times)) => bounds = (bounds.0.min(times.0), bounds.1.max(times.1)),
             Err(error) => {
+                intact = false;
                 let start = entry.offset as usize;
                 findings.push(Finding {
                     region: Region::Data,
@@ -64,6 +72,16 @@ fn check_blocks(image: &[u8], directory: &BlockDirectory, findings: &mut Vec<Fin
                 });
             }
         }
+    }
+    let mismatch = |header: SegmentHeader| {
+        header.block_count != 0 && bounds != (header.min_t_ns, header.max_t_ns)
+    };
+    if intact && header.is_some_and(mismatch) {
+        findings.push(Finding {
+            region: Region::Header,
+            span: 0..32,
+            error: SegmentError::SegmentTimeBoundsMismatch,
+        });
     }
 }
 
