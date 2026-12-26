@@ -69,8 +69,11 @@ pub(crate) struct Log {
     /// Unresolved begin marks that a later begin mark followed.
     followed: Vec<SealMark>,
     /// The begin marks of the committed seals and the sample records that each covers.
-    committed: Vec<(SealMark, usize)>,
+    committed: Vec<(SealMark, Records)>,
 }
+
+/// Sample records of a log in their order.
+type Records = Vec<(SeriesId, Sample)>;
 
 impl Log {
     /// [Self::decide] for images without file names: for a seal that a later
@@ -78,7 +81,7 @@ impl Log {
     pub(crate) fn refuse_replaced(&mut self, images: &[Vec<u8>]) -> Result<(), CheckpointError> {
         self.supersede(&held_samples(images));
         for mark in &self.followed {
-            let same = |(seal, _): &&(SealMark, usize)| {
+            let same = |(seal, _): &&(SealMark, Records)| {
                 seal.image_len() == mark.image_len() && seal.image_crc() == mark.image_crc()
             };
             let seals = self.committed.iter().filter(same).count();
@@ -109,14 +112,14 @@ impl Log {
         mark: &SealMark,
         held: &HeldSamples,
         mut end: usize,
-        mut covered: usize,
-    ) -> (usize, usize) {
+        mut covered: Records,
+    ) -> (usize, Records) {
         let key = (mark.image_len(), mark.image_crc());
         let held = held.get(&key).copied().unwrap_or(0);
-        while covered < held && end > 0 {
+        while covered.len() < held && end > 0 {
             end -= 1;
             let (earlier, records) = self.committed.remove(end);
-            covered += records;
+            covered.extend(records);
             self.followed.push(earlier);
         }
         (end, covered)
@@ -141,7 +144,8 @@ impl Log {
             let name = Some(OsStr::new(mark.name()));
             let holds = |i: usize| paths[i].file_name() == name && mark.names_image(&images[i]);
             if (0..paths.len()).any(holds) {
-                self.replace_earlier(&mark, &held, self.committed.len(), cut);
+                let records = self.unsealed[..cut].to_vec();
+                self.replace_earlier(&mark, &held, self.committed.len(), records);
             }
         }
         for mark in &self.followed {
@@ -248,8 +252,7 @@ pub(crate) fn scan(wal: &[u8]) -> Result<Log, RestoreError> {
                     .filter(|(begin, ..)| mark == begin.committed() || mark == begin.aborted())
                     .ok_or(RestoreError::Checkpoint(unmatched))?;
                 if mark.kind() == MarkKind::Committed {
-                    unsealed.drain(..cut);
-                    committed.push((begin, cut));
+                    committed.push((begin, unsealed.drain(..cut).collect()));
                 }
             }
         }
