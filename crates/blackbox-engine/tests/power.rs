@@ -267,6 +267,43 @@ fn acknowledged_a_survives_an_interrupted_b() {
 }
 
 #[test]
+fn a_restarted_engine_continues_from_the_recovered_frontier() {
+    let a = (1, 10, 1.0f64.to_bits());
+    let b = (1, 11, 2.0f64.to_bits());
+    for (keep, kept, prev_ns) in [(0, vec![a], 10), (usize::MAX, vec![a, b], 11)] {
+        let plan = Plan {
+            acked: vec![a],
+            interrupted: b,
+            cut: Cut::Sync,
+            keep,
+        };
+        let mut io = RecordingIo::new(Disk::new());
+        inject(&mut io, &plan);
+        drive(&plan, &mut io);
+        let disk = io.inner_mut();
+        disk.power_loss(plan.keep);
+        recover(disk).expect("repair the WAL");
+        let engine = reopen(disk).expect("reopen the repaired WAL");
+        assert!(visible(&engine, &kept), "{plan:?}");
+        // An empty WAL leaves only the engine's own frontier to refuse.
+        let mut empty = Disk::new();
+        let mut wal = WalAppender::open(&mut empty).expect("open an empty WAL");
+        let refused = format!("prev_ns: {prev_ns},");
+        let sample = Sample {
+            t_ns: prev_ns - 1,
+            value: 3.0,
+        };
+        let error = engine.append(&mut wal, SeriesId(1), sample).unwrap_err();
+        assert!(format!("{error:?}").contains(&refused), "{error:?}");
+        let mut wal = WalAppender::open(disk).expect("open the repaired WAL");
+        assert!(
+            append(&engine, &mut wal, (1, prev_ns, 3.0f64.to_bits())),
+            "{plan:?}"
+        );
+    }
+}
+
+#[test]
 fn ten_thousand_seeded_interruptions_lose_and_invent_nothing() {
     let started = std::time::Instant::now();
     let (mut present, mut absent) = (0, 0);
