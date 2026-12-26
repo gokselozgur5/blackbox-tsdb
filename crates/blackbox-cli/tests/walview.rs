@@ -1,7 +1,7 @@
-use blackbox_wal::{SeriesId, WalFrame, WalHeader};
-use std::fs;
+use blackbox_wal::{AppendIo, RepairIo, SealMark, SeriesId, WalAppender, WalFrame, WalHeader};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::{fs, io};
 
 fn fixture() -> Vec<u8> {
     let header = WalHeader {
@@ -113,4 +113,51 @@ fn invalid_usage_is_reported_on_stderr() {
     assert!(output.stdout.is_empty());
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(stderr.starts_with("Usage: blackbox-cli inspect wal <path>"));
+}
+
+struct Memory(Vec<u8>);
+
+impl RepairIo for Memory {
+    fn read_snapshot(&mut self) -> io::Result<Vec<u8>> {
+        Ok(self.0.clone())
+    }
+    fn truncate(&mut self, _: u64) -> io::Result<()> {
+        unreachable!()
+    }
+    fn sync(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl AppendIo for Memory {
+    fn write_at_end(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+}
+
+#[test]
+fn labels_seal_marks() {
+    let header = WalHeader {
+        flags: 0,
+        created_ns: 1,
+    };
+    let mut log = Memory(header.encode().to_vec());
+    let sample = WalFrame {
+        series: SeriesId(1),
+        t_ns: 100,
+        payload: &[0; 8],
+    };
+    log.0.extend(sample.encode(16).unwrap());
+    let begin = SealMark::begin(4, 0xdeadbeef, b"g1.seg").unwrap();
+    let mut wal = WalAppender::open(&mut log).unwrap();
+    wal.append_mark(&begin).unwrap();
+    wal.append_mark(&begin.committed()).unwrap();
+    let stdout = String::from_utf8(inspect(&log.0).stdout).unwrap();
+    assert!(stdout.contains(
+        "record offset=16 series=1 t_ns=100 frame_bytes=26\n\
+         mark offset=42 kind=begin image_len=4 image_crc=3735928559 name=g1.seg frame_bytes=44\n\
+         mark offset=86 kind=committed image_len=4 image_crc=3735928559 name= frame_bytes=38\n\
+         tail=clean offset=124\n"
+    ));
 }
