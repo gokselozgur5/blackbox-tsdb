@@ -2,8 +2,8 @@
 
 use crate::{
     blocks::{
-        read_sample, read_timestamp, sample_decoders, timestamp_decoder, BlockError, BlockHeader,
-        Sample, SeriesId,
+        materialize_sample, read_sample, read_timestamp, sample_decoders, timestamp_decoder,
+        visit_samples, BlockError, Sample, SeriesId,
     },
     directory::DirectoryEntry,
     footer::{block_bytes, validate_entry, SegmentError},
@@ -242,30 +242,26 @@ impl IndexedSegmentView<'_> {
             offset: entry.offset,
             error,
         };
-        let header = BlockHeader::parse(bytes).map_err(block_error)?;
-        let (mut times, mut values) = sample_decoders(header, bytes).map_err(block_error)?;
         let mut samples = Vec::new();
+        // Each sample uses at least one bit in both streams, so a wrong entry
+        // count cannot reserve more than the block could hold.
+        let capacity = entry.sample_count.min(entry.len.saturating_mul(4));
         samples
-            .try_reserve_exact(header.sample_count as usize)
+            .try_reserve_exact(capacity as usize)
             .map_err(|_| block_error(BlockError::AllocationFailed))?;
         let (mut first, mut last) = (None, 0);
-        for _ in 0..header.sample_count {
-            let sample = read_sample(&mut times, &mut values).map_err(block_error)?;
-            first.get_or_insert(sample.t_ns);
-            last = sample.t_ns;
-            if (start_ns..=end_ns).contains(&sample.t_ns) {
-                samples.push(sample);
+        let header = visit_samples(bytes, |t_ns, bits| {
+            first.get_or_insert(t_ns);
+            last = t_ns;
+            if (start_ns..=end_ns).contains(&t_ns) {
+                samples
+                    .try_reserve(1)
+                    .map_err(|_| BlockError::AllocationFailed)?;
+                samples.push(materialize_sample(t_ns, bits));
             }
-        }
-        let more_times = times
-            .next_timestamp()
-            .map_err(|error| block_error(BlockError::TimestampDecode(error)))?;
-        let more_values = values
-            .next_bits()
-            .map_err(|error| block_error(BlockError::ValueDecode(error)))?;
-        if more_times.is_some() || more_values.is_some() {
-            return Err(block_error(BlockError::InvalidSampleCount));
-        }
+            Ok(())
+        })
+        .map_err(block_error)?;
         if header.series_id != entry.series_id
             || header.sample_count != entry.sample_count
             || first.map(|first| (first, last)) != Some((entry.min_t_ns, entry.max_t_ns))
