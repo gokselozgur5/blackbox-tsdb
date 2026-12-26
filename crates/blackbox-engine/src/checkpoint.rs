@@ -6,10 +6,11 @@ use crate::{
 };
 use blackbox_segment::footer::SegmentView;
 use blackbox_wal::{
-    decode_record, AppendError, AppendIo, MarkKind, Sample, SealMark, SeriesId, WalAppender,
-    WalRecord, WAL_HEADER_LEN,
+    crc32c, decode_record, AppendError, AppendIo, MarkKind, Sample, SealMark, SeriesId,
+    WalAppender, WalRecord, WAL_HEADER_LEN,
 };
 use std::{
+    collections::HashMap,
     ffi::OsStr,
     path::{Path, PathBuf},
 };
@@ -75,7 +76,7 @@ impl Log {
     /// [Self::decide] for images without file names: for a seal that a later
     /// begin mark followed, refuses more copies of its image than committed.
     pub(crate) fn refuse_replaced(&mut self, images: &[Vec<u8>]) -> Result<(), CheckpointError> {
-        self.supersede(images);
+        self.supersede(&held_samples(images));
         for mark in &self.followed {
             let same = |(seal, _): &&(SealMark, usize)| {
                 seal.image_len() == mark.image_len() && seal.image_crc() == mark.image_crc()
@@ -92,10 +93,10 @@ impl Log {
     /// A commit mark can reach the log although its sync failed. The retry then
     /// commits an image with more samples than the records its own mark covers.
     /// Moves the committed seals that such a retry replaced to `followed`.
-    fn supersede(&mut self, images: &[Vec<u8>]) {
+    fn supersede(&mut self, held: &HeldSamples) {
         let mut next = 0;
         while let Some((mark, covered)) = self.committed.get(next).cloned() {
-            let (at, covered) = self.replace_earlier(&mark, images, next, covered);
+            let (at, covered) = self.replace_earlier(&mark, held, next, covered);
             self.committed[at].1 = covered;
             next = at + 1;
         }
@@ -106,12 +107,12 @@ impl Log {
     fn replace_earlier(
         &mut self,
         mark: &SealMark,
-        images: &[Vec<u8>],
+        held: &HeldSamples,
         mut end: usize,
         mut covered: usize,
     ) -> (usize, usize) {
-        let image = images.iter().find(|image| mark.names_image(image));
-        let held = image.map_or(0, |image| sample_count(image));
+        let key = (mark.image_len(), mark.image_crc());
+        let held = held.get(&key).copied().unwrap_or(0);
         while covered < held && end > 0 {
             end -= 1;
             let (earlier, records) = self.committed.remove(end);
@@ -133,13 +134,14 @@ impl Log {
         paths: &[PathBuf],
         images: &[Vec<u8>],
     ) -> Result<Option<(SealMark, Vec<usize>)>, CheckpointError> {
-        self.supersede(images);
+        let held = held_samples(images);
+        self.supersede(&held);
         // A published open seal can be such a retry too.
         if let Some((mark, cut, _)) = self.open.clone() {
             let name = Some(OsStr::new(mark.name()));
             let holds = |i: usize| paths[i].file_name() == name && mark.names_image(&images[i]);
             if (0..paths.len()).any(holds) {
-                self.replace_earlier(&mark, images, self.committed.len(), cut);
+                self.replace_earlier(&mark, &held, self.committed.len(), cut);
             }
         }
         for mark in &self.followed {
@@ -186,6 +188,15 @@ fn sample_count(image: &[u8]) -> usize {
         let entries = view.directory().entries().iter();
         entries.map(|entry| entry.sample_count as usize).sum()
     })
+}
+
+/// The samples of each supplied image by its length and checksum.
+type HeldSamples = HashMap<(u64, u32), usize>;
+
+/// Reads every image once, so that a seal finds its image without hashing.
+fn held_samples(images: &[Vec<u8>]) -> HeldSamples {
+    let entry = |image: &Vec<u8>| ((image.len() as u64, crc32c(image)), sample_count(image));
+    images.iter().map(entry).collect()
 }
 
 /// Records the decision on an open seal in the log, after making every file of a
@@ -256,7 +267,6 @@ pub(crate) fn scan(wal: &[u8]) -> Result<Log, RestoreError> {
 mod tests {
     use super::*;
     use blackbox_segment::{blocks, directory::DirectoryEntry};
-    use blackbox_wal::crc32c;
 
     /// A segment image of `count` samples of series 1.
     fn image_of(count: u32) -> Vec<u8> {
