@@ -122,20 +122,24 @@ pub fn aggregate(
         return Ok(Vec::new());
     }
     let mut rows = Vec::new();
-    let mut current: Option<WindowAggregate> = None;
+    let mut current = None;
     for (&t_ns, &value) in timestamps.iter().zip(values) {
         let window = crate::windows::window(t_ns, width)?;
-        match current.as_mut() {
-            Some(row) if row.window == window => observe(row, value),
-            Some(_) => {
-                rows.push(current.take().expect("occupied window"));
-                current = Some(start(window, value));
-            }
-            None => current = Some(start(window, value)),
-        }
+        rows.extend(step(&mut current, window, value));
     }
     rows.extend(current);
     Ok(rows)
+}
+
+/// Add one sample to the open row, returning the row the sample closes.
+fn step(open: &mut Option<WindowAggregate>, window: Window, value: f64) -> Option<WindowAggregate> {
+    match open {
+        Some(row) if row.window == window => {
+            observe(row, value);
+            None
+        }
+        _ => open.replace(start(window, value)),
+    }
 }
 
 /// Combine partial rows produced by [`aggregate`] over pieces of one column.
