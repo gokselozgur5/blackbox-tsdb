@@ -1,6 +1,7 @@
 //! A segment whose seal was retried under another name.
 
 use blackbox_engine::{
+    checkpoint::CheckpointError,
     engine::{Engine, EngineError},
     head::{Head, RestoreError},
 };
@@ -124,8 +125,25 @@ fn a_segment_published_under_two_names_is_not_read_twice() {
     let store = Store::new("two-names");
     let engine = interrupted(&store);
     retry(&store, &engine, "g2.seg");
-    match recover(&store, &["g1.seg", "g2.seg"]) {
-        Ok(times) => assert_eq!(times, [100]),
-        Err(error) => assert!(matches!(error, RestoreError::Checkpoint(_)), "{error:?}"),
-    }
+    let refused = CheckpointError::ReplacedSeal(store.file("g1.seg"));
+    let refused = Err(RestoreError::Checkpoint(refused));
+    assert_eq!(recover(&store, &["g1.seg", "g2.seg"]), refused);
+    // The refusal writes nothing, so it repeats until the extra file is gone.
+    assert_eq!(recover(&store, &["g1.seg", "g2.seg"]), refused);
+    assert_eq!(recover(&store, &["g2.seg"]), Ok(vec![100]));
+}
+
+#[test]
+fn a_return_to_the_first_name_reads_the_sample_once() {
+    let store = Store::new("returned");
+    let engine = interrupted(&store);
+    // A directory in place of the staging file makes this publication fail.
+    fs::create_dir(store.file("g2.seg.tmp")).unwrap();
+    let mut file = store.wal();
+    let mut wal = WalAppender::open(&mut file).unwrap();
+    let failed = engine.seal_file_checkpointed(&mut wal, &store.file("g2.seg"), image());
+    assert!(matches!(failed, Err(EngineError::Seal(_))), "{failed:?}");
+    drop(file);
+    retry(&store, &engine, "g1.seg");
+    assert_eq!(recover(&store, &["g1.seg"]), Ok(vec![100]));
 }
