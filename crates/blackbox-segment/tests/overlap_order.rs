@@ -74,6 +74,15 @@ fn forward_scan_merges_a_nested_block() {
 }
 
 #[test]
+fn a_block_opened_mid_scan_bounds_the_block_before_it() {
+    let blocks: &[&[i64]] = &[&[1, 5], &[2, 3]];
+    let expected = [(1, 0.0), (2, 1.0), (3, 1.0), (5, 0.0)];
+    assert_eq!(scan(blocks, false), expected);
+    let reversed: Vec<_> = expected.into_iter().rev().collect();
+    assert_eq!(scan(blocks, true), reversed);
+}
+
+#[test]
 fn reverse_scan_is_the_exact_reverse_of_the_forward_scan() {
     let cases: [&[&[i64]]; 6] = [
         &[&[100, 200], &[150, 160]],
