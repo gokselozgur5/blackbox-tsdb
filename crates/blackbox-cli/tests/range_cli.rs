@@ -445,3 +445,26 @@ fn a_read_finishes_while_seals_continue() {
         "{stderr}"
     );
 }
+
+#[test]
+fn a_read_survives_the_removal_of_old_segments() {
+    let fixture = Fixture::create();
+    let image = |t| segment_image(&[(SeriesId(1), sample(t, 1.0))]);
+    for t in 1..=600 {
+        fs::write(fixture.0.join(format!("g{t}.seg")), image(t)).unwrap();
+    }
+    let dir = fixture.0.clone();
+    let remover = std::thread::spawn(move || {
+        for t in 1..=500 {
+            fs::remove_file(dir.join(format!("g{t}.seg"))).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    });
+    while !remover.is_finished() {
+        let output = run_range(&fixture.0, "501", "600", &["1"]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(0), "{stderr}");
+        assert_eq!(output.stdout.len(), 100 * 20);
+    }
+    remover.join().unwrap();
+}
