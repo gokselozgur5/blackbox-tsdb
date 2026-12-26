@@ -2,8 +2,8 @@
 
 use blackbox_engine::{engine::Engine, head::Head};
 use blackbox_wal::{
-    decode_sample, plan_repair, AppendIo, InjectedFault, RecordingIo, RepairIo, Sample, SeriesId,
-    WalAppender, WalHeader, WAL_HEADER_LEN,
+    decode_sample, plan_repair, AppendIo, CallSequence, InjectedFault, RecordingIo, RepairIo,
+    Sample, SeriesId, WalAppender, WalHeader, WAL_HEADER_LEN,
 };
 use std::io;
 
@@ -137,6 +137,26 @@ fn visible(engine: &Engine, oracle: &[Entry]) -> bool {
     })
 }
 
+// Crashes and restarts once. Returns whether the interrupted sample survived.
+fn check(seed: u64, plan: &Plan) -> bool {
+    let mut io = RecordingIo::new(Disk::new());
+    inject(&mut io, plan);
+    let (oracle, engine) = drive(plan, &mut io);
+    let calls: CallSequence = io.sequence().clone();
+    let mut disk = std::mem::replace(io.inner_mut(), Disk::new());
+    let live = oracle == plan.acked && visible(&engine, &oracle);
+    disk.power_loss(plan.keep);
+    let recovered = recover(&mut disk);
+    let mut with_interrupted = oracle.clone();
+    with_interrupted.push(plan.interrupted);
+    let present = recovered.as_ref() == Some(&with_interrupted);
+    assert!(
+        live && (present || recovered.as_ref() == Some(&oracle)),
+        "seed {seed:#x}\n{plan:?}\nacknowledged {oracle:?}\nrecovered {recovered:?}\n{calls:#?}"
+    );
+    present
+}
+
 #[test]
 fn an_interrupted_b_is_not_acknowledged() {
     let a = (1, 10, 1.0f64.to_bits());
@@ -158,23 +178,18 @@ fn an_interrupted_b_is_not_acknowledged() {
 }
 
 #[test]
-fn an_acknowledged_sample_is_visible_and_recovered() {
+fn acknowledged_a_survives_an_interrupted_b() {
     let a = (1, 10, 1.0f64.to_bits());
-    let engine = Engine::new(Head::default());
-    let mut disk = Disk::new();
-    let mut wal = WalAppender::open(&mut disk).unwrap();
-    assert!(append(&engine, &mut wal, a));
-    assert!(visible(&engine, &[a]));
-    disk.power_loss(0);
-    assert_eq!(recover(&mut disk), Some(vec![a]));
-}
-
-#[test]
-fn recovery_drops_a_torn_tail() {
-    let mut disk = Disk::new();
-    disk.write_at_end(b"torn").unwrap();
-    disk.power_loss(2);
-    assert_eq!(recover(&mut disk), Some(Vec::new()));
+    let b = (1, 11, 2.0f64.to_bits());
+    for (keep, survives) in [(0, false), (usize::MAX, true)] {
+        let plan = Plan {
+            acked: vec![a],
+            interrupted: b,
+            cut: Cut::Sync,
+            keep,
+        };
+        assert_eq!(check(0, &plan), survives, "{plan:?}");
+    }
 }
 
 #[test]
