@@ -118,3 +118,14 @@ fn a_retry_under_the_same_name_reads_the_sample_once() {
     retry(&store, &engine, "g1.seg");
     assert_eq!(recover(&store, &["g1.seg"]), Ok(vec![100]));
 }
+
+#[test]
+fn a_segment_published_under_two_names_is_not_read_twice() {
+    let store = Store::new("two-names");
+    let engine = interrupted(&store);
+    retry(&store, &engine, "g2.seg");
+    match recover(&store, &["g1.seg", "g2.seg"]) {
+        Ok(times) => assert_eq!(times, [100]),
+        Err(error) => assert!(matches!(error, RestoreError::Checkpoint(_)), "{error:?}"),
+    }
+}
