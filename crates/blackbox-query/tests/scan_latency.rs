@@ -1,11 +1,16 @@
-//! Correctness of indexed scans over ten thousand sealed samples.
+//! Correctness and latency of indexed scans over ten thousand sealed samples.
 
 use blackbox_query::selection_scan::scan_selection;
 use blackbox_segment::blocks::{encode_block, Sample, SeriesId};
 use blackbox_segment::directory::DirectoryEntry;
+use std::hint::black_box;
+use std::time::{Duration, Instant};
 
 const SAMPLES: i64 = 10_000;
 const BLOCK: usize = 500;
+const WARM_UPS: usize = 50;
+const RUNS: usize = 500;
+const LIMIT: Duration = Duration::from_millis(1);
 
 fn checksum(bytes: &[u8]) -> u32 {
     !bytes.iter().fold(u32::MAX, |crc, &byte| {
@@ -84,4 +89,34 @@ fn full_scan_returns_only_the_selected_series_in_time_order() {
     let rows = scan(&image(), 0, SAMPLES - 1);
     assert_eq!(rows.len(), 10_000);
     assert_same_rows(&rows, &samples(1));
+}
+
+#[test]
+fn p99_latency_of_indexed_scans_stays_under_one_millisecond() {
+    let (image, expected) = (image(), samples(1));
+    let call = || scan(black_box(&image), black_box(0), black_box(SAMPLES - 1));
+    for _ in 0..WARM_UPS {
+        black_box(call());
+    }
+    let mut times = Vec::with_capacity(RUNS);
+    for _ in 0..RUNS {
+        let start = Instant::now();
+        let rows = black_box(call());
+        times.push(start.elapsed());
+        assert_same_rows(&rows, &expected);
+    }
+    times.sort_unstable();
+    let p50 = times[RUNS / 2 - 1];
+    let p99 = times[(RUNS * 99).div_ceil(100) - 1];
+    println!(
+        "target {}-{}, {SAMPLES} samples per series, 2 series, block {BLOCK}, \
+         {WARM_UPS} warm-ups, {RUNS} runs, p50 {p50:?}, p99 {p99:?}, max {:?}",
+        std::env::consts::ARCH,
+        std::env::consts::OS,
+        times[RUNS - 1]
+    );
+    // Unoptimized builds report the distribution without enforcing the limit.
+    if !cfg!(debug_assertions) {
+        assert!(p99 < LIMIT, "p99 {p99:?} is not below {LIMIT:?}");
+    }
 }
