@@ -124,6 +124,7 @@ const MAGIC: &[u8] = b"\x89MCAP0\r\n";
 /// Messages are ordered by timestamp and series identifier.
 /// Payload bytes are little-endian IEEE-754 binary64 values.
 /// Source timestamps are stored as both log_time and publish_time.
+/// The writer is flushed before success is returned.
 pub fn export_mcap<W: Write>(
     mut output: W,
     snapshot: &Snapshot,
@@ -145,5 +146,6 @@ pub fn export_mcap<W: Write>(
     write_record(&mut output, 0x0f, &0u32.to_le_bytes())?;
     write_record(&mut output, 0x02, &[0u8; 20])?;
     write_all(&mut output, MAGIC)?;
+    output.flush().map_err(|_| McapOutError::Io)?;
     Ok(messages.len())
 }
