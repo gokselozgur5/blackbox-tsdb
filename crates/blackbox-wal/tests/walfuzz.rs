@@ -141,3 +141,40 @@ fn recovers_every_tail_cut_including_truncated_length_fields() {
         check(&case, &input[..retained], cut(&ends, retained));
     }
 }
+
+/// A fixed-seed xorshift generator, so that every run replays the same corpus.
+struct Corpus(u64);
+
+impl Corpus {
+    fn below(&mut self, limit: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % limit as u64) as usize
+    }
+
+    fn payload(&mut self) -> Vec<u8> {
+        let len = self.below(33);
+        (0..len).map(|_| self.below(256) as u8).collect()
+    }
+}
+
+#[test]
+fn seeded_logs_survive_every_frame_bit_flip_and_tail_cut() {
+    let mut corpus = Corpus(0x5eed_0069);
+    for log in 0..24 {
+        let payloads = [corpus.payload(), corpus.payload(), corpus.payload()];
+        let (input, ends) = build_log(&[&payloads[0], &payloads[1], &payloads[2]]);
+        for retained in ends[0]..=input.len() {
+            let case = format!("log {log}, cut to {retained}");
+            check(&case, &input[..retained], cut(&ends, retained));
+        }
+        for bit in ends[0] * 8..input.len() * 8 {
+            let mut flipped = input.clone();
+            flipped[bit / 8] ^= 1 << (bit % 8);
+            let frame = ends.iter().rposition(|&end| end <= bit / 8).unwrap();
+            let expected = damaged(&flipped, ends[frame], frame == 2);
+            check(&format!("log {log}, flip bit {bit}"), &flipped, expected);
+        }
+    }
+}
