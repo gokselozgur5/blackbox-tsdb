@@ -1,4 +1,4 @@
-use blackbox_segment::blocks::{encode_block, Sample, SeriesId};
+use blackbox_segment::blocks::{decode_block, encode_block, Sample, SeriesId};
 use blackbox_segment::directory::{BlockDirectory, DirectoryEntry};
 use blackbox_segment::views::SegmentView;
 
@@ -74,6 +74,14 @@ fn image(flushes: [(u32, i64, f64); 5]) -> Vec<u8> {
     bytes
 }
 
+fn lookup(image: &[u8], series: u32) -> Vec<(i64, f64)> {
+    let view = SegmentView::open(image).unwrap();
+    view.cursor(SeriesId(series), i64::MIN, i64::MAX)
+        .flat_map(|(_, block)| decode_block(block).unwrap().samples)
+        .map(|sample| (sample.t_ns, sample.value))
+        .collect()
+}
+
 #[test]
 fn interleaved_write_order_frames_a_valid_segment() {
     let bytes = image([
@@ -85,4 +93,28 @@ fn interleaved_write_order_frames_a_valid_segment() {
     ]);
     let view = SegmentView::open(&bytes).unwrap();
     assert_eq!(view.header().block_count, 5);
+}
+
+#[test]
+fn per_channel_flush_order_does_not_change_lookups() {
+    // Each channel keeps its own order; only the interleaving and time order differ.
+    let first = image([
+        (1, 10, 1.0),
+        (1, 10, 2.0),
+        (1, 20, 3.0),
+        (2, 10, 4.0),
+        (2, 20, 5.0),
+    ]);
+    let second = image([
+        (2, 20, 5.0),
+        (1, 20, 3.0),
+        (2, 10, 4.0),
+        (1, 10, 1.0),
+        (1, 10, 2.0),
+    ]);
+    assert_ne!(first, second);
+    for bytes in [first, second] {
+        assert_eq!(lookup(&bytes, 1), [(10, 1.0), (10, 2.0), (20, 3.0)]);
+        assert_eq!(lookup(&bytes, 2), [(10, 4.0), (20, 5.0)]);
+    }
 }
