@@ -11,3 +11,15 @@ fn nine_values_keep_the_tail_fragment() {
     };
     assert_eq!(reduce(&values), expected);
 }
+
+#[test]
+fn a_nan_makes_both_extrema_nan() {
+    for position in 0..9 {
+        let mut values = [1.0; 9];
+        values[position] = f64::NAN;
+        let summary = reduce(&values);
+        assert!(summary.min.is_some_and(f64::is_nan), "{position}");
+        assert!(summary.max.is_some_and(f64::is_nan), "{position}");
+        assert!(summary.sum.is_nan(), "{position}");
+    }
+}
