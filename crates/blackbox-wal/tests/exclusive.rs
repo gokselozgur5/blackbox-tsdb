@@ -38,3 +38,23 @@ fn a_dropped_owner_frees_the_log() {
     LockedWal::try_lock(open(&path)).unwrap();
     std::fs::remove_file(&path).unwrap();
 }
+
+#[test]
+fn an_exited_process_frees_the_log() {
+    const CHILD_LOG: &str = "BLACKBOX_EXCLUSIVE_CHILD_LOG";
+    const LOCKED: i32 = 23;
+    if let Some(path) = std::env::var_os(CHILD_LOG) {
+        let _owner = LockedWal::try_lock(open(Path::new(&path))).unwrap();
+        std::process::exit(LOCKED);
+    }
+    let _guard = SPAWN.lock().unwrap();
+    let path = temp_log("exited");
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "an_exited_process_frees_the_log"])
+        .env(CHILD_LOG, &path)
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(LOCKED));
+    LockedWal::try_lock(open(&path)).unwrap();
+    std::fs::remove_file(&path).unwrap();
+}
