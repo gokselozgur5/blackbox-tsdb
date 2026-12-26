@@ -542,3 +542,30 @@ fn a_read_finds_a_replacement_published_after_the_listing() {
     assert_eq!(output.status.code(), Some(0), "{stderr}");
     assert_eq!(output.stdout, [row(1, 1, 9.0), row(1, 2, 9.0)].concat());
 }
+
+#[cfg(unix)]
+#[test]
+fn a_read_does_not_miss_a_merge_when_an_unread_name_is_reused() {
+    let fixture = Fixture::create();
+    let at = |name: &str| fixture.0.join(name);
+    let one = |t| (SeriesId(1), sample(t, 1.0));
+    let made = Command::new("mkfifo").arg(at("a.seg")).status().unwrap();
+    assert!(made.success());
+    write_segment(&at("b.seg"), &[one(2)]);
+    let dir = fixture.0.clone();
+    let read = std::thread::spawn(move || run_range(&dir, "1", "9", &["1"]));
+    // This open returns once the reader has listed the directory and opened a.seg.
+    let mut options = fs::OpenOptions::new();
+    let mut pipe = options.write(true).open(at("a.seg")).unwrap();
+    // a.seg and b.seg are merged into c.seg, then a new segment is named b.seg.
+    write_segment(&at("c.seg"), &[one(1), one(2)]);
+    fs::remove_file(at("a.seg")).unwrap();
+    fs::remove_file(at("b.seg")).unwrap();
+    write_segment(&at("b.seg"), &[one(4)]);
+    std::io::Write::write_all(&mut pipe, &segment_image(&[one(1)])).unwrap();
+    drop(pipe);
+    let output = read.join().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    assert_eq!(output.stdout, [1, 2, 4].map(|t| row(1, t, 1.0)).concat());
+}
