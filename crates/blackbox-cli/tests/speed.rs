@@ -276,12 +276,19 @@ struct FileSizeLimit {
 #[test]
 fn batch_flush_failure_keeps_accepted_empty() {
     if std::env::var_os("BB_FLUSH_CHILD").is_none() {
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
+        // Pipes, not inherited files: the file size limit would block the child's own output.
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
             .env("BB_FLUSH_CHILD", "1")
             .args(["--exact", "batch_flush_failure_keeps_accepted_empty"])
-            .status()
+            .output()
             .unwrap();
-        assert!(status.success());
+        assert!(
+            child.status.success(),
+            "child {}\n{}{}",
+            child.status,
+            String::from_utf8_lossy(&child.stdout),
+            String::from_utf8_lossy(&child.stderr)
+        );
         return;
     }
     unsafe { signal(25, 1) };
