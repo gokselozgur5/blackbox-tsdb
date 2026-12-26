@@ -347,3 +347,11 @@ fn refuses_a_segment_that_was_sealed_again_under_another_name() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("g1.seg"), "{stderr}");
 }
+
+#[test]
+fn reads_a_seal_retried_under_the_same_name_once() {
+    let (_fixture, output) = retried_seal("g1.seg");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    assert_eq!(output.stdout, row(1, 100, 1.0));
+}
