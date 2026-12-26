@@ -115,7 +115,7 @@ impl Head {
         self.replay(&checkpoint::scan(wal)?)
     }
 
-    fn replay(mut self, records: &[(SeriesId, Sample)]) -> Result<Self, RestoreError> {
+    pub(crate) fn replay(mut self, records: &[(SeriesId, Sample)]) -> Result<Self, RestoreError> {
         let header = WalHeader {
             flags: 0,
             created_ns: 0,
