@@ -178,3 +178,38 @@ fn seeded_logs_survive_every_frame_bit_flip_and_tail_cut() {
         }
     }
 }
+
+#[test]
+fn refuses_interior_damage_around_a_maximum_payload() {
+    let large = vec![0xff; usize::from(u16::MAX)];
+    let (input, ends) = build_log(&[b"first", &large, b"third"]);
+    check("maximum payload, intact", &input, cut(&ends, input.len()));
+    let mut corpus = Corpus(0x5eed_ffff);
+    for _ in 0..32 {
+        let byte = ends[1] + corpus.below(ends[2] - ends[1]);
+        let mut flipped = input.clone();
+        flipped[byte] ^= 1 << corpus.below(8);
+        let expected = damaged(&flipped, ends[1], false);
+        check(&format!("maximum payload, byte {byte}"), &flipped, expected);
+    }
+}
+
+// The 0xff filler keeps the downstream frame search inside its work budget.
+// Fillers that look like many short frames make the scanner refuse the repair.
+#[test]
+fn recovers_a_torn_or_damaged_maximum_payload_tail() {
+    let large = vec![0xff; usize::from(u16::MAX)];
+    let (input, ends) = build_log(&[b"first", b"second", &large]);
+    let mut corpus = Corpus(0x5eed_7a11);
+    let mut cuts: Vec<usize> = (ends[2]..=ends[2] + 19).collect();
+    cuts.extend([input.len() - 1, input.len()]);
+    cuts.extend((0..32).map(|_| ends[2] + corpus.below(input.len() - ends[2])));
+    for retained in cuts {
+        let case = format!("maximum tail, cut to {retained}");
+        check(&case, &input[..retained], cut(&ends, retained));
+    }
+    let mut flipped = input.clone();
+    flipped[input.len() - 1] ^= 1;
+    let expected = damaged(&flipped, ends[2], true);
+    check("maximum tail, last bit", &flipped, expected);
+}
