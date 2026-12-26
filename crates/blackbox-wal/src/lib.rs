@@ -12,6 +12,7 @@ mod identity;
 mod ids;
 mod io;
 mod recovery;
+mod seal_mark;
 mod types;
 
 pub use append::{AppendError, BatchError, WalAppender};
@@ -30,4 +31,5 @@ pub use io::{AppendIo, LockedWal, RepairIo};
 pub use recovery::{
     plan_repair, scan_recovery, RecoveryAction, RecoveryScan, RepairError, RepairPlan,
 };
+pub use seal_mark::MarkKind;
 pub use types::{Sample, SeriesId, StorageError};
