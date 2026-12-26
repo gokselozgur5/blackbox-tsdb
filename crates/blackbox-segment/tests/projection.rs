@@ -13,7 +13,7 @@ fn checksum(bytes: &[u8]) -> u32 {
     })
 }
 
-fn append_block(bytes: &mut Vec<u8>, id: u32, times: [i64; 3]) -> DirectoryEntry {
+fn append_block<const N: usize>(bytes: &mut Vec<u8>, id: u32, times: [i64; N]) -> DirectoryEntry {
     let series_id = SeriesId(id);
     let samples = times.map(|t_ns| Sample {
         t_ns,
@@ -24,7 +24,7 @@ fn append_block(bytes: &mut Vec<u8>, id: u32, times: [i64; 3]) -> DirectoryEntry
         series_id,
         sample_count: samples.len() as u32,
         min_t_ns: times[0],
-        max_t_ns: times[2],
+        max_t_ns: times[N - 1],
         offset: bytes.len() as u32,
         len: block.len() as u32,
     };
@@ -42,17 +42,25 @@ fn fixture_block_has_expected_bounds_and_checksum() {
 }
 
 fn image() -> (Vec<u8>, Vec<DirectoryEntry>) {
-    let mut bytes = b"BSEG\x01\0\0\0".to_vec();
-    bytes.extend([0i64, 31].into_iter().flat_map(i64::to_le_bytes));
-    bytes.extend(4u32.to_le_bytes());
-    bytes.extend(checksum(&bytes).to_le_bytes());
-    let mut entries = Vec::new();
-    for (id, times) in [
+    let blocks = [
         (1, [3, 3, 5]),
         (2, [1, 2, 3]),
         (1, [0, 2, 3]),
         (1, [29, 30, 31]),
-    ] {
+    ];
+    image_of([0, 31], &blocks)
+}
+
+fn image_of<const N: usize>(
+    bounds: [i64; 2],
+    blocks: &[(u32, [i64; N])],
+) -> (Vec<u8>, Vec<DirectoryEntry>) {
+    let mut bytes = b"BSEG\x01\0\0\0".to_vec();
+    bytes.extend(bounds.into_iter().flat_map(i64::to_le_bytes));
+    bytes.extend((blocks.len() as u32).to_le_bytes());
+    bytes.extend(checksum(&bytes).to_le_bytes());
+    let mut entries = Vec::new();
+    for &(id, times) in blocks {
         entries.push(append_block(&mut bytes, id, times));
     }
     let index = bytes.len();
@@ -89,6 +97,30 @@ fn projection_matches_full_scan_across_overlapping_blocks() {
             end_ns: 2
         })
     ));
+}
+
+#[test]
+fn projection_merges_interleaved_blocks_in_time_order() {
+    let (bytes, _) = image_of([100, 200], &[(1, [100, 200]), (1, [150, 160])]);
+    let view = IndexedSegmentView::open(&bytes).unwrap();
+    for (start, end, expected) in [
+        (i64::MIN, i64::MAX, &[100, 150, 160, 200][..]),
+        (150, 160, &[150, 160][..]),
+    ] {
+        let full = view
+            .scan_series(SeriesId(1), start, end)
+            .unwrap()
+            .map(|sample| sample.map(|sample| sample.t_ns))
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        let projected = view
+            .scan_series_timestamps(SeriesId(1), start, end)
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(full, expected);
+        assert_eq!(projected, full);
+    }
 }
 
 #[test]
