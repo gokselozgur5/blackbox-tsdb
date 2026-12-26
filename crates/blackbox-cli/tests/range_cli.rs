@@ -510,3 +510,30 @@ fn a_read_does_not_keep_the_image_of_a_reused_name() {
     assert_eq!(output.status.code(), Some(0), "{stderr}");
     assert_eq!(output.stdout, [1, 2, 3, 4].map(|t| row(1, t, 1.0)).concat());
 }
+
+#[cfg(unix)]
+#[test]
+fn a_read_finds_a_replacement_published_after_the_listing() {
+    let fixture = Fixture::create();
+    let at = |name: &str| fixture.0.join(name);
+    let made = Command::new("mkfifo").arg(at("a.seg")).status().unwrap();
+    assert!(made.success());
+    write_segment(&at("b.seg"), &[(SeriesId(1), sample(2, 2.0))]);
+    let dir = fixture.0.clone();
+    let read = std::thread::spawn(move || run_range(&dir, "1", "2", &["1"]));
+    // This open returns once the reader has listed the directory and opened a.seg.
+    let mut options = fs::OpenOptions::new();
+    let mut pipe = options.write(true).open(at("a.seg")).unwrap();
+    // a.seg and b.seg are merged into c.seg.
+    let merged = [(SeriesId(1), sample(1, 9.0)), (SeriesId(1), sample(2, 9.0))];
+    write_segment(&at("c.seg"), &merged);
+    fs::remove_file(at("a.seg")).unwrap();
+    fs::remove_file(at("b.seg")).unwrap();
+    let image = segment_image(&[(SeriesId(1), sample(1, 1.0))]);
+    std::io::Write::write_all(&mut pipe, &image).unwrap();
+    drop(pipe);
+    let output = read.join().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    assert_eq!(output.stdout, [row(1, 1, 9.0), row(1, 2, 9.0)].concat());
+}
