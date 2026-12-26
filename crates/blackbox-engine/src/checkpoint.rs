@@ -20,6 +20,8 @@ pub enum CheckpointError {
     UnmatchedMark { offset: u64 },
     /// The seal begun at `offset` is unresolved; only recovery can decide it.
     OpenSeal { offset: u64 },
+    /// The file that an open seal names holds another image.
+    ImageMismatch(PathBuf),
     /// The file of an open seal could not be published again.
     Publish(std::io::ErrorKind),
     /// The resolution of an open seal could not be made durable.
@@ -48,21 +50,29 @@ pub(crate) struct Log {
 }
 
 impl Log {
-    /// Drops the samples of an open seal whose file is supplied and returns it.
-    pub(crate) fn complete(
+    /// Completes an open seal if the file it names holds its image, whose samples
+    /// are then dropped. Returns the mark and the index of the file.
+    pub(crate) fn decide(
         &mut self,
         paths: &[PathBuf],
         images: &[Vec<u8>],
-    ) -> Option<(SealMark, usize)> {
-        let (mark, cut, _) = self.open.take()?;
+    ) -> Result<Option<(SealMark, usize)>, CheckpointError> {
+        let Some((mark, cut, _)) = self.open.take() else {
+            return Ok(None);
+        };
         let name = Some(OsStr::new(mark.name()));
-        let index = (0..paths.len())
-            .find(|&i| paths[i].file_name() == name && mark.names_image(&images[i]))?;
-        self.unsealed.drain(..cut);
-        Some((mark, index))
+        let mut named = (0..paths.len()).filter(|&i| paths[i].file_name() == name);
+        let index = named.clone().find(|&i| mark.names_image(&images[i]));
+        if index.is_some() {
+            self.unsealed.drain(..cut);
+        } else if let Some(other) = named.next() {
+            return Err(CheckpointError::ImageMismatch(paths[other].clone()));
+        }
+        Ok(index.map(|index| (mark, index)))
     }
 }
 
+/// Makes the file of an open seal durable, then records that in the log.
 pub(crate) fn commit<B: AppendIo + ?Sized>(
     wal: &mut B,
     mark: &SealMark,
@@ -70,7 +80,11 @@ pub(crate) fn commit<B: AppendIo + ?Sized>(
     image: &[u8],
 ) -> Result<(), CheckpointError> {
     let mut appender = WalAppender::open(wal).map_err(CheckpointError::Mark)?;
-    seal(&mut FileSeal::new(path.to_path_buf()), image, || ())?;
+    let mut storage = FileSeal::new(path.to_path_buf());
+    seal(&mut storage, image, || ()).map_err(|error| match error {
+        SealError::Collision => CheckpointError::ImageMismatch(path.to_path_buf()),
+        error => error.into(),
+    })?;
     appender
         .append_mark(&mark.committed())
         .map_err(CheckpointError::Mark)
