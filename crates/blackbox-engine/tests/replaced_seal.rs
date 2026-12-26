@@ -363,3 +363,10 @@ fn a_committed_file_is_not_taken_for_an_open_seal_of_the_same_image() {
     fail_to_publish(&store, &engine, &[100], &[100]);
     assert_eq!(recover(&store, &["a/g1.seg"]), Ok(vec![100, 100]));
 }
+
+#[test]
+fn a_committed_file_does_not_refuse_an_open_seal_of_another_image() {
+    let (store, engine) = reopened_after_commit("unpublished-other-image");
+    fail_to_publish(&store, &engine, &[101, 102], &[101, 102]);
+    assert_eq!(recover(&store, &["a/g1.seg"]), Ok(vec![100, 101, 102]));
+}
