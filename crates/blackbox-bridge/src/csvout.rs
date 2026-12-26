@@ -16,6 +16,7 @@ pub enum CsvOutError<E> {
 /// The channel lookup must return unique names that map back to the original
 /// series in the import schema. Timestamps use decimal nanoseconds. A NaN
 /// other than [`f64::NAN`] is written as `NaN:` and its 16 hex digit bits.
+/// The writer is flushed before success is returned.
 pub fn export_csv<'a, W, E>(
     mut output: W,
     rows: impl IntoIterator<Item = Result<(SeriesId, Sample), E>>,
@@ -36,6 +37,7 @@ where
         write_value(&mut output, sample.value).map_err(CsvOutError::Io)?;
         count += 1;
     }
+    output.flush().map_err(CsvOutError::Io)?;
     Ok(count)
 }
 

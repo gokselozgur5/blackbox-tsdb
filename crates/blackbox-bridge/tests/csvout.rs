@@ -156,3 +156,14 @@ fn successful_export_leaves_nothing_buffered() {
     assert!(output.buffer().is_empty());
     assert_eq!(output.get_ref().as_slice(), b"channel,t_ns,value\n");
 }
+
+#[test]
+fn row_error_is_not_replaced_by_a_flush_error() {
+    let output = BufWriter::with_capacity(64, FailWrite);
+    let rows: [Row; 1] = [Err("replay")];
+    let result = export_csv(output, rows, |_| None);
+    assert!(
+        matches!(result, Err(CsvOutError::Replay("replay"))),
+        "{result:?}"
+    );
+}
