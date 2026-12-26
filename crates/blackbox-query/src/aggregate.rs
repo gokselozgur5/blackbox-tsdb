@@ -141,8 +141,13 @@ pub fn aggregate(
 /// Combine partial rows produced by [`aggregate`] over pieces of one column.
 ///
 /// Rows for the same window become one row, ordered by window. An empty
-/// fragment contributes nothing. A NaN extremum stays NaN. Sums are added in
-/// fragment order, so inexact sums may round differently from one pass.
+/// fragment contributes nothing. A NaN extremum stays NaN.
+///
+/// Count, minimum and maximum are exactly those of one pass over the column.
+/// Sums are added in fragment order, so inexact sums may round differently from
+/// one pass. For a window of `n` finite values `x_i`, where no intermediate sum
+/// overflows, `|combined - single| <= 2 * (n - 1) * u * sum(|x_i|)` with
+/// `u = f64::EPSILON / 2`.
 ///
 /// # Errors
 ///
