@@ -153,3 +153,17 @@ fn truncates_a_large_zero_filled_torn_final_frame() {
         assert_eq!(scan_recovery(&bytes), Ok(expected), "retained {retained}");
     }
 }
+
+#[test]
+fn refuses_a_damaged_zero_filled_frame_before_a_verified_frame() {
+    // A forged length runs past the end and hides the valid frame after the zeros.
+    let frame = zero_filled_frame();
+    let bytes = [HEADER.as_slice(), &A, &frame[..4096], &B].concat();
+    assert_eq!(
+        scan_recovery(&bytes),
+        Err(StorageError::BoundsViolation {
+            offset: 42,
+            len: frame.len(),
+        })
+    );
+}
