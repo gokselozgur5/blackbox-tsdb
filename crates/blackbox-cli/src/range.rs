@@ -12,8 +12,8 @@ use blackbox_segment::footer::SegmentError;
 use blackbox_segment::prune::PruneError;
 use blackbox_segment::views::IndexedSegmentView;
 use blackbox_wal::{
-    decode_record, MarkKind, Sample, SealMark, SeriesId, StorageError, WalHeader, WalRecord,
-    WAL_HEADER_LEN,
+    decode_record, MarkKind, Sample, SealMark, SeriesId, StorageError, WalFrame, WalHeader,
+    WalRecord, WAL_HEADER_LEN,
 };
 
 /// The path, the image and the file identity of one segment.
@@ -257,9 +257,36 @@ fn load_store(dir: &Path) -> Result<(Vec<Segment>, Option<Vec<u8>>), RangeError>
     }
 }
 
-/// Returns the first copy of the log, or `None` if a mark landed after it.
-fn settled_log(first: Vec<u8>, later: &[u8]) -> Option<Vec<u8>> {
-    (!has_mark_after(later, first.len())).then_some(first)
+/// Returns where an unfinished last record starts, or the log length if there is none.
+///
+/// Only a record that is cut short gives a frame a bounds error.
+fn complete_len(log: &[u8]) -> usize {
+    let mut offset = WAL_HEADER_LEN;
+    while offset < log.len() {
+        match WalFrame::decode(&log[offset..], offset as u64) {
+            Ok((_, consumed)) => offset += consumed,
+            Err(StorageError::BoundsViolation { .. }) => return offset,
+            Err(_) => break,
+        }
+    }
+    log.len()
+}
+
+/// Returns the usable part of the first copy of the log, or `None` to read again.
+///
+/// A record that was cut short in the first copy and is complete in the later one
+/// was still being written, so the first copy ends before it.
+/// The same bytes twice are a damaged tail, which the head loader reports.
+fn settled_log(mut first: Vec<u8>, later: &[u8]) -> Option<Vec<u8>> {
+    let end = complete_len(&first);
+    if has_mark_after(later, end) {
+        return None;
+    }
+    if end < first.len() && later.len() > first.len() {
+        decode_record(&later[end..], end as u64).ok()?;
+        first.truncate(end);
+    }
+    Some(first)
 }
 
 fn channel_cursors(
@@ -331,7 +358,6 @@ pub fn stream_range(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use blackbox_wal::WalFrame;
 
     #[test]
     fn a_record_that_is_still_being_written_is_left_out() {
@@ -358,5 +384,15 @@ mod tests {
         let mut marked = log[..42].to_vec();
         marked.extend(mark.encode(42).unwrap());
         assert_eq!(settled_log(marked[..52].to_vec(), &marked), None);
+        // A complete record that cannot be read is damage, even if the log grows.
+        let frame = WalFrame {
+            series: SeriesId(1),
+            t_ns: 3,
+            payload: &[0; 4],
+        };
+        let mut bad = log[..42].to_vec();
+        bad.extend(frame.encode(42).unwrap());
+        let grown = [&bad[..], &log[42..]].concat();
+        assert_eq!(settled_log(bad.clone(), &grown), Some(bad));
     }
 }
