@@ -1,4 +1,8 @@
-use blackbox_segment::{blocks::*, directory::DirectoryEntry, views::IndexedSegmentView};
+use blackbox_segment::{
+    blocks::*,
+    directory::DirectoryEntry,
+    views::{IndexedSegmentView, SegmentError},
+};
 
 fn crc(bytes: &[u8]) -> u32 {
     !bytes.iter().fold(u32::MAX, |crc, &byte| {
@@ -84,4 +88,17 @@ fn repeated_seeks_match_a_reference_lower_bound_across_sparse_gaps() {
             "{target}"
         );
     }
+}
+
+#[test]
+fn a_corrupt_candidate_block_is_an_error() {
+    let mut bytes = image(&[&[100, 200], &[50, 60]]);
+    bytes[32] ^= 1; // First byte of the block holding 100 and 200.
+    let view = IndexedSegmentView::open(&bytes).unwrap();
+    assert!(matches!(
+        view.seek_series(SeriesId(7), 61),
+        Err(SegmentError::Block { offset: 32, .. })
+    ));
+    // A block starting after the match cannot improve it and is not read.
+    assert_eq!(seek(&view, 55), Some(60));
 }
