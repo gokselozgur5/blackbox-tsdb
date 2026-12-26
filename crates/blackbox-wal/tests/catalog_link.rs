@@ -55,15 +55,40 @@ fn wal_disk() -> Disk {
     }
 }
 
-// Registers channel A, appends its first sample and returns both files.
-fn run() -> (Disk, Disk) {
-    let mut catalog_io = Disk::default();
-    let mut wal_io = wal_disk();
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Fault {
+    None,
+    CatalogWrite,
+    CatalogSync,
+    SampleWrite,
+    SampleSync,
+}
+
+fn inject(io: &mut RecordingIo<Disk>, index: usize) {
+    let kind = io::ErrorKind::Other;
+    io.inject(index, InjectedFault::Fail { kind });
+}
+
+// Registers channel A, then appends its first sample only if registration succeeded.
+fn run(fault: Fault) -> (Disk, Disk, bool) {
+    let mut catalog_io = RecordingIo::new(Disk::default());
+    let mut wal_io = RecordingIo::new(wal_disk());
+    // Catalog calls 0..=2 read and initialize the file. WAL call 0 reads it.
+    match fault {
+        Fault::None => {}
+        Fault::CatalogWrite => inject(&mut catalog_io, 3),
+        Fault::CatalogSync => inject(&mut catalog_io, 4),
+        Fault::SampleWrite => inject(&mut wal_io, 1),
+        Fault::SampleSync => inject(&mut wal_io, 2),
+    }
     let mut catalog = SeriesCatalog::open(&mut catalog_io).unwrap();
-    let id = catalog.register(key("A")).unwrap();
-    let mut wal = WalAppender::open(&mut wal_io).unwrap();
-    wal.append(id, FIRST).unwrap();
-    (catalog_io, wal_io)
+    let acknowledged = catalog.register(key("A")).is_ok_and(|id| {
+        let mut wal = WalAppender::open(&mut wal_io).unwrap();
+        wal.append(id, FIRST).is_ok()
+    });
+    let catalog_disk = std::mem::take(catalog_io.inner_mut());
+    let wal_disk = std::mem::take(wal_io.inner_mut());
+    (catalog_disk, wal_disk, acknowledged)
 }
 
 // Reopens both files, registers channel B and resolves every recovered sample.
@@ -96,9 +121,24 @@ fn disk_crash_drops_only_unsynced_bytes() {
 }
 
 #[test]
-fn acknowledged_first_sample_resolves_after_a_crash() {
-    let (mut catalog_io, mut wal_io) = run();
-    catalog_io.crash();
-    wal_io.crash();
-    assert_eq!(recover(catalog_io, wal_io), [FIRST]);
+fn every_recovered_sample_resolves_after_a_crash_at_each_storage_event() {
+    use Fault::*;
+    for fault in [None, CatalogWrite, CatalogSync, SampleWrite, SampleSync] {
+        // Each file may independently keep or lose its unsynced tail.
+        for (keep_catalog, keep_wal) in [(false, false), (false, true), (true, false), (true, true)]
+        {
+            let (mut catalog_io, mut wal_io, acknowledged) = run(fault);
+            if !keep_catalog {
+                catalog_io.crash();
+            }
+            if !keep_wal {
+                wal_io.crash();
+            }
+            assert_eq!(acknowledged, fault == None, "{fault:?}");
+            let survives = fault == None || (fault == SampleSync && keep_wal);
+            let expected: &[Sample] = if survives { &[FIRST] } else { &[] };
+            let recovered = recover(catalog_io, wal_io);
+            assert_eq!(recovered, expected, "{fault:?} {keep_catalog} {keep_wal}");
+        }
+    }
 }
