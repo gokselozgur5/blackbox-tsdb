@@ -198,12 +198,13 @@ fn list_segments(dir: &Path) -> Result<Vec<(PathBuf, Identity)>, RangeError> {
 ///
 /// A published segment does not change, so an image in `known`, which is sorted
 /// by path, is taken over only if the path still names the same file.
-/// The directory is listed again if a listed file is removed before it is read.
+/// The directory is listed again if a listed file is removed or replaced before
+/// it is read.
 fn load_segments(dir: &Path, mut known: Vec<Segment>) -> Result<Vec<Segment>, RangeError> {
     loop {
         let listed = list_segments(dir)?;
         let mut fresh = Vec::new();
-        let mut removed = false;
+        let mut changed = false;
         for (path, identity) in &listed {
             if let Ok(index) = known.binary_search_by(|(name, ..)| name.cmp(path)) {
                 if *identity == known[index].2 {
@@ -212,9 +213,16 @@ fn load_segments(dir: &Path, mut known: Vec<Segment>) -> Result<Vec<Segment>, Ra
                 known.remove(index);
             }
             match read_segment(path) {
-                Ok((image, identity)) => fresh.push((path.clone(), image, identity)),
+                Ok((image, found)) if found == *identity => {
+                    fresh.push((path.clone(), image, found));
+                }
+                // Another file now has the name, so the listing is out of date.
+                Ok(_) => {
+                    changed = true;
+                    break;
+                }
                 Err(error) if is_gone(path, &error) => {
-                    removed = true;
+                    changed = true;
                     break;
                 }
                 Err(error) => return Err(RangeError::Io(error)),
@@ -222,7 +230,7 @@ fn load_segments(dir: &Path, mut known: Vec<Segment>) -> Result<Vec<Segment>, Ra
         }
         known.extend(fresh);
         known.sort_by(|a, b| a.0.cmp(&b.0));
-        if !removed {
+        if !changed {
             known.retain(|(path, ..)| listed.binary_search_by(|(name, _)| name.cmp(path)).is_ok());
             return Ok(known);
         }
