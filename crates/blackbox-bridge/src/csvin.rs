@@ -74,6 +74,18 @@ pub(crate) fn parse_records(input: &str) -> (Vec<Vec<String>>, Option<CsvInError
     (records, None)
 }
 
+/// Decimal floats, plus `NaN:<16 hex digits>` for an exact NaN bit pattern.
+fn decode_value(text: &str) -> Option<f64> {
+    let Some(hex) = text.strip_prefix("NaN:") else {
+        return text.parse().ok();
+    };
+    if hex.len() != 16 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    let value = f64::from_bits(u64::from_str_radix(hex, 16).ok()?);
+    value.is_nan().then_some(value)
+}
+
 fn decode_row(
     schema: &CsvSchema,
     fields: &[String],
@@ -88,9 +100,7 @@ fn decode_row(
     let t_ns = t_ns
         .parse::<i64>()
         .map_err(|_| CsvInError::Malformed { row })?;
-    let value = value
-        .parse::<f64>()
-        .map_err(|_| CsvInError::Malformed { row })?;
+    let value = decode_value(value).ok_or(CsvInError::Malformed { row })?;
     Ok((series, Sample { t_ns, value }))
 }
 

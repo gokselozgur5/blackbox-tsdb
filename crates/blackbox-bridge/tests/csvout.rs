@@ -1,4 +1,4 @@
-use blackbox_bridge::csvin::{import_csv, CsvSchema};
+use blackbox_bridge::csvin::{import_csv, CsvInError, CsvSchema};
 use blackbox_bridge::csvout::export_csv;
 use blackbox_engine::{engine::Engine, head::Head};
 use blackbox_wal::{AppendIo, RepairIo, Sample, SeriesId, WalAppender, WalHeader};
@@ -109,4 +109,22 @@ fn signed_zero_quoted_delimiters_and_exceptional_values_round_trip() {
         (SECOND, 7, f64::MAX.to_bits()),
     ]);
     assert!(csv.contains("\"imu,\"\"ax\"\"\r\nraw\",1,-0\n"));
+}
+
+#[test]
+fn invalid_nan_payload_text_is_rejected() {
+    for value in [
+        "NaN:",
+        "NaN:1",
+        "NaN:+ff8000000000001",
+        "NaN:3ff0000000000000",
+    ] {
+        let csv = format!("channel,t_ns,value\nimu.ay,1,{value}\n");
+        let (mut backend, engine) = open();
+        let mut schema = CsvSchema::new();
+        schema.insert("imu.ay", SECOND);
+        let mut wal = WalAppender::open(&mut backend).unwrap();
+        let result = import_csv(csv.as_bytes(), &schema, &engine, &mut wal);
+        assert_eq!(result, Err(CsvInError::Malformed { row: 2 }), "{value}");
+    }
 }
