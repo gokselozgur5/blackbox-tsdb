@@ -234,3 +234,23 @@ fn a_recovered_name_in_another_spelling_is_refused() {
         }
     }
 }
+
+#[test]
+fn a_retired_name_in_another_spelling_is_refused() {
+    let policy = RetentionPolicy {
+        max_age_ns: None,
+        max_bytes: Some(0),
+    };
+    for (index, (first, second)) in SPELLINGS.into_iter().enumerate() {
+        let store = Store::new(&format!("retired-spelling-{index}"));
+        let engine = store.recover(&[]);
+        append_and_seal(&engine, &store, first).unwrap();
+        assert_eq!(engine.expire(policy, SAMPLE.t_ns).unwrap(), 1);
+        // Whether the names are one file depends on the filesystem.
+        if store.0.join(second).exists() {
+            assert_refused(&engine, &store, |wal| seal(&engine, wal, &store, second));
+        } else {
+            append_and_seal(&engine, &store, second).unwrap();
+        }
+    }
+}
