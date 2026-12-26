@@ -3,12 +3,13 @@
 //! Keep this the only test of the binary, so that no other test moves the peak.
 
 use blackbox_engine::{engine::Engine, head::Head};
-use blackbox_segment::{blocks, directory::DirectoryEntry};
-use blackbox_wal::{crc32c, WalHeader};
+use blackbox_wal::WalHeader;
 use std::{
     alloc::{GlobalAlloc, Layout, System},
     sync::atomic::{AtomicUsize, Ordering::SeqCst},
 };
+
+mod common;
 
 static LIVE: AtomicUsize = AtomicUsize::new(0);
 static PEAK: AtomicUsize = AtomicUsize::new(0);
@@ -34,33 +35,9 @@ static ALLOCATOR: Counting = Counting;
 
 /// A segment image of 10,000 samples of series 1, 100 microseconds apart.
 fn image(index: i64) -> Vec<u8> {
-    let series_id = blocks::SeriesId(1);
-    let sample = |n| blocks::Sample {
-        t_ns: (index * 10_000 + n) * 100_000,
-        value: 1.0,
-    };
-    let samples: Vec<_> = (0..10_000).map(sample).collect();
-    let (min_t_ns, max_t_ns) = (samples[0].t_ns, samples[9_999].t_ns);
-    let block = blocks::encode_block(series_id, &samples).unwrap();
-    let mut bytes = b"BSEG\x01\0\0\0".to_vec();
-    bytes.extend([min_t_ns.to_le_bytes(), max_t_ns.to_le_bytes()].concat());
-    bytes.extend(1u32.to_le_bytes());
-    bytes.extend(crc32c(&bytes).to_le_bytes());
-    let entry = DirectoryEntry {
-        series_id,
-        sample_count: 10_000,
-        min_t_ns,
-        max_t_ns,
-        offset: bytes.len() as u32,
-        len: block.len() as u32,
-    };
-    bytes.extend(block);
-    let start = bytes.len() as u64;
-    bytes.extend(entry.to_bytes());
-    bytes.extend(start.to_le_bytes());
-    bytes.extend(crc32c(&entry.to_bytes()).to_le_bytes());
-    bytes.extend(b"GESB");
-    bytes
+    let pair = |n| ((index * 10_000 + n) * 100_000, 1.0);
+    let pairs: Vec<_> = (0..10_000).map(pair).collect();
+    common::image(&[(1, &pairs)])
 }
 
 #[test]
