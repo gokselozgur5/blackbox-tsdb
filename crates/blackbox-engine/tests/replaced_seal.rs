@@ -147,3 +147,39 @@ fn a_return_to_the_first_name_reads_the_sample_once() {
     retry(&store, &engine, "g1.seg");
     assert_eq!(recover(&store, &["g1.seg"]), Ok(vec![100]));
 }
+
+/// The first commit of a file is still read after a later seal reuses its name.
+/// Only a restarted engine accepts that name again.
+#[test]
+fn a_file_of_an_earlier_commit_is_not_refused() {
+    let store = Store::new("earlier");
+    let sample = Sample {
+        t_ns: 100,
+        value: 1.0,
+    };
+    let path = store.file("g1.seg");
+    let engine = Engine::new(Head::new(2, 8));
+    let mut file = store.wal();
+    let mut wal = WalAppender::open(&mut file).unwrap();
+    engine.append(&mut wal, ONE, sample).unwrap();
+    engine
+        .seal_file_checkpointed(&mut wal, &path, image())
+        .unwrap();
+    drop(file);
+    let sealed = vec![(path.clone(), image())];
+    let engine = Engine::recover(Head::new(2, 8), sealed, &mut store.wal()).unwrap();
+    let mut log = RecordingIo::new(store.wal());
+    // Calls count from the opening read at 0; 5 writes the committed mark.
+    let kind = io::ErrorKind::Other;
+    log.inject(5, InjectedFault::Fail { kind });
+    let mut wal = WalAppender::open(&mut log).unwrap();
+    engine.append(&mut wal, ONE, sample).unwrap();
+    let failed = engine.seal_file_checkpointed(&mut wal, &path, image());
+    assert!(
+        matches!(failed, Err(EngineError::Checkpoint(_))),
+        "{failed:?}"
+    );
+    drop(log);
+    retry(&store, &engine, "g2.seg");
+    assert_eq!(recover(&store, &["g1.seg", "g2.seg"]), Ok(vec![100, 100]));
+}
