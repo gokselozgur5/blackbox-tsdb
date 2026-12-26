@@ -340,3 +340,26 @@ fn a_larger_commit_under_the_same_name_does_not_cover_an_unresolved_file() {
 fn a_larger_commit_under_another_name_does_not_cover_an_unresolved_file() {
     recover_after_larger_commit("larger-other-name", "c/g3.seg");
 }
+
+/// Appends `samples`, then fails to publish the image of `times` as `b/g1.seg`
+/// after its begin mark is written.
+fn fail_to_publish(store: &Store, engine: &Engine, samples: &[i64], times: &[i64]) {
+    // A directory in place of the staging file makes this publication fail.
+    fs::create_dir(store.file("b/g1.seg.tmp")).unwrap();
+    let mut file = store.wal();
+    let mut wal = WalAppender::open(&mut file).unwrap();
+    for &t_ns in samples {
+        let sample = Sample { t_ns, value: 1.0 };
+        engine.append(&mut wal, ONE, sample).unwrap();
+    }
+    let path = store.file("b/g1.seg");
+    let failed = engine.seal_file_checkpointed(&mut wal, &path, image_of(times));
+    assert!(matches!(failed, Err(EngineError::Seal(_))), "{failed:?}");
+}
+
+#[test]
+fn a_committed_file_is_not_taken_for_an_open_seal_of_the_same_image() {
+    let (store, engine) = reopened_after_commit("unpublished-same-image");
+    fail_to_publish(&store, &engine, &[100], &[100]);
+    assert_eq!(recover(&store, &["a/g1.seg"]), Ok(vec![100, 100]));
+}
