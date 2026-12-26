@@ -2,8 +2,8 @@ use crate::frame::IngestSample;
 use crate::sync::SyncGate;
 use blackbox_engine::{engine::Engine, head::Head};
 use blackbox_wal::{
-    decode_record, plan_repair, AppendIo, LockedWal, RepairError, RepairIo, WalAppender, WalHeader,
-    WalRecord, WAL_HEADER_LEN,
+    decode_record, plan_repair, AppendError, AppendIo, LockedWal, RepairError, RepairIo,
+    WalAppender, WalHeader, WalRecord, WAL_HEADER_LEN,
 };
 use std::{
     fs::{self, File, OpenOptions},
@@ -208,9 +208,7 @@ impl IngestStore {
             let mut handle = WalHandle {
                 wal: &self.wal_file,
             };
-            let mut wal = WalAppender::open(&mut handle).map_err(|error| {
-                io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}"))
-            })?;
+            let mut wal = WalAppender::open(&mut handle).map_err(append_error)?;
             self.engine
                 .append(&mut wal, record.series, record.sample)
                 .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}")))
@@ -238,9 +236,7 @@ impl IngestStore {
             let mut handle = WalHandle {
                 wal: &self.wal_file,
             };
-            let mut wal = WalAppender::open(&mut handle).map_err(|error| {
-                io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}"))
-            })?;
+            let mut wal = WalAppender::open(&mut handle).map_err(append_error)?;
             for slice in records.chunks(chunk) {
                 for record in slice {
                     self.engine
@@ -304,9 +300,7 @@ impl IngestStore {
         let result = (|| {
             let wal_file = &self.wal_file;
             let mut handle = WalHandle { wal: wal_file };
-            let mut wal = WalAppender::open(&mut handle).map_err(|error| {
-                io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}"))
-            })?;
+            let mut wal = WalAppender::open(&mut handle).map_err(append_error)?;
             let mut session = ApplySession {
                 accepted: &mut self.accepted,
                 confirmed: &mut self.confirmed,
@@ -447,6 +441,10 @@ fn repair_error(error: RepairError) -> io::Error {
     io::Error::new(kind, format!("{error:?}"))
 }
 
+fn append_error(error: AppendError) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}"))
+}
+
 fn decode_accepted(bytes: &[u8]) -> io::Result<Vec<IngestSample>> {
     let mut accepted = Vec::new();
     let mut offset = WAL_HEADER_LEN;
@@ -494,5 +492,13 @@ mod tests {
         write_pending(&mut pending, &mut write).unwrap();
         assert!(pending.is_empty());
         assert_eq!(received, b"abcdef");
+    }
+
+    #[test]
+    fn append_io_errors_keep_their_kind() {
+        let full = AppendError::Io(io::ErrorKind::StorageFull);
+        assert_eq!(append_error(full).kind(), io::ErrorKind::StorageFull);
+        let poisoned = append_error(AppendError::Poisoned);
+        assert_eq!(poisoned.kind(), io::ErrorKind::InvalidData);
     }
 }
