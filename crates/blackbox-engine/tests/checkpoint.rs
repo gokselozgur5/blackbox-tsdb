@@ -6,8 +6,8 @@ use blackbox_engine::{
 };
 use blackbox_segment::{blocks, directory::DirectoryEntry, footer::SegmentView};
 use blackbox_wal::{
-    crc32c, decode_record, AppendError, AppendIo, InjectedFault, LockedWal, RecordingIo, Sample,
-    SealMark, SeriesId, WalAppender, WalHeader, WalRecord, WAL_HEADER_LEN,
+    crc32c, decode_record, plan_repair, AppendError, AppendIo, InjectedFault, LockedWal,
+    RecordingIo, Sample, SealMark, SeriesId, WalAppender, WalHeader, WalRecord, WAL_HEADER_LEN,
 };
 use std::{fs, io, path::PathBuf};
 
@@ -372,5 +372,46 @@ fn recovery_repeats_after_failing_to_record_its_decision() {
         let engine = Engine::recover(Head::new(2, 8), sealed(), &mut store.wal());
         assert_eq!(scan(&engine.unwrap()), [100], "{call} {published}");
         assert_eq!(records(&store).len(), 3, "{call} {published}");
+    }
+}
+
+/// Leaves the directory as a crash would: `log` as the log, `staged` bytes of
+/// the image in the staging file or the whole image under its final name.
+fn crash_at(store: &Store, log: &[u8], staged: Option<usize>, renamed: bool) {
+    fs::write(store.file("log.wal"), log).unwrap();
+    let _ = fs::remove_file(store.file("g1.seg"));
+    let _ = fs::remove_file(store.file("g1.seg.tmp"));
+    if let Some(len) = staged {
+        fs::write(store.file("g1.seg.tmp"), &image(&[100])[..len]).unwrap();
+    }
+    if renamed {
+        fs::write(store.file("g1.seg"), image(&[100])).unwrap();
+    }
+}
+
+fn recovered_after_repair(store: &Store) -> Vec<i64> {
+    plan_repair(&mut store.wal()).unwrap().apply().unwrap();
+    let published = store.file("g1.seg").exists();
+    let names: &[&str] = if published { &["g1.seg"] } else { &[] };
+    scan(&recover(store, names).unwrap())
+}
+
+#[test]
+fn a_crash_while_publishing_keeps_the_sample_once() {
+    let store = Store::new("matrix");
+    seal_into(&store, &mut store.wal(), &[100]).1.unwrap();
+    let log = fs::read(store.file("log.wal")).unwrap();
+    // Header and sample end at 42; the begin mark ends where its frame does.
+    let begun = 42 + 18 + 20 + "g1.seg".len();
+    let full = image(&[100]).len();
+    // Staging, its file sync, the rename and the directory sync.
+    let files = [None, Some(0), Some(full / 2), Some(full)].map(|staged| (staged, false));
+    for (staged, renamed) in files.into_iter().chain([(None, true)]) {
+        crash_at(&store, &log[..begun], staged, renamed);
+        assert_eq!(
+            recovered_after_repair(&store),
+            [100],
+            "{staged:?} {renamed}"
+        );
     }
 }
