@@ -50,13 +50,14 @@ pub(crate) struct Log {
 }
 
 impl Log {
-    /// Completes an open seal if the file it names holds its image, whose samples
-    /// are then dropped. Returns the mark and the index of the file.
+    /// Decides an open seal from the supplied files. It happened if the file it
+    /// names holds its image, whose samples are then dropped, and did not happen
+    /// if no file has that name. Returns the mark and the index of the file.
     pub(crate) fn decide(
         &mut self,
         paths: &[PathBuf],
         images: &[Vec<u8>],
-    ) -> Result<Option<(SealMark, usize)>, CheckpointError> {
+    ) -> Result<Option<(SealMark, Option<usize>)>, CheckpointError> {
         let Some((mark, cut, _)) = self.open.take() else {
             return Ok(None);
         };
@@ -68,26 +69,29 @@ impl Log {
         } else if let Some(other) = named.next() {
             return Err(CheckpointError::ImageMismatch(paths[other].clone()));
         }
-        Ok(index.map(|index| (mark, index)))
+        Ok(Some((mark, index)))
     }
 }
 
-/// Makes the file of an open seal durable, then records that in the log.
-pub(crate) fn commit<B: AppendIo + ?Sized>(
+/// Records the decision on an open seal in the log, after making the file of a
+/// seal that happened durable.
+pub(crate) fn settle<B: AppendIo + ?Sized>(
     wal: &mut B,
     mark: &SealMark,
-    path: &Path,
-    image: &[u8],
+    file: Option<(&Path, &[u8])>,
 ) -> Result<(), CheckpointError> {
     let mut appender = WalAppender::open(wal).map_err(CheckpointError::Mark)?;
-    let mut storage = FileSeal::new(path.to_path_buf());
-    seal(&mut storage, image, || ()).map_err(|error| match error {
-        SealError::Collision => CheckpointError::ImageMismatch(path.to_path_buf()),
-        error => error.into(),
-    })?;
-    appender
-        .append_mark(&mark.committed())
-        .map_err(CheckpointError::Mark)
+    let record = if let Some((path, image)) = file {
+        let mut storage = FileSeal::new(path.to_path_buf());
+        seal(&mut storage, image, || ()).map_err(|error| match error {
+            SealError::Collision => CheckpointError::ImageMismatch(path.to_path_buf()),
+            error => error.into(),
+        })?;
+        mark.committed()
+    } else {
+        mark.aborted()
+    };
+    appender.append_mark(&record).map_err(CheckpointError::Mark)
 }
 
 /// Reads the records of a log whose header has been checked.
