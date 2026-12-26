@@ -233,3 +233,28 @@ fn a_larger_image_in_another_directory_is_not_read_twice() {
     assert_eq!(read, replaced(&store, "g1.seg"));
     assert_eq!(recover(&store, &["b/g1.seg"]), Ok(vec![100, 101]));
 }
+
+#[test]
+fn two_committed_seals_of_one_image_are_both_read() {
+    let store = Store::new("both-committed");
+    let sample = Sample {
+        t_ns: 100,
+        value: 1.0,
+    };
+    fs::create_dir(store.file("b")).unwrap();
+    let mut engine = Engine::new(Head::new(2, 8));
+    for name in ["g1.seg", "b/g1.seg"] {
+        let mut file = store.wal();
+        let mut wal = WalAppender::open(&mut file).unwrap();
+        engine.append(&mut wal, ONE, sample).unwrap();
+        engine
+            .seal_file_checkpointed(&mut wal, &store.file(name), image())
+            .unwrap();
+        drop(file);
+        // A reopened engine does not know the name, so it accepts it again.
+        let bytes = fs::read(store.file("log.wal")).unwrap();
+        engine = Engine::reopen(Head::new(2, 8), vec![image()], &bytes).unwrap();
+    }
+    let read = recover(&store, &["g1.seg", "b/g1.seg"]);
+    assert_eq!(read, Ok(vec![100, 100]));
+}
