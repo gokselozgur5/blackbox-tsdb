@@ -54,6 +54,15 @@ fn merge<'e, T: Timed, I: Iterator<Item = Result<T, SegmentError>>>(
             a < b
         }
     };
+    // Order of the first item an unopened block can hold.
+    let bound = move |entry: &DirectoryEntry| {
+        let t_ns = if descending {
+            entry.max_t_ns
+        } else {
+            entry.min_t_ns
+        };
+        (t_ns, (entry.min_t_ns, entry.offset))
+    };
     let mut blocks = blocks.peekable();
     let mut lead: Option<Run<T, I>> = None;
     let mut rest: Vec<Run<T, I>> = Vec::new();
@@ -78,13 +87,8 @@ fn merge<'e, T: Timed, I: Iterator<Item = Result<T, SegmentError>>>(
             }
         }
         let due = blocks.next_if(|entry| {
-            let bound = if descending {
-                entry.max_t_ns
-            } else {
-                entry.min_t_ns
-            };
-            let next = (bound, (entry.min_t_ns, entry.offset));
-            lead.as_ref().is_none_or(|run| precedes(next, order(run)))
+            lead.as_ref()
+                .is_none_or(|run| precedes(bound(entry), order(run)))
         });
         let Some(entry) = due else {
             return lead.as_mut()?.head.take().map(Ok);
