@@ -1,8 +1,8 @@
 //! Scan cost by phase over a sparse and an overlapping block layout.
 
-use blackbox_segment::blocks::{encode_block, Sample, SeriesId};
+use blackbox_segment::blocks::{decode_block, encode_block, Sample, SeriesId};
 use blackbox_segment::directory::DirectoryEntry;
-use blackbox_segment::views::IndexedSegmentView;
+use blackbox_segment::views::{IndexedSegmentView, SegmentView};
 
 const SPARSE: [[i64; 2]; 3] = [[1, 2], [3, 4], [5, 6]];
 const OVERLAPPING: [[i64; 2]; 3] = [[1, 4], [2, 5], [3, 6]];
@@ -66,5 +66,33 @@ fn both_layouts_scan_to_the_filtered_input() {
         let rows = view.scan_series(SeriesId(1), 3, 4).expect("scan");
         let rows: Result<Vec<_>, _> = rows.collect();
         assert_eq!(rows.expect("rows"), expected(), "{layout:?}");
+    }
+}
+
+/// Pruning: the blocks the directory selects for the query.
+fn prune<'v>(view: &'v SegmentView) -> Vec<&'v DirectoryEntry> {
+    view.directory().select(SeriesId(1), 3, 4).collect()
+}
+
+/// Decoding: decode the selected blocks, keep the range and merge by time.
+fn decode(image: &[u8], selected: &[&DirectoryEntry]) -> Vec<Sample> {
+    let mut rows = Vec::new();
+    for entry in selected {
+        let block = &image[entry.offset as usize..][..entry.len as usize];
+        let samples = decode_block(block).expect("block").samples;
+        rows.extend(samples.into_iter().filter(|s| (3..=4).contains(&s.t_ns)));
+    }
+    rows.sort_by_key(|sample| sample.t_ns);
+    rows
+}
+
+#[test]
+fn profile_counts_only_the_selected_blocks() {
+    for (layout, visited) in [(SPARSE, 1), (OVERLAPPING, 3)] {
+        let image = image(layout);
+        let view = SegmentView::open(&image).expect("view");
+        let selected = prune(&view);
+        assert_eq!(selected.len(), visited, "{layout:?}");
+        assert_eq!(decode(&image, &selected), expected(), "{layout:?}");
     }
 }
