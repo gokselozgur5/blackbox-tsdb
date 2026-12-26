@@ -219,3 +219,18 @@ fn a_name_that_is_the_same_file_in_another_spelling_is_refused() {
         }
     }
 }
+
+#[test]
+fn a_recovered_name_in_another_spelling_is_refused() {
+    for (index, (first, second)) in SPELLINGS.into_iter().enumerate() {
+        let store = Store::new(&format!("recovered-spelling-{index}"));
+        append_and_seal(&store.recover(&[]), &store, first).unwrap();
+        let engine = store.recover(&[first]);
+        // Whether the names are one file depends on the filesystem.
+        if store.0.join(second).exists() {
+            assert_refused(&engine, &store, |wal| seal(&engine, wal, &store, second));
+        } else {
+            append_and_seal(&engine, &store, second).unwrap();
+        }
+    }
+}
