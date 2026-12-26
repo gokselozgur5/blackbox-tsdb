@@ -116,9 +116,20 @@ fn recover(store: &Store, names: &[&str]) -> Result<Vec<i64>, RestoreError> {
         .iter()
         .map(|name| (store.file(name), fs::read(store.file(name)).unwrap()));
     let engine = Engine::recover(Head::new(2, 8), sealed.collect(), &mut store.wal())?;
+    Ok(times(&engine))
+}
+
+fn times(engine: &Engine) -> Vec<i64> {
     let view = engine.snapshot().unwrap();
     let samples = view.scan(ONE, i64::MIN, i64::MAX).unwrap();
-    Ok(samples.iter().map(|sample| sample.t_ns).collect())
+    samples.iter().map(|sample| sample.t_ns).collect()
+}
+
+/// Reopens from the log with that many copies of [image] and reads the times.
+fn reopen(store: &Store, copies: usize) -> Result<Vec<i64>, RestoreError> {
+    let bytes = fs::read(store.file("log.wal")).unwrap();
+    let engine = Engine::reopen(Head::new(2, 8), vec![image(); copies], &bytes)?;
+    Ok(times(&engine))
 }
 
 #[test]
@@ -140,6 +151,16 @@ fn a_segment_published_under_two_names_is_not_read_twice() {
     // The refusal writes nothing, so it repeats until the extra file is gone.
     assert_eq!(recover(&store, &["g1.seg", "g2.seg"]), refused);
     assert_eq!(recover(&store, &["g2.seg"]), Ok(vec![100]));
+}
+
+#[test]
+fn reopen_does_not_read_a_segment_published_under_two_names_twice() {
+    let store = Store::new("reopened-two-names");
+    let engine = interrupted(&store);
+    retry(&store, &engine, "g2.seg");
+    let read = reopen(&store, 2);
+    assert!(matches!(read, Err(RestoreError::Checkpoint(_))), "{read:?}");
+    assert_eq!(reopen(&store, 1), Ok(vec![100]));
 }
 
 #[test]
