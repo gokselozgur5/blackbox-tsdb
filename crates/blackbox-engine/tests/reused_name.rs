@@ -197,3 +197,23 @@ fn a_retired_name_in_another_case_is_refused() {
     assert_eq!(engine.expire(policy, SAMPLE.t_ns).unwrap(), 1);
     assert_refused(&engine, &store, |wal| seal(&engine, wal, &store, "G1.seg"));
 }
+
+#[test]
+fn a_name_that_is_the_same_file_in_another_spelling_is_refused() {
+    let pairs = [
+        ("\u{e9}.seg", "e\u{301}.seg"),
+        ("a\u{3c3}.seg", "a\u{3c2}.seg"),
+        ("\u{df}.seg", "ss.seg"),
+    ];
+    for (index, (first, second)) in pairs.into_iter().enumerate() {
+        let store = Store::new(&format!("spelling-{index}"));
+        let engine = store.recover(&[]);
+        append_and_seal(&engine, &store, first).unwrap();
+        // Whether the names are one file depends on the filesystem.
+        if store.0.join(second).exists() {
+            assert_refused(&engine, &store, |wal| seal(&engine, wal, &store, second));
+        } else {
+            append_and_seal(&engine, &store, second).unwrap();
+        }
+    }
+}
