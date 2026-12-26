@@ -402,6 +402,36 @@ fn recover_refuses_generations_of_two_logs_with_the_same_file_name() {
 }
 
 #[test]
+fn a_file_of_an_earlier_log_must_not_take_the_name_of_an_open_seal() {
+    let store = resealed_under_a_new_log("earlier-log-open-name", "b/g1.seg");
+    let sealed = vec![(store.file("b/g1.seg"), image())];
+    let engine = Engine::recover(Head::new(2, 8), sealed, &mut store.wal()).unwrap();
+    // A directory in place of the staging file makes this publication fail.
+    fs::create_dir(store.file("b/g2.seg.tmp")).unwrap();
+    {
+        let mut file = store.wal();
+        let mut wal = WalAppender::open(&mut file).unwrap();
+        let (t_ns, value) = (100, 1.0);
+        engine
+            .append(&mut wal, ONE, Sample { t_ns, value })
+            .unwrap();
+        let path = store.file("b/g2.seg");
+        let failed = engine.seal_file_checkpointed(&mut wal, &path, image());
+        assert!(matches!(failed, Err(EngineError::Seal(_))), "{failed:?}");
+    }
+    let log = fs::read(store.file("log.wal")).unwrap();
+    // The file is taken for the open seal, so the sample in the log is lost.
+    fs::rename(store.file("a/g1.seg"), store.file("a/g2.seg")).unwrap();
+    let read = recover(&store, &["a/g2.seg", "b/g1.seg"]);
+    assert_eq!(read, Ok(vec![100, 100]));
+    // A name that no seal in the log uses keeps all three samples.
+    fs::write(store.file("log.wal"), log).unwrap();
+    fs::rename(store.file("a/g2.seg"), store.file("a/old.seg")).unwrap();
+    let read = recover(&store, &["a/old.seg", "b/g1.seg"]);
+    assert_eq!(read, Ok(vec![100, 100, 100]));
+}
+
+#[test]
 fn recover_refuses_an_earlier_log_file_named_like_a_retried_seal() {
     let (store, _) = reopened_after_commit("earlier-log-retried-name");
     let (flags, created_ns) = (0, 0);
