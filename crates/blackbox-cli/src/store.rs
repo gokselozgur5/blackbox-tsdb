@@ -2,8 +2,8 @@ use crate::frame::IngestSample;
 use crate::sync::SyncGate;
 use blackbox_engine::{engine::Engine, head::Head};
 use blackbox_wal::{
-    decode_record, plan_repair, AppendIo, LockedWal, RepairIo, WalAppender, WalHeader, WalRecord,
-    WAL_HEADER_LEN,
+    decode_record, plan_repair, AppendIo, LockedWal, RepairError, RepairIo, WalAppender, WalHeader,
+    WalRecord, WAL_HEADER_LEN,
 };
 use std::{
     fs::{self, File, OpenOptions},
@@ -169,10 +169,9 @@ impl IngestStore {
             pending: Mutex::new(Vec::new()),
         };
         // Refuse a marked log before repair, so a refused open leaves the file as it was.
-        let invalid = |error| io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}"));
-        let plan = plan_repair(&mut wal_file).map_err(invalid)?;
+        let plan = plan_repair(&mut wal_file).map_err(repair_error)?;
         let accepted = decode_accepted(plan.verified_prefix())?;
-        plan.apply().map_err(invalid)?;
+        plan.apply().map_err(repair_error)?;
         let engine = Engine::new(Head::default());
         replay_accepted(&engine, &accepted)?;
         let confirmed = accepted.len() as u64;
@@ -428,6 +427,10 @@ fn marked_log(offset: usize) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
 
+fn repair_error(error: RepairError) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}"))
+}
+
 fn decode_accepted(bytes: &[u8]) -> io::Result<Vec<IngestSample>> {
     let mut accepted = Vec::new();
     let mut offset = WAL_HEADER_LEN;
@@ -442,4 +445,17 @@ fn decode_accepted(bytes: &[u8]) -> io::Result<Vec<IngestSample>> {
         offset += consumed;
     }
     Ok(accepted)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repair_io_errors_keep_their_kind() {
+        let denied = RepairError::Io(io::ErrorKind::PermissionDenied);
+        assert_eq!(repair_error(denied).kind(), io::ErrorKind::PermissionDenied);
+        let stale = repair_error(RepairError::StalePlan);
+        assert_eq!(stale.kind(), io::ErrorKind::InvalidData);
+    }
 }
