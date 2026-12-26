@@ -173,8 +173,8 @@ pub(crate) fn is_gone(path: &Path, error: &io::Error) -> bool {
     error.kind() == io::ErrorKind::NotFound && fs::symlink_metadata(path).is_err()
 }
 
-/// Lists the segments of `dir`, sorted by path, each with its file identity.
-fn list_segments(dir: &Path) -> Result<Vec<(PathBuf, Identity)>, RangeError> {
+/// Lists the segments of `dir` once, sorted by path, each with its file identity.
+fn list_once(dir: &Path) -> Result<Vec<(PathBuf, Identity)>, RangeError> {
     'list: loop {
         let mut listed = Vec::new();
         for entry in fs::read_dir(dir).map_err(RangeError::Io)? {
@@ -191,6 +191,33 @@ fn list_segments(dir: &Path) -> Result<Vec<(PathBuf, Identity)>, RangeError> {
         }
         listed.sort_by(|a, b| a.0.cmp(&b.0));
         return Ok(listed);
+    }
+}
+
+/// Returns true if every entry of `first` is in `second`, which is sorted by path,
+/// with an equal identity. Names that are only in `second` are allowed.
+fn holds_all(first: &[(PathBuf, Identity)], second: &[(PathBuf, Identity)]) -> bool {
+    first.iter().all(|(path, identity)| {
+        let found = second.binary_search_by(|(name, _)| name.cmp(path));
+        found.is_ok_and(|index| second[index].1 == *identity)
+    })
+}
+
+/// Lists the segments of `dir`, sorted by path, each with its file identity.
+///
+/// One listing can hold a new file under a reused name and miss the segment that
+/// was merged under another name, so the directory is listed until a listing
+/// keeps every entry of the one before it. New names alone cause no new round.
+/// A segment that is published, merged and removed between or during the two
+/// listings is in neither of them and is not detected.
+fn list_segments(dir: &Path) -> Result<Vec<(PathBuf, Identity)>, RangeError> {
+    let mut first = list_once(dir)?;
+    loop {
+        let second = list_once(dir)?;
+        if holds_all(&first, &second) {
+            return Ok(second);
+        }
+        first = second;
     }
 }
 
