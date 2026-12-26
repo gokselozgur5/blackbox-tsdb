@@ -168,7 +168,12 @@ fn recover(disk: &mut Disk) -> Option<Vec<Entry>> {
     Some(entries)
 }
 
-// A live snapshot must show exactly the acknowledged samples.
+// Rebuilds an engine the way a restart does, from the repaired WAL alone.
+fn reopen(disk: &Disk) -> Option<Engine> {
+    Engine::reopen(Head::default(), Vec::new(), &disk.bytes).ok()
+}
+
+// A snapshot must show exactly the expected samples.
 fn visible(engine: &Engine, oracle: &[Entry]) -> bool {
     let snapshot = engine.snapshot().expect("engine lock");
     (1..=3).all(|series| {
@@ -202,9 +207,12 @@ fn check(seed: u64, plan: &Plan) -> bool {
     let mut with_interrupted = oracle.clone();
     with_interrupted.push(plan.interrupted);
     let present = recovered.as_ref() == Some(&with_interrupted);
+    let kept = if present { &with_interrupted } else { &oracle };
+    let restarted = reopen(&disk);
+    let rebuilt = restarted.as_ref().is_some_and(|e| visible(e, kept));
     assert!(
-        live && replayed && (present || recovered.as_ref() == Some(&oracle)),
-        "seed {seed:#x}\n{plan:?}\nacknowledged {oracle:?}\nrecovered {recovered:?}\n{calls:#?}"
+        live && replayed && rebuilt && recovered.as_ref() == Some(kept),
+        "seed {seed:#x}\n{plan:?}\nacknowledged {oracle:?}\nrecovered {recovered:?}\nrebuilt {rebuilt}\n{calls:#?}"
     );
     present
 }
@@ -225,7 +233,9 @@ fn an_interrupted_b_is_not_acknowledged() {
         let (oracle, engine) = drive(&plan, &mut io);
         assert!(oracle == [a] && visible(&engine, &oracle), "{plan:?}");
         io.inner_mut().power_loss(plan.keep);
-        assert_eq!(recover(io.inner_mut()), Some(oracle), "{plan:?}");
+        assert_eq!(recover(io.inner_mut()), Some(oracle.clone()), "{plan:?}");
+        let restarted = reopen(io.inner_mut()).expect("reopen the repaired WAL");
+        assert!(visible(&restarted, &oracle), "{plan:?}");
     }
 }
 
