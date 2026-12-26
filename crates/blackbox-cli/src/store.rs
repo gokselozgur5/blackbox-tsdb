@@ -31,18 +31,8 @@ impl SyncWal {
         if pending.is_empty() {
             return Ok(());
         }
-        let mut remaining = pending.as_slice();
         let mut inner = self.lock_inner();
-        while !remaining.is_empty() {
-            match inner.write_at_end(remaining) {
-                Ok(0) => return Err(io::Error::from(io::ErrorKind::WriteZero)),
-                Ok(written) => remaining = &remaining[written..],
-                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-                Err(error) => return Err(error),
-            }
-        }
-        pending.clear();
-        Ok(())
+        write_pending(&mut pending, |bytes| inner.write_at_end(bytes))
     }
 
     fn read_snapshot_shared(&self) -> io::Result<Vec<u8>> {
@@ -79,6 +69,24 @@ impl SyncWal {
         self.flush_pending()?;
         self.lock_inner().write_at_end(bytes)
     }
+}
+
+/// Writes `pending` in order and clears it once every byte is written.
+fn write_pending(
+    pending: &mut Vec<u8>,
+    mut write: impl FnMut(&[u8]) -> io::Result<usize>,
+) -> io::Result<()> {
+    let mut remaining = pending.as_slice();
+    while !remaining.is_empty() {
+        match write(remaining) {
+            Ok(0) => return Err(io::Error::from(io::ErrorKind::WriteZero)),
+            Ok(written) => remaining = &remaining[written..],
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    pending.clear();
+    Ok(())
 }
 
 impl RepairIo for SyncWal {
@@ -461,5 +469,26 @@ mod tests {
         assert_eq!(repair_error(denied).kind(), io::ErrorKind::PermissionDenied);
         let stale = repair_error(RepairError::StalePlan);
         assert_eq!(stale.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn a_failed_flush_keeps_only_the_unwritten_bytes() {
+        let (mut calls, mut received) = (0, Vec::new());
+        let mut write = |bytes: &[u8]| {
+            calls += 1;
+            if calls == 2 {
+                return Err(io::Error::from(io::ErrorKind::StorageFull));
+            }
+            let taken = bytes.len().min(4);
+            received.extend_from_slice(&bytes[..taken]);
+            Ok(taken)
+        };
+        let mut pending = b"abcdef".to_vec();
+        let error = write_pending(&mut pending, &mut write).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::StorageFull);
+        assert_eq!(pending, b"ef");
+        write_pending(&mut pending, &mut write).unwrap();
+        assert!(pending.is_empty());
+        assert_eq!(received, b"abcdef");
     }
 }
