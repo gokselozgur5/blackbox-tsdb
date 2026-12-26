@@ -7,6 +7,7 @@
 use blackbox_engine::{engine::Engine, head::Head};
 use blackbox_segment::{blocks, directory::DirectoryEntry};
 use blackbox_wal::{crc32c, LockedWal, Sample, SeriesId, WalAppender, WalHeader};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::{error::Error, fs, path::Path, path::PathBuf, time::SystemTime};
 
 type Outcome<T> = Result<T, Box<dyn Error>>;
@@ -17,9 +18,11 @@ pub struct Scratch(pub PathBuf);
 
 impl Scratch {
     pub fn new() -> Outcome<Self> {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
         let nonce = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)?;
         let name = format!(
-            "blackbox-restore-{}-{}",
+            "blackbox-restore-{}-{}-{id}",
             std::process::id(),
             nonce.as_nanos()
         );
