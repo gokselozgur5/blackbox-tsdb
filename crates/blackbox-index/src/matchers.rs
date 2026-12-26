@@ -46,6 +46,20 @@ impl TagIndex {
         Self::default()
     }
 
+    /// Rebuilds a disposable index from recovered catalog records.
+    ///
+    /// Records may arrive in any order. Each record carries the series ID
+    /// assigned by the catalog.
+    pub fn from_catalog_records<'a>(
+        records: impl IntoIterator<Item = (SeriesId, &'a ChannelKey)>,
+    ) -> Result<Self, DictionaryError> {
+        let mut index = Self::new();
+        for (id, channel) in records {
+            index.insert(id, channel)?;
+        }
+        Ok(index)
+    }
+
     /// Indexes a series and replaces any previous tags for the same identifier.
     pub fn insert(&mut self, id: SeriesId, channel: &ChannelKey) -> Result<(), DictionaryError> {
         let tags = self.dictionary.intern_tags(channel)?;
