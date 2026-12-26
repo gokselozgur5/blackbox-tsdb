@@ -25,6 +25,7 @@ pub fn trace_points(
 ///
 /// The inclusive range is cut into equal slices, so every sample counts and a
 /// slice without samples is `None`. The recording is only read.
+/// A NaN sample makes both extrema of its slice NaN.
 pub fn trace_envelope(
     dir: &Path,
     series: SeriesId,
@@ -42,7 +43,12 @@ pub fn trace_envelope(
         // Zero columns have no slot for any sample.
         if let Some(slot) = envelope.get_mut(column) {
             let (low, high) = slot.unwrap_or((sample.value, sample.value));
-            *slot = Some((low.min(sample.value), high.max(sample.value)));
+            // `f64::min` and `f64::max` skip NaN, so carry it explicitly.
+            *slot = Some(if low.is_nan() || sample.value.is_nan() {
+                (f64::NAN, f64::NAN)
+            } else {
+                (low.min(sample.value), high.max(sample.value))
+            });
         }
     }
     Ok(envelope)
