@@ -3,7 +3,7 @@ use std::io::{self, BufWriter, Write};
 use std::path::PathBuf;
 
 use blackbox_cli::{
-    inspect_segment, inspect_segment_json, inspect_wal, inspect_wal_json, stream_range,
+    inspect_segment, inspect_segment_json, inspect_wal, inspect_wal_json, stream_range, trace_view,
     InspectError, RangeError, SegmentInspectError,
 };
 use blackbox_wal::{encode_sample, Sample, SeriesId, WalHeader};
@@ -106,6 +106,26 @@ fn range_reports_flush_failures() {
     assert!(output.buffer().is_empty());
     assert_eq!(output.get_ref(), &plain);
     let result = stream_range(&dir, 20, 0, &series, unflushable());
+    assert!(
+        matches!(result, Err(RangeError::ReversedBounds { .. })),
+        "{result:?}"
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn trace_view_reports_flush_failures() {
+    let dir = recording("trace");
+    let series = [SeriesId(1)];
+    let result = trace_view(&dir, &series, 0, 20, 80, unflushable());
+    assert!(matches!(result, Err(RangeError::Output(_))), "{result:?}");
+    let mut plain = Vec::new();
+    trace_view(&dir, &series, 0, 20, 80, &mut plain).unwrap();
+    let mut output = BufWriter::new(Vec::new());
+    trace_view(&dir, &series, 0, 20, 80, &mut output).unwrap();
+    assert!(output.buffer().is_empty());
+    assert_eq!(output.get_ref(), &plain);
+    let result = trace_view(&dir, &series, 20, 0, 80, unflushable());
     assert!(
         matches!(result, Err(RangeError::ReversedBounds { .. })),
         "{result:?}"
