@@ -194,3 +194,26 @@ fn a_recovered_commit_is_logged_and_outlives_its_file() {
     // The segment has expired since: its records must not come back.
     assert_eq!(scan(&recover(&store, &[]).unwrap()), [100]);
 }
+
+#[test]
+fn a_seal_without_its_file_is_aborted() {
+    let store = Store::new("aborted");
+    interrupted_seal(&store, &[100], 5);
+    fs::remove_file(store.file("g1.seg")).unwrap();
+    assert_eq!(scan(&recover(&store, &[]).unwrap()), [100]);
+    assert_eq!(records(&store), ["100", "Begin", "Aborted"]);
+    assert_eq!(scan(&recover(&store, &[]).unwrap()), [100]);
+}
+
+#[test]
+fn an_equal_sample_logged_after_a_commit_is_kept() {
+    let store = Store::new("equal");
+    seal_into(&store, &mut store.wal(), &[100]).unwrap();
+    let engine = recover(&store, &["g1.seg"]).unwrap();
+    let mut file = store.wal();
+    let mut wal = WalAppender::open(&mut file).unwrap();
+    engine.append(&mut wal, ONE, sample(100)).unwrap();
+    drop(file);
+    assert_eq!(records(&store), ["100", "Begin", "Committed", "100"]);
+    assert_eq!(scan(&recover(&store, &["g1.seg"]).unwrap()), [100, 100]);
+}
