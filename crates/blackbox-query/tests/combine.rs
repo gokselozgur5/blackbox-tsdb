@@ -59,3 +59,39 @@ fn nan_extrema_survive_combining_in_either_order() {
         assert!(rows[0].min.is_nan() && rows[0].max.is_nan() && rows[0].sum.is_nan());
     }
 }
+
+/// `2 * (n - 1) * u * sum(|x_i|)` with `u = EPSILON / 2`, as documented on `combine`.
+fn split_bound(values: &[f64]) -> f64 {
+    let magnitude: f64 = values.iter().map(|x| x.abs()).sum();
+    2.0 * (values.len() - 1) as f64 * (f64::EPSILON / 2.0) * magnitude
+}
+
+/// Splits `values`, all in one window, at `first` and `second`, checks the
+/// combined row against one pass and returns whether the two sums differ.
+fn split_differs(values: &[f64], first: usize, second: usize) -> bool {
+    let times: Vec<i64> = (0..values.len() as i64).collect();
+    let piece = |from: usize, to: usize| {
+        aggregate(&times[from..to], &values[from..to], 100).expect("aggregate")
+    };
+    let whole = piece(0, values.len())[0];
+    let parts = [
+        piece(0, first),
+        piece(first, second),
+        piece(second, values.len()),
+    ];
+    let rows = combine(&parts).expect("combine");
+    assert_eq!(rows.len(), 1);
+    let row = rows[0];
+    assert_eq!(
+        (row.window, row.count, row.min, row.max),
+        (whole.window, whole.count, whole.min, whole.max)
+    );
+    let error = (row.sum - whole.sum).abs();
+    assert!(error <= split_bound(values), "{first} {second}: {error:e}");
+    row.sum != whole.sum
+}
+
+#[test]
+fn inexact_split_sum_differs_from_one_pass_within_the_bound() {
+    assert!(split_differs(&[0.1, 0.2, 0.3], 1, 3));
+}
