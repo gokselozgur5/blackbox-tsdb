@@ -53,6 +53,12 @@ impl std::fmt::Display for CombineError {
 
 impl std::error::Error for CombineError {}
 
+fn same_grid(a: Window, b: Window) -> bool {
+    let width = |w: Window| i128::from(w.right_ns) - i128::from(w.left_ns);
+    let offset = i128::from(b.left_ns) - i128::from(a.left_ns);
+    width(a) == width(b) && offset.checked_rem(width(a)) == Some(0)
+}
+
 impl From<WindowError> for AggregateError {
     fn from(error: WindowError) -> Self {
         Self::Window(error)
@@ -137,10 +143,21 @@ pub fn aggregate(
 /// Rows for the same window become one row, ordered by window. An empty
 /// fragment contributes nothing. A NaN extremum stays NaN. Sums are added in
 /// fragment order, so inexact sums may round differently from one pass.
-pub fn combine(fragments: &[Vec<WindowAggregate>]) -> Vec<WindowAggregate> {
+///
+/// # Errors
+///
+/// Returns [`CombineError::GridMismatch`] when two rows differ in window width
+/// or alignment, or a window has zero width. No rows are returned then.
+pub fn combine(fragments: &[Vec<WindowAggregate>]) -> Result<Vec<WindowAggregate>, CombineError> {
     let mut rows = std::collections::BTreeMap::new();
+    let mut grid = None;
     for &part in fragments.iter().flatten() {
-        rows.entry((part.window.left_ns, part.window.right_ns))
+        let expected = *grid.get_or_insert(part.window);
+        if !same_grid(expected, part.window) {
+            let found = part.window;
+            return Err(CombineError::GridMismatch { expected, found });
+        }
+        rows.entry(part.window.left_ns)
             .and_modify(|row: &mut WindowAggregate| {
                 row.count += part.count;
                 row.sum += part.sum;
@@ -148,5 +165,5 @@ pub fn combine(fragments: &[Vec<WindowAggregate>]) -> Vec<WindowAggregate> {
             })
             .or_insert(part);
     }
-    rows.into_values().collect()
+    Ok(rows.into_values().collect())
 }
