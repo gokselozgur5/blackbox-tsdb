@@ -34,7 +34,7 @@
 | ID | Category | Non-Functional Invariant & Budget | Verification Gate |
 | --- | --- | --- | --- |
 | `REQ-013` | Fsync Discipline | Support configurable immediate `fsync` and bounded-interval group commit policies on active `.wal` descriptors. | Fault-injected power-loss suite |
-| `REQ-014` | Torn-Tail Recovery | Truncate incomplete tail headers or tail `CRC32C` mismatches deterministically to the last valid frame boundary. | Byte-by-byte tail truncation matrix |
+| `REQ-014` | Torn-Tail Recovery | Truncate incomplete tail headers or tail `CRC32C` mismatches deterministically to the last valid frame boundary. Recovery refuses instead when its bounded downstream search cannot check every candidate in a tail that parses as many overlapping non-zero frames. | Byte-by-byte tail truncation matrix |
 | `REQ-015` | Bit-Rot Refusal | Return `StorageError::CorruptFrame` when a checksum mismatch precedes valid downstream bytes instead of dropping data. | Mid-file single-bit flip test |
 | `REQ-016` | Atomic Segment Seal | Write `.seg.tmp`, `fsync` file data, atomically `rename` to `.seg`, and `fsync` the parent directory before advancing WAL checkpoints. | Crash-between-syscalls replay test |
 | `REQ-017` | IEEE-754 Fidelity | Preserve bit-exact `u64` payloads (`f64::to_bits`) across `-0.0`, subnormals, `+/-Infinity`, and distinct `NaN` patterns. | Exhaustive IEEE-754 edge corpus |
