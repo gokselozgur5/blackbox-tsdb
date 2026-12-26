@@ -1,0 +1,68 @@
+use blackbox_segment::{
+    blocks::{encode_block, Sample, SeriesId},
+    directory::DirectoryEntry,
+    views::IndexedSegmentView,
+};
+
+const SERIES: SeriesId = SeriesId(1);
+
+fn checksum(bytes: &[u8]) -> u32 {
+    !bytes.iter().fold(u32::MAX, |crc, &byte| {
+        (0..8).fold(crc ^ u32::from(byte), |crc, _| {
+            (crc >> 1) ^ (0x82f6_3b78 & 0u32.wrapping_sub(crc & 1))
+        })
+    })
+}
+
+/// Seal one block of `(t_ns, value)` pairs per slice into a segment image.
+fn image(blocks: &[&[(i64, f64)]]) -> Vec<u8> {
+    let times = || blocks.iter().flat_map(|block| block.iter().map(|s| s.0));
+    let mut bytes = b"BSEG\x01\0\0\0".to_vec();
+    let bounds = [times().min().unwrap(), times().max().unwrap()];
+    bytes.extend(bounds.into_iter().flat_map(i64::to_le_bytes));
+    bytes.extend((blocks.len() as u32).to_le_bytes());
+    bytes.extend(checksum(&bytes).to_le_bytes());
+    let mut directory = Vec::new();
+    for pairs in blocks {
+        let samples: Vec<_> = pairs
+            .iter()
+            .map(|&(t_ns, value)| Sample { t_ns, value })
+            .collect();
+        let block = encode_block(SERIES, &samples).unwrap();
+        let entry = DirectoryEntry {
+            series_id: SERIES,
+            sample_count: pairs.len() as u32,
+            min_t_ns: pairs[0].0,
+            max_t_ns: pairs[pairs.len() - 1].0,
+            offset: bytes.len() as u32,
+            len: block.len() as u32,
+        };
+        directory.extend(entry.to_bytes());
+        bytes.extend(block);
+    }
+    let index = bytes.len() as u64;
+    bytes.extend(&directory);
+    bytes.extend(index.to_le_bytes());
+    bytes.extend(checksum(&directory).to_le_bytes());
+    bytes.extend(b"GESB");
+    bytes
+}
+
+fn two_blocks() -> Vec<u8> {
+    image(&[&[(1, 1.0), (2, 2.0), (2, 3.0)], &[(2, 4.0), (3, 5.0)]])
+}
+
+fn pairs(samples: impl Iterator<Item = Sample>) -> Vec<(i64, f64)> {
+    samples.map(|s| (s.t_ns, s.value)).collect()
+}
+
+#[test]
+fn descending_scan_keeps_endpoints_and_repeated_timestamps() {
+    let bytes = two_blocks();
+    let view = IndexedSegmentView::open(&bytes).unwrap();
+    let reverse = view.scan_series_reverse(SERIES, 2, 3).unwrap();
+    assert_eq!(
+        pairs(reverse.map(Result::unwrap)),
+        [(3, 5.0), (2, 4.0), (2, 3.0), (2, 2.0)]
+    );
+}
