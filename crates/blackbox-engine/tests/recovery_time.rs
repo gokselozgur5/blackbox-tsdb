@@ -1,9 +1,38 @@
 //! Restart cost as the unsealed tail grows over one fixed sealed image.
+//!
+//! Keep this the only test of the binary, so that no other test moves the peak.
 
 use blackbox_engine::{engine::Engine, head::Head};
 use blackbox_segment::{blocks, directory::DirectoryEntry};
 use blackbox_wal::{crc32c, AppendIo, RepairIo, Sample, SeriesId, WalAppender, WalHeader};
-use std::{io, path::PathBuf};
+use std::{
+    alloc::{GlobalAlloc, Layout, System},
+    io,
+    path::PathBuf,
+    sync::atomic::{AtomicUsize, Ordering::SeqCst},
+};
+
+static LIVE: AtomicUsize = AtomicUsize::new(0);
+static PEAK: AtomicUsize = AtomicUsize::new(0);
+
+/// The system allocator, counting the live bytes and their highest value.
+struct Counting;
+
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        let live = LIVE.fetch_add(layout.size(), SeqCst) + layout.size();
+        PEAK.fetch_max(live, SeqCst);
+        System.alloc(layout)
+    }
+
+    unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
+        LIVE.fetch_sub(layout.size(), SeqCst);
+        System.dealloc(pointer, layout);
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: Counting = Counting;
 
 const SEALED: i64 = 10_000;
 
