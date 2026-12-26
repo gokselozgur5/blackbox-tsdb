@@ -17,10 +17,6 @@ impl RetiredSegment {
             generation: Arc::downgrade(generation),
         }
     }
-
-    pub(crate) fn reserves(&self, path: &Path) -> bool {
-        self.path == path
-    }
 }
 
 pub(crate) fn retry(
