@@ -169,3 +169,21 @@ fn labels_seal_marks() {
     )));
     assert!(json.contains(r#""offset":86,"kind":"committed""#));
 }
+
+#[test]
+fn escapes_seal_mark_names() {
+    let header = WalHeader {
+        flags: 0,
+        created_ns: 1,
+    };
+    let mut log = Memory(header.encode().to_vec());
+    let begin = SealMark::begin(1, 2, b"a\"\\\n.seg").unwrap();
+    let mut wal = WalAppender::open(&mut log).unwrap();
+    wal.append_mark(&begin).unwrap();
+    let stdout = String::from_utf8(inspect(&log.0).stdout).unwrap();
+    assert!(stdout.contains(r#" name=a\"\\\n.seg frame_bytes="#));
+    let mut json = Vec::new();
+    blackbox_cli::inspect_wal_json(&log.0, &mut json).unwrap();
+    let json = String::from_utf8(json).unwrap();
+    assert!(json.contains(r#""name":"a\"\\\u000a.seg","#));
+}
