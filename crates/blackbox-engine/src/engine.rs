@@ -38,7 +38,7 @@ impl Engine {
         }
     }
 
-    /// Rebuild an engine from sealed images and the WAL of the unsealed records.
+    /// Rebuild an engine from sealed images and their WAL.
     ///
     /// Supply images in publication order and a head carrying the limits.
     /// Restored images have no registered file, so retention skips them.
