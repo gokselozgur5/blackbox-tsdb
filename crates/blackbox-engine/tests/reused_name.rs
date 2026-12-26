@@ -1,6 +1,7 @@
 use blackbox_engine::{
     engine::{Engine, EngineError},
     head::Head,
+    retention::RetentionPolicy,
     seal::SealError,
 };
 use blackbox_segment::{blocks, directory::DirectoryEntry, footer::SegmentView};
@@ -168,5 +169,31 @@ fn a_published_name_in_another_case_is_refused() {
     let store = Store::new("published-case");
     let engine = store.recover(&[]);
     append_and_seal(&engine, &store, "g1.seg").unwrap();
+    assert_refused(&engine, &store, |wal| seal(&engine, wal, &store, "G1.seg"));
+}
+
+#[test]
+fn a_recovered_name_in_another_case_is_refused() {
+    let store = Store::new("recovered-case");
+    append_and_seal(&store.recover(&[]), &store, "g1.seg").unwrap();
+    let engine = store.recover(&["g1.seg"]);
+    let alias = store.0.join("G1.seg");
+    assert_refused(&engine, &store, |_| {
+        engine.seal_file(&alias, image(&[SAMPLE.t_ns]))
+    });
+    let next = store.0.join("g2.seg");
+    engine.seal_file(&next, image(&[SAMPLE.t_ns])).unwrap();
+}
+
+#[test]
+fn a_retired_name_in_another_case_is_refused() {
+    let store = Store::new("retired-case");
+    let engine = store.recover(&[]);
+    append_and_seal(&engine, &store, "g1.seg").unwrap();
+    let policy = RetentionPolicy {
+        max_age_ns: None,
+        max_bytes: Some(0),
+    };
+    assert_eq!(engine.expire(policy, SAMPLE.t_ns).unwrap(), 1);
     assert_refused(&engine, &store, |wal| seal(&engine, wal, &store, "G1.seg"));
 }
