@@ -33,3 +33,29 @@ fn rejects_rows_from_a_different_window_width_or_alignment() {
         );
     }
 }
+
+#[test]
+fn every_three_way_split_matches_one_pass_across_windows() {
+    let times = [-3, 0, 4, 11, 12, 25];
+    let whole = aggregate(&times, &VALUES, 10).expect("aggregate");
+    let piece = |from: usize, to: usize| {
+        aggregate(&times[from..to], &VALUES[from..to], 10).expect("aggregate")
+    };
+    for first in 0..=times.len() {
+        for second in first..=times.len() {
+            let parts = [piece(0, first), piece(first, second), piece(second, 6)];
+            assert_eq!(combine(&parts), Ok(whole.clone()), "{first} {second}");
+        }
+    }
+}
+
+#[test]
+fn nan_extrema_survive_combining_in_either_order() {
+    let nan = aggregate(&[0], &[f64::NAN], 10).expect("aggregate");
+    let finite = aggregate(&[1], &[2.0], 10).expect("aggregate");
+    for parts in [[nan.clone(), finite.clone()], [finite, nan]] {
+        let rows = combine(&parts).expect("combine");
+        assert_eq!((rows.len(), rows[0].count), (1, 2));
+        assert!(rows[0].min.is_nan() && rows[0].max.is_nan() && rows[0].sum.is_nan());
+    }
+}
