@@ -1,8 +1,15 @@
 //! Scan cost by phase over a sparse and an overlapping block layout.
+//!
+//! Run with `--release -- --nocapture` to print the timings.
 
+use blackbox_query::aggregate::{aggregate, WindowAggregate};
 use blackbox_segment::blocks::{decode_block, encode_block, Sample, SeriesId};
 use blackbox_segment::directory::DirectoryEntry;
 use blackbox_segment::views::{IndexedSegmentView, SegmentView};
+use std::hint::black_box;
+use std::time::Instant;
+
+const ITERATIONS: u32 = 10_000;
 
 const SPARSE: [[i64; 2]; 3] = [[1, 2], [3, 4], [5, 6]];
 const OVERLAPPING: [[i64; 2]; 3] = [[1, 4], [2, 5], [3, 6]];
@@ -94,5 +101,52 @@ fn profile_counts_only_the_selected_blocks() {
         let selected = prune(&view);
         assert_eq!(selected.len(), visited, "{layout:?}");
         assert_eq!(decode(&image, &selected), expected(), "{layout:?}");
+    }
+}
+
+/// Aggregation: one window over the decoded rows.
+fn summarize(rows: &[Sample]) -> Vec<WindowAggregate> {
+    let times: Vec<_> = rows.iter().map(|sample| sample.t_ns).collect();
+    let values: Vec<_> = rows.iter().map(|sample| sample.value).collect();
+    aggregate(&times, &values, 10).expect("aggregate")
+}
+
+/// Mean nanoseconds of one call of `phase`.
+fn mean_ns<T>(mut phase: impl FnMut() -> T) -> u128 {
+    let start = Instant::now();
+    for _ in 0..ITERATIONS {
+        black_box(phase());
+    }
+    start.elapsed().as_nanos() / u128::from(ITERATIONS)
+}
+
+#[test]
+fn phase_timings_are_reported_per_layout() {
+    let profile = if cfg!(debug_assertions) {
+        "debug"
+    } else {
+        "release"
+    };
+    for (name, layout) in [("sparse", SPARSE), ("overlapping", OVERLAPPING)] {
+        let image = image(layout);
+        // Opened before any timer starts, so setup is not part of a phase.
+        let view = SegmentView::open(&image).expect("view");
+        let selected = prune(&view);
+        let rows = decode(&image, &selected);
+        let summary = summarize(&rows);
+        assert_eq!((summary[0].count, summary[0].sum), (2, 7.0), "{name}");
+        let pruning = mean_ns(|| prune(black_box(&view)));
+        let decoding = mean_ns(|| decode(black_box(&image), black_box(&selected)));
+        let aggregation = mean_ns(|| summarize(black_box(&rows)));
+        println!(
+            "{name}: target={}-{} profile={profile} samples=6 blocks=3 visited={} \
+             bytes={} rows={} iterations={ITERATIONS} mean_ns: pruning={pruning} \
+             decoding={decoding} aggregation={aggregation}",
+            std::env::consts::ARCH,
+            std::env::consts::OS,
+            selected.len(),
+            image.len(),
+            rows.len(),
+        );
     }
 }
