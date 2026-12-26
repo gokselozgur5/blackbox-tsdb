@@ -31,5 +31,5 @@ pub use io::{AppendIo, LockedWal, RepairIo};
 pub use recovery::{
     plan_repair, scan_recovery, RecoveryAction, RecoveryScan, RepairError, RepairPlan,
 };
-pub use seal_mark::{MarkKind, SealMark};
+pub use seal_mark::{decode_record, MarkKind, SealMark, WalRecord};
 pub use types::{Sample, SeriesId, StorageError};
