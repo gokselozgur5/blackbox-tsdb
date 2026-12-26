@@ -1,6 +1,7 @@
 use blackbox_engine::{
     engine::{Engine, EngineError},
     head::Head,
+    seal::SealError,
 };
 use blackbox_segment::{blocks, directory::DirectoryEntry, footer::SegmentView};
 use blackbox_wal::{crc32c, LockedWal, Sample, SeriesId, WalAppender, WalHeader};
@@ -114,5 +115,28 @@ fn a_new_name_seals_after_a_restart() {
     append_and_seal(&store.recover(&[]), &store, "g1.seg").unwrap();
     let engine = store.recover(&["g1.seg"]);
     append_and_seal(&engine, &store, "g2.seg").unwrap();
+    assert_eq!(count(&store.recover(&["g1.seg", "g2.seg"])), 2);
+}
+
+#[test]
+fn a_name_used_before_a_restart_is_refused() {
+    let store = Store::new("used");
+    append_and_seal(&store.recover(&[]), &store, "g1.seg").unwrap();
+    let engine = store.recover(&["g1.seg"]);
+    let mut file = store.wal();
+    let mut wal = WalAppender::open(&mut file).unwrap();
+    engine.append(&mut wal, ONE, SAMPLE).unwrap();
+    let log = fs::read(store.0.join("log.wal")).unwrap();
+
+    let refused = seal(&engine, &mut wal, &store, "g1.seg");
+
+    assert!(
+        matches!(refused, Err(EngineError::Seal(SealError::Collision))),
+        "{refused:?}"
+    );
+    assert_eq!(fs::read(store.0.join("log.wal")).unwrap(), log);
+    assert_eq!(fs::read_dir(&store.0).unwrap().count(), 2);
+    seal(&engine, &mut wal, &store, "g2.seg").unwrap();
+    drop(file);
     assert_eq!(count(&store.recover(&["g1.seg", "g2.seg"])), 2);
 }
