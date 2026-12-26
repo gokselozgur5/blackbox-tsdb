@@ -146,5 +146,6 @@ pub fn stream_range(
         let (series, sample) = item?;
         write_row(&mut out, series.0, sample.t_ns, sample.value)?;
     }
+    out.flush().map_err(RangeError::Output)?;
     Ok(())
 }
