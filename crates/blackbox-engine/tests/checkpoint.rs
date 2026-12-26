@@ -1,5 +1,6 @@
 use blackbox_segment::{blocks, directory::DirectoryEntry, footer::SegmentView};
-use blackbox_wal::crc32c;
+use blackbox_wal::{crc32c, WalHeader, WAL_HEADER_LEN};
+use std::{fs, path::PathBuf};
 
 /// A segment image holding one sample of series 1 at each time.
 fn image(times: &[i64]) -> Vec<u8> {
@@ -37,4 +38,36 @@ fn the_built_image_is_a_readable_segment() {
     let image = image(&[100, 101]);
     let segment = SegmentView::open(&image).unwrap();
     assert_eq!(segment.directory().entries()[0].sample_count, 2);
+}
+
+/// A disposable directory with an empty log.
+struct Store(PathBuf);
+
+impl Store {
+    fn new(name: &str) -> Self {
+        let dir = format!("blackbox-checkpoint-{}-{name}", std::process::id());
+        let store = Self(std::env::temp_dir().join(dir));
+        fs::create_dir(&store.0).unwrap();
+        let (flags, created_ns) = (0, 0);
+        let header = WalHeader { flags, created_ns };
+        fs::write(store.file("log.wal"), header.encode()).unwrap();
+        store
+    }
+
+    fn file(&self, name: &str) -> PathBuf {
+        self.0.join(name)
+    }
+}
+
+impl Drop for Store {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn a_new_store_holds_only_a_log_header() {
+    let store = Store::new("header");
+    let log = fs::read(store.file("log.wal")).unwrap();
+    assert_eq!(log.len(), WAL_HEADER_LEN);
 }
