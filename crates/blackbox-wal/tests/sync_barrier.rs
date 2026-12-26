@@ -1,11 +1,13 @@
 use blackbox_wal::{
-    AppendError, AppendIo, GroupError, RepairIo, Sample, SeriesId, WalGroup, WalHeader,
-    WAL_HEADER_LEN,
+    decode_sample, AppendError, AppendIo, GroupError, RepairIo, Sample, SeriesId, WalGroup,
+    WalHeader, WAL_HEADER_LEN,
 };
 use std::{io, num::NonZeroU64, num::NonZeroUsize};
 
+// Only synced bytes survive a reopen.
 struct Disk {
     bytes: Vec<u8>,
+    durable: Vec<u8>,
     syncs: usize,
     fail_sync_at: usize,
 }
@@ -22,6 +24,7 @@ impl RepairIo for Disk {
         if self.syncs == self.fail_sync_at {
             return Err(io::ErrorKind::Other.into());
         }
+        self.durable.clone_from(&self.bytes);
         Ok(())
     }
 }
@@ -40,6 +43,7 @@ fn disk(fail_sync_at: usize) -> Disk {
     };
     Disk {
         bytes: header.encode().to_vec(),
+        durable: header.encode().to_vec(),
         syncs: 0,
         fail_sync_at,
     }
@@ -65,6 +69,30 @@ fn sample(t_ns: i64) -> Sample {
 
 fn sync_failure() -> GroupError {
     GroupError::Append(AppendError::Io(io::ErrorKind::Other).into())
+}
+
+#[test]
+fn acknowledgments_before_the_barrier_survive_a_failed_later_group() {
+    let mut disk = disk(2);
+    let end;
+    {
+        let mut group = open(&mut disk);
+        let first = group.enqueue(0, SERIES, sample(1)).unwrap();
+        assert_eq!(group.barrier(), Ok(()));
+        assert_eq!(first.outcome(), Some(&Ok(())));
+        end = group.durable_end();
+        let second = group.enqueue(1, SERIES, sample(2)).unwrap();
+        assert_eq!(group.barrier(), Err(sync_failure()));
+        assert_eq!(second.outcome(), Some(&Err(sync_failure())));
+        assert_eq!(first.outcome(), Some(&Ok(())));
+        assert_eq!(group.durable_end(), end);
+    }
+    assert_eq!(disk.durable.len(), end);
+    disk.bytes.clone_from(&disk.durable);
+    let (series, kept, size) = decode_sample(&disk.bytes[WAL_HEADER_LEN..], 16).unwrap();
+    assert_eq!((series, kept), (SERIES, sample(1)));
+    assert_eq!(WAL_HEADER_LEN + size, end);
+    assert_eq!(open(&mut disk).durable_end(), end);
 }
 
 #[test]
