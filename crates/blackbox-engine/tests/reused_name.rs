@@ -140,3 +140,33 @@ fn a_name_used_before_a_restart_is_refused() {
     drop(file);
     assert_eq!(count(&store.recover(&["g1.seg", "g2.seg"])), 2);
 }
+
+/// Appends again, then expects `publish` to be refused with nothing written.
+fn assert_refused(
+    engine: &Engine,
+    store: &Store,
+    publish: impl FnOnce(&mut WalAppender<'_, LockedWal>) -> Result<(), EngineError>,
+) {
+    let mut file = store.wal();
+    let mut wal = WalAppender::open(&mut file).unwrap();
+    engine.append(&mut wal, ONE, SAMPLE).unwrap();
+    let log = fs::read(store.0.join("log.wal")).unwrap();
+    let files = fs::read_dir(&store.0).unwrap().count();
+
+    let refused = publish(&mut wal);
+
+    assert!(
+        matches!(refused, Err(EngineError::Seal(SealError::Collision))),
+        "{refused:?}"
+    );
+    assert_eq!(fs::read(store.0.join("log.wal")).unwrap(), log);
+    assert_eq!(fs::read_dir(&store.0).unwrap().count(), files);
+}
+
+#[test]
+fn a_published_name_in_another_case_is_refused() {
+    let store = Store::new("published-case");
+    let engine = store.recover(&[]);
+    append_and_seal(&engine, &store, "g1.seg").unwrap();
+    assert_refused(&engine, &store, |wal| seal(&engine, wal, &store, "G1.seg"));
+}
