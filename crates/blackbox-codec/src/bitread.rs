@@ -127,8 +127,17 @@ impl<'a> SliceBitReader<'a> {
     /// checkpoint was captured over a different backing slice or its position
     /// exceeds this reader's valid bits. Equal contents do not make two slices
     /// the same block.
+    ///
+    /// Empty slices are the exception: a checkpoint captured over any empty
+    /// slice restores into any reader over an empty slice, at position zero.
+    /// An empty and a non-empty slice never match.
     pub fn restore(&mut self, checkpoint: &BitCheckpoint<'_>) -> Result<(), CheckpointError> {
-        if !std::ptr::eq(checkpoint.bytes, self.bytes) {
+        let same_block = if checkpoint.bytes.is_empty() || self.bytes.is_empty() {
+            checkpoint.bytes.is_empty() && self.bytes.is_empty()
+        } else {
+            std::ptr::eq(checkpoint.bytes, self.bytes)
+        };
+        if !same_block {
             return Err(CheckpointError::ForeignBlock);
         }
         if checkpoint.position > self.valid_bits {
