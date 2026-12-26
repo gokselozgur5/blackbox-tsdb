@@ -1,4 +1,5 @@
 use blackbox_engine::{
+    checkpoint::CheckpointError,
     engine::{Engine, EngineError},
     head::{Head, RestoreError},
     seal::SealError,
@@ -291,4 +292,33 @@ fn a_refused_destination_writes_nothing() {
     }
     drop(file);
     assert_eq!(records(&store), ["100"]);
+}
+
+#[test]
+fn another_image_under_the_marked_name_is_refused() {
+    let store = Store::new("mismatch");
+    interrupted_seal(&store, &[100], 5);
+    let path = store.file("g1.seg");
+    let log = fs::read(store.file("log.wal")).unwrap();
+    let refused = CheckpointError::ImageMismatch(path.clone());
+    let refused = Some(RestoreError::Checkpoint(refused));
+    fs::write(&path, image(&[101])).unwrap();
+    assert_eq!(recover(&store, &["g1.seg"]).err(), refused);
+    // The same refusal when only the file on disk differs from the mark.
+    let sealed = vec![(path.clone(), image(&[100]))];
+    let result = Engine::recover(Head::new(2, 8), sealed, &mut store.wal());
+    assert_eq!(result.err(), refused);
+    assert_eq!(fs::read(store.file("log.wal")).unwrap(), log);
+}
+
+#[test]
+fn a_read_only_reopen_refuses_an_open_seal() {
+    let store = Store::new("read-only");
+    interrupted_seal(&store, &[100], 5);
+    let log = fs::read(store.file("log.wal")).unwrap();
+    let open = CheckpointError::OpenSeal { offset: 42 };
+    let refused = Some(RestoreError::Checkpoint(open));
+    let reopened = Engine::reopen(Head::new(2, 8), vec![image(&[100])], &log);
+    assert_eq!(reopened.err(), refused);
+    assert_eq!(Head::new(2, 8).replayed(&log).err(), refused);
 }
