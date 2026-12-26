@@ -168,6 +168,32 @@ fn read_segment(path: &Path) -> io::Result<(Vec<u8>, Identity)> {
     Ok((image, identity))
 }
 
+/// Returns true if `path` failed because nothing, not even a link, has that name.
+fn is_gone(path: &Path, error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::NotFound && fs::symlink_metadata(path).is_err()
+}
+
+/// Lists the segments of `dir`, sorted by path, each with its file identity.
+fn list_segments(dir: &Path) -> Result<Vec<(PathBuf, Identity)>, RangeError> {
+    'list: loop {
+        let mut listed = Vec::new();
+        for entry in fs::read_dir(dir).map_err(RangeError::Io)? {
+            let path = entry.map_err(RangeError::Io)?.path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("seg") {
+                continue;
+            }
+            match fs::metadata(&path) {
+                Ok(now) => listed.push((path, Identity::of(&now))),
+                Err(error) if is_gone(&path, &error) => continue 'list,
+                // A path that still exists, such as a dangling link, is an error.
+                Err(error) => return Err(RangeError::Io(error)),
+            }
+        }
+        listed.sort_by(|a, b| a.0.cmp(&b.0));
+        return Ok(listed);
+    }
+}
+
 /// Reads every segment of `dir`, sorted by path.
 ///
 /// A published segment does not change, so an image in `known`, which is sorted
@@ -175,31 +201,19 @@ fn read_segment(path: &Path) -> io::Result<(Vec<u8>, Identity)> {
 /// The directory is listed again if a listed file is removed before it is read.
 fn load_segments(dir: &Path, mut known: Vec<Segment>) -> Result<Vec<Segment>, RangeError> {
     loop {
-        let mut paths = Vec::new();
-        for entry in fs::read_dir(dir).map_err(RangeError::Io)? {
-            let path = entry.map_err(RangeError::Io)?.path();
-            if path.extension().and_then(|ext| ext.to_str()) == Some("seg") {
-                paths.push(path);
-            }
-        }
-        paths.sort();
+        let listed = list_segments(dir)?;
         let mut fresh = Vec::new();
         let mut removed = false;
-        for path in &paths {
+        for (path, identity) in &listed {
             if let Ok(index) = known.binary_search_by(|(name, ..)| name.cmp(path)) {
-                if fs::metadata(path).is_ok_and(|now| Identity::of(&now) == known[index].2) {
+                if *identity == known[index].2 {
                     continue;
                 }
-                // The read below handles a path that is gone or cannot be read.
                 known.remove(index);
             }
             match read_segment(path) {
                 Ok((image, identity)) => fresh.push((path.clone(), image, identity)),
-                // A path that still exists, such as a dangling link, is an error.
-                Err(error)
-                    if error.kind() == io::ErrorKind::NotFound
-                        && fs::symlink_metadata(path).is_err() =>
-                {
+                Err(error) if is_gone(path, &error) => {
                     removed = true;
                     break;
                 }
@@ -209,7 +223,7 @@ fn load_segments(dir: &Path, mut known: Vec<Segment>) -> Result<Vec<Segment>, Ra
         known.extend(fresh);
         known.sort_by(|a, b| a.0.cmp(&b.0));
         if !removed {
-            known.retain(|(path, ..)| paths.binary_search(path).is_ok());
+            known.retain(|(path, ..)| listed.binary_search_by(|(name, _)| name.cmp(path)).is_ok());
             return Ok(known);
         }
     }
