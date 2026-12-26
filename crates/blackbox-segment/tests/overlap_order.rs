@@ -97,3 +97,28 @@ fn repeated_timestamps_across_blocks_are_kept() {
     let actual = scan(&[&[100, 150], &[150, 160]], false);
     assert_eq!(actual, [(100, 0.0), (150, 0.0), (150, 1.0), (160, 1.0)]);
 }
+
+#[test]
+fn a_long_chain_of_overlaps_does_not_grow_the_heap() {
+    let peak = |count: i64, reverse: bool| {
+        // Each block overlaps only its neighbours.
+        let times: Vec<[i64; 2]> = (0..count).map(|i| [i * 10, i * 10 + 15]).collect();
+        let blocks: Vec<&[i64]> = times.iter().map(|block| &block[..]).collect();
+        let bytes = image(&blocks);
+        let view = IndexedSegmentView::open(&bytes).unwrap();
+        let heap = allocation_counter::measure(|| {
+            let found = if reverse {
+                let scan = view.scan_series_reverse(SERIES, i64::MIN, i64::MAX);
+                scan.unwrap().map(Result::unwrap).count()
+            } else {
+                let scan = view.scan_series(SERIES, i64::MIN, i64::MAX);
+                scan.unwrap().map(Result::unwrap).count()
+            };
+            assert_eq!(found, count as usize * 2);
+        });
+        heap.bytes_max
+    };
+    for reverse in [false, true] {
+        assert_eq!(peak(64, reverse), peak(4, reverse));
+    }
+}
