@@ -22,6 +22,12 @@ impl Timed for Sample {
     }
 }
 
+impl Timed for i64 {
+    fn t_ns(&self) -> i64 {
+        *self
+    }
+}
+
 /// One open block of a merge.
 struct Run<T, I> {
     /// Next unyielded item, or `None` until the block is read again.
@@ -232,11 +238,12 @@ impl IndexedSegmentView<'_> {
         Ok(samples)
     }
 
-    /// Yield matching timestamps in directory order, preserving duplicates.
+    /// Yield matching timestamps in time order, preserving duplicates.
     ///
-    /// Both endpoints are inclusive. Each selected block is validated before
+    /// Both endpoints are inclusive. Blocks are merged as in
+    /// [`Self::scan_series`], without decoding values. Each selected block is validated before
     /// yielding timestamps, including its checksum and encoded value stream.
-    /// A bad block yields one error and scanning can continue with the next block.
+    /// A bad block yields one error and scanning can continue with the others.
     pub fn scan_series_timestamps(
         &self,
         series_id: SeriesId,
@@ -248,25 +255,18 @@ impl IndexedSegmentView<'_> {
         }
 
         let entries = self.directory.select(series_id, start_ns, end_ns);
-        Ok(entries.flat_map(move |entry| {
+        Ok(merge(entries, false, move |entry| {
             let bytes = block_bytes(self.image, entry);
             let block_error = move |error| SegmentError::Block {
                 offset: entry.offset,
                 error,
             };
-            let (decoder, error) = match validate_entry(entry, bytes)
-                .and_then(|(header, _)| timestamp_decoder(header, bytes).map_err(block_error))
-            {
-                Ok(decoder) => (Some(decoder), None),
-                Err(error) => (None, Some(error)),
-            };
-            let timestamps = decoder.into_iter().flat_map(move |mut times| {
-                (0..entry.sample_count)
-                    .map(move |_| read_timestamp(&mut times).map_err(block_error))
-                    .take_while(move |item| !matches!(item, Ok(t_ns) if *t_ns > end_ns))
-                    .filter(move |item| !matches!(item, Ok(t_ns) if *t_ns < start_ns))
-            });
-            error.into_iter().map(Err).chain(timestamps)
+            let (header, _) = validate_entry(entry, bytes)?;
+            let mut times = timestamp_decoder(header, bytes).map_err(block_error)?;
+            Ok((0..entry.sample_count)
+                .map(move |_| read_timestamp(&mut times).map_err(block_error))
+                .take_while(move |item| !matches!(item, Ok(t_ns) if *t_ns > end_ns))
+                .filter(move |item| !matches!(item, Ok(t_ns) if *t_ns < start_ns)))
         }))
     }
 
