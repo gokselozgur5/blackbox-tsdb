@@ -142,3 +142,24 @@ fn a_retried_cleanup_keeps_a_segment_sealed_under_another_spelling() {
         assert_eq!(count(&engine), 1);
     }
 }
+
+#[test]
+fn a_retry_skips_the_operation_for_a_file_it_already_removed() {
+    let store = Store::new("skipped");
+    let (head, mut file) = (Head::new(2, 8), store.wal());
+    let engine = Engine::recover(head, Vec::new(), &mut file).unwrap();
+    drop(file);
+    append_and_seal(&engine, &store, "g1.seg").unwrap();
+    let policy = RetentionPolicy {
+        max_age_ns: None,
+        max_bytes: Some(0),
+    };
+    assert_eq!(engine.expire(policy, SAMPLE.t_ns).unwrap(), 1);
+    let failed = engine.retry_retired_with(|path| {
+        fs::remove_file(path)?;
+        Err(io::Error::other("directory sync failed"))
+    });
+    assert!(failed.is_err(), "{failed:?}");
+    let retried = engine.retry_retired_with(|_| panic!("called again"));
+    assert!(retried.is_ok(), "{retried:?}");
+}
