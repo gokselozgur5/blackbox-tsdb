@@ -213,11 +213,13 @@ fn load_segments(dir: &Path, mut known: Vec<Segment>) -> Result<Vec<Segment>, Ra
     }
 }
 
+/// Returns the log bytes, or `None` for a log that is missing or has no header yet.
 fn read_log(path: &Path) -> Result<Option<Vec<u8>>, RangeError> {
     if !path.exists() {
         return Ok(None);
     }
-    fs::read(path).map(Some).map_err(RangeError::Io)
+    let log = fs::read(path).map_err(RangeError::Io)?;
+    Ok((!log.is_empty()).then_some(log))
 }
 
 fn has_mark_after(log: &[u8], mut offset: usize) -> bool {
