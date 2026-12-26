@@ -48,3 +48,18 @@ fn a_target_past_the_last_sample_returns_none() {
     let view = IndexedSegmentView::open(&bytes).unwrap();
     assert_eq!(view.seek_series(SeriesId(7), 201).unwrap(), None);
 }
+
+fn seek(view: &IndexedSegmentView<'_>, target: i64) -> Option<i64> {
+    let found = view.seek_series(SeriesId(7), target).unwrap();
+    found.map(|sample| sample.t_ns)
+}
+
+#[test]
+fn seek_returns_the_earliest_sample_and_never_a_prior_one() {
+    let bytes = image(&[&[100, 200], &[50, 60]]);
+    let view = IndexedSegmentView::open(&bytes).unwrap();
+    assert_eq!(seek(&view, 55), Some(60));
+    assert_eq!(seek(&view, 200), Some(200));
+    assert_eq!(seek(&view, 201), None);
+    assert_eq!(view.seek_series(SeriesId(8), 0).unwrap(), None);
+}
