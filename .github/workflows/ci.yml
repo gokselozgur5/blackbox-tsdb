@@ -22,6 +22,7 @@ jobs:
       - run: cargo +stable test --locked --workspace --all-targets
       - run: cargo +stable test --locked -p blackbox-wal --release
       - run: cargo +stable test --locked -p blackbox-query --test rollup --release -- --nocapture --test-threads=1
+      - run: cargo +stable test --locked -p blackbox-segment --test scanalloc --release -- --nocapture --test-threads=1
 
   wal-portability:
     runs-on: ubuntu-latest
