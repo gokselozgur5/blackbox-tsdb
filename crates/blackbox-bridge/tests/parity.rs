@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 const MAGIC: &[u8] = b"\x89MCAP0\r\n";
 
 /// Offset in the file of the first item that could not be read.
@@ -47,6 +49,15 @@ fn frames(file: &[u8]) -> Result<Vec<Frame<'_>>, ReadError> {
     Ok(out)
 }
 
+/// What a recording says, free of the channel numbers it used to say it.
+#[derive(Debug, PartialEq, Eq)]
+struct Record {
+    channel: String,
+    tags: Tags,
+    log_time: u64,
+    bits: u64,
+}
+
 fn text(bytes: &[u8], pos: &mut usize) -> Result<String, ReadError> {
     let at = *pos;
     let len = number(bytes, pos, 4)? as usize;
@@ -71,6 +82,39 @@ fn channel_entry(body: &[u8]) -> Result<(u64, String, Tags), ReadError> {
     }
     tags.sort();
     Ok((id, name, tags))
+}
+
+/// Records ordered by time, channel name and tags.
+fn records(file: &[u8]) -> Result<Vec<Record>, ReadError> {
+    let mut channels = HashMap::new();
+    let mut out = Vec::new();
+    for (opcode, at, body) in frames(file)? {
+        let inside = |e: ReadError| ReadError(at + e.0);
+        if opcode == 0x04 {
+            let (id, name, tags) = channel_entry(body).map_err(inside)?;
+            channels.insert(id, (name, tags));
+        } else if opcode == 0x05 {
+            let mut pos = 0;
+            let mut field = |width| number(body, &mut pos, width).map_err(inside);
+            let id = field(2)?;
+            field(4)?;
+            let log_time = field(8)?;
+            field(8)?;
+            let bits = field(8)?;
+            if pos != body.len() {
+                return Err(ReadError(at + pos));
+            }
+            let (channel, tags) = channels.get(&id).cloned().ok_or(ReadError(at))?;
+            out.push(Record {
+                channel,
+                tags,
+                log_time,
+                bits,
+            });
+        }
+    }
+    out.sort_by(|a, b| (a.log_time, &a.channel, &a.tags).cmp(&(b.log_time, &b.channel, &b.tags)));
+    Ok(out)
 }
 
 fn push_text(out: &mut Vec<u8>, text: &str) {
@@ -99,6 +143,32 @@ fn channel(out: &mut Vec<u8>, id: u16, name: &str, tags: &[(&str, &str)]) {
     push_record(out, 0x04, &body);
 }
 
+fn message(out: &mut Vec<u8>, id: u16, log_time: u64, bits: u64) {
+    let mut body = id.to_le_bytes().to_vec();
+    body.extend(0u32.to_le_bytes());
+    body.extend(log_time.to_le_bytes());
+    body.extend(log_time.to_le_bytes());
+    body.extend(bits.to_le_bytes());
+    push_record(out, 0x05, &body);
+}
+
+/// Two channels, one message each at the same time, one a noncanonical NaN.
+fn original() -> Vec<u8> {
+    let mut file = MAGIC.to_vec();
+    let mut header = Vec::new();
+    push_text(&mut header, "");
+    push_text(&mut header, "parity-test");
+    push_record(&mut file, 0x01, &header);
+    channel(&mut file, 7, "/imu", &[("unit", "g"), ("axis", "x")]);
+    channel(&mut file, 9, "/odom", &[]);
+    message(&mut file, 7, 100, 1.5f64.to_bits());
+    message(&mut file, 9, 100, 0x7ff8_0000_0000_0001);
+    push_record(&mut file, 0x0f, &0u32.to_le_bytes());
+    push_record(&mut file, 0x02, &[0; 20]);
+    file.extend(MAGIC);
+    file
+}
+
 #[test]
 fn a_channel_record_yields_sorted_tags() {
     let mut file = Vec::new();
@@ -108,6 +178,17 @@ fn a_channel_record_yields_sorted_tags() {
     let sorted = [("axis", "x"), ("unit", "g")].map(|(k, v)| (k.to_owned(), v.to_owned()));
     assert_eq!(tags, sorted);
     assert!(channel_entry(&file[9..file.len() - 1]).is_err());
+}
+
+#[test]
+fn the_reader_names_every_logical_record() {
+    let read = records(&original()).unwrap();
+    assert_eq!(read[0].channel, "/imu");
+    let tags = [("axis", "x"), ("unit", "g")].map(|(k, v)| (k.to_owned(), v.to_owned()));
+    assert_eq!(read[0].tags, tags);
+    assert_eq!((read[0].log_time, read[0].bits), (100, 1.5f64.to_bits()));
+    assert_eq!(read[1].channel, "/odom");
+    assert_eq!(read[1].bits, 0x7ff8_0000_0000_0001);
 }
 
 #[test]
