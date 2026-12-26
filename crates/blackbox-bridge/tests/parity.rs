@@ -1,5 +1,3 @@
-//! Round trip parity, judged by a reader that shares no code with the bridge.
-
 const MAGIC: &[u8] = b"\x89MCAP0\r\n";
 
 /// Offset in the file of the first item that could not be read.
@@ -47,6 +45,69 @@ fn frames(file: &[u8]) -> Result<Vec<Frame<'_>>, ReadError> {
         return Err(ReadError(pos));
     }
     Ok(out)
+}
+
+fn text(bytes: &[u8], pos: &mut usize) -> Result<String, ReadError> {
+    let at = *pos;
+    let len = number(bytes, pos, 4)? as usize;
+    let raw = take(bytes, pos, len)?;
+    String::from_utf8(raw.to_vec()).map_err(|_| ReadError(at))
+}
+
+type Tags = Vec<(String, String)>;
+
+/// Channel number, topic and sorted tags of a channel record.
+fn channel_entry(body: &[u8]) -> Result<(u64, String, Tags), ReadError> {
+    let mut pos = 0;
+    let id = number(body, &mut pos, 2)?;
+    number(body, &mut pos, 2)?;
+    let name = text(body, &mut pos)?;
+    text(body, &mut pos)?;
+    let end = number(body, &mut pos, 4)? as usize + pos;
+    let mut tags = Vec::new();
+    while pos < end {
+        let key = text(body, &mut pos)?;
+        tags.push((key, text(body, &mut pos)?));
+    }
+    tags.sort();
+    Ok((id, name, tags))
+}
+
+fn push_text(out: &mut Vec<u8>, text: &str) {
+    out.extend((text.len() as u32).to_le_bytes());
+    out.extend(text.as_bytes());
+}
+
+fn push_record(out: &mut Vec<u8>, opcode: u8, body: &[u8]) {
+    out.push(opcode);
+    out.extend((body.len() as u64).to_le_bytes());
+    out.extend(body);
+}
+
+fn channel(out: &mut Vec<u8>, id: u16, name: &str, tags: &[(&str, &str)]) {
+    let mut meta = Vec::new();
+    for (key, value) in tags {
+        push_text(&mut meta, key);
+        push_text(&mut meta, value);
+    }
+    let mut body = id.to_le_bytes().to_vec();
+    body.extend(0u16.to_le_bytes());
+    push_text(&mut body, name);
+    push_text(&mut body, "raw");
+    body.extend((meta.len() as u32).to_le_bytes());
+    body.extend(meta);
+    push_record(out, 0x04, &body);
+}
+
+#[test]
+fn a_channel_record_yields_sorted_tags() {
+    let mut file = Vec::new();
+    channel(&mut file, 7, "/imu", &[("unit", "g"), ("axis", "x")]);
+    let (id, name, tags) = channel_entry(&file[9..]).unwrap();
+    assert_eq!((id, name.as_str()), (7, "/imu"));
+    let sorted = [("axis", "x"), ("unit", "g")].map(|(k, v)| (k.to_owned(), v.to_owned()));
+    assert_eq!(tags, sorted);
+    assert!(channel_entry(&file[9..file.len() - 1]).is_err());
 }
 
 #[test]
