@@ -7,7 +7,7 @@ use crate::{
     expire::{expired_paths, ExpireError},
     head::{Head, HeadError, RestoreError},
     retention::RetentionPolicy,
-    retire::{self, RetiredSegment},
+    retire::{self, same_destination, RetiredSegment},
     seal::{seal, Destination, FileSeal, SealError, SealStorage},
     snapshot::{PublishedSegment, Snapshot},
 };
@@ -335,10 +335,13 @@ impl Engine {
         };
         let destination = path.as_deref().or(storage_path.as_deref());
         if destination.is_some_and(|path| {
-            self.reserved.iter().any(|reserved| reserved == path)
-                || pending.iter().any(|segment| segment.reserves(path))
+            self.reserved
+                .iter()
+                .any(|reserved| same_destination(reserved, path))
+                || pending.iter().any(|segment| segment.reserves_alias(path))
                 || state.sealed.iter().any(|segment| {
-                    segment.path.as_deref().or(segment.storage_path.as_deref()) == Some(path)
+                    let used = segment.path.as_deref().or(segment.storage_path.as_deref());
+                    used.is_some_and(|used| same_destination(used, path))
                 })
         }) {
             return Err(EngineError::Seal(SealError::Collision));
