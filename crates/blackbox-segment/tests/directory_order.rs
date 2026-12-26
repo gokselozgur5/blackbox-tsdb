@@ -118,3 +118,17 @@ fn per_channel_flush_order_does_not_change_lookups() {
         assert_eq!(lookup(&bytes, 2), [(10, 4.0), (20, 5.0)]);
     }
 }
+
+#[test]
+fn many_equal_bounds_keep_offset_order() {
+    // Enough ties that an unstable sort without the offset key reorders them.
+    let mut expected = Vec::new();
+    for series in 0..2 {
+        expected.extend((0..32).map(|i| entry(series, 32 + 8 * (2 * i + series))));
+    }
+    let reversed: Vec<_> = expected.iter().rev().copied().collect();
+    for input in [expected.clone(), reversed] {
+        let directory = BlockDirectory::new(input, 32..544).unwrap();
+        assert_eq!(directory.entries(), expected);
+    }
+}
