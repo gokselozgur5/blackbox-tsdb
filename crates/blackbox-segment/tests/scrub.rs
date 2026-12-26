@@ -1,4 +1,7 @@
-use blackbox_segment::scrub::{scrub, Region};
+use blackbox_segment::{
+    footer::SegmentView,
+    scrub::{scrub, Region},
+};
 
 const ORIGINAL: &[u8] = include_bytes!("fixtures/segv1-two-series.bin");
 
@@ -39,4 +42,26 @@ fn tells_footer_damage_from_directory_damage() {
             assert_eq!(findings, [(Region::Directory, index..end)]);
         }
     }
+}
+
+#[test]
+fn reports_four_damaged_copies_by_region() {
+    let view = SegmentView::open(ORIGINAL).unwrap();
+    let (entry, _) = view.blocks().next().unwrap();
+    let block = entry.offset as usize..(entry.offset + entry.len) as usize;
+    let end = ORIGINAL.len() - 16;
+    let copies = [8, end - 64, block.start + 20, end + 8].map(|offset| flipped(offset, 1));
+    let findings: Vec<_> = copies.iter().flat_map(|copy| found(copy)).collect();
+    let expected = [
+        (Region::Header, 0..32),
+        (Region::Directory, end - 64..end),
+        (Region::Data, block.clone()),
+        (Region::Footer, end..ORIGINAL.len()),
+    ];
+    assert_eq!(findings, expected);
+
+    // A damaged block behind a damaged directory is never reached.
+    let mut both = flipped(block.start + 20, 1);
+    both[end - 64] ^= 1;
+    assert_eq!(found(&both), [(Region::Directory, end - 64..end)]);
 }
