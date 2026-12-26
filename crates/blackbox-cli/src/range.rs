@@ -385,6 +385,28 @@ pub fn stream_range(
 mod tests {
     use super::*;
 
+    fn listing(entries: &[(&str, u64)]) -> Vec<(PathBuf, Identity)> {
+        let entry = |&(name, len): &(&str, u64)| {
+            let identity = Identity {
+                len,
+                modified: None,
+                #[cfg(unix)]
+                node: (1, 1),
+            };
+            (PathBuf::from(name), identity)
+        };
+        entries.iter().map(entry).collect()
+    }
+
+    #[test]
+    fn a_listing_stands_only_if_no_listed_segment_changed() {
+        let first = listing(&[("a", 1), ("b", 1)]);
+        let stands = |second| holds_all(&first, &listing(second));
+        assert!(stands(&[("a", 1), ("b", 1), ("c", 1)]));
+        assert!(!stands(&[("c", 1)]));
+        assert!(!stands(&[("a", 1), ("b", 2), ("c", 1)]));
+    }
+
     #[test]
     fn a_record_that_is_still_being_written_is_left_out() {
         let header = WalHeader {
