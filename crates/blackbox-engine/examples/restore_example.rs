@@ -83,7 +83,42 @@ pub fn record(dir: &Path) -> Outcome<()> {
     Ok(())
 }
 
+/// Name and bytes of every file in a directory, sorted by name.
+pub fn contents(dir: &Path) -> Outcome<Vec<(String, Vec<u8>)>> {
+    let mut files = Vec::new();
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        files.push((name, fs::read(entry.path())?));
+    }
+    files.sort();
+    Ok(files)
+}
+
+/// Copies the sealed files only; unsealed samples are not part of the backup.
+pub fn back_up(from: &Path, to: &Path) -> Outcome<()> {
+    for (name, bytes) in contents(from)? {
+        if name.ends_with(".seg") {
+            fs::write(to.join(name), bytes)?;
+        }
+    }
+    Ok(())
+}
+
+/// Reopens the sealed files with an empty log and reads the series back.
+///
+/// Known limit: reopening does not register restored files, so retention never
+/// expires them (issue #300).
+pub fn restore(dir: &Path) -> Outcome<Vec<Sample>> {
+    // Name order is publication order here because there is only one file.
+    let images = contents(dir)?.into_iter().map(|(_, bytes)| bytes).collect();
+    let engine =
+        Engine::reopen(Head::new(1, 3), images, &empty_log()).map_err(|e| format!("{e:?}"))?;
+    Ok(engine.snapshot()?.scan(SERIES, i64::MIN, i64::MAX)?)
+}
+
 fn main() -> Outcome<()> {
     let original = Scratch::new()?;
-    record(&original.0)
+    record(&original.0)?;
+    back_up(&original.0, &Scratch::new()?.0)
 }
