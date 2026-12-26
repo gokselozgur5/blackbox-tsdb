@@ -3,7 +3,7 @@
 use blackbox_engine::{engine::Engine, head::Head};
 use blackbox_wal::{
     decode_sample, plan_repair, AppendIo, CallSequence, InjectedFault, RecordingIo, RepairIo,
-    Sample, SeriesId, WalAppender, WalHeader, WAL_HEADER_LEN,
+    ReplayIo, Sample, SeriesId, WalAppender, WalHeader, WAL_HEADER_LEN,
 };
 use std::io;
 
@@ -181,6 +181,13 @@ fn visible(engine: &Engine, oracle: &[Entry]) -> bool {
     })
 }
 
+// The printed calls must replay in order to the same acknowledgments.
+fn replays(plan: &Plan, calls: &CallSequence, oracle: &[Entry]) -> bool {
+    let mut io = ReplayIo::new(Disk::new(), calls.clone());
+    let (acknowledged, _) = drive(plan, &mut io);
+    io.index() == calls.len() && acknowledged == oracle
+}
+
 // Crashes and restarts once. Returns whether the interrupted sample survived.
 fn check(seed: u64, plan: &Plan) -> bool {
     let mut io = RecordingIo::new(Disk::new());
@@ -189,13 +196,14 @@ fn check(seed: u64, plan: &Plan) -> bool {
     let calls: CallSequence = io.sequence().clone();
     let mut disk = std::mem::replace(io.inner_mut(), Disk::new());
     let live = oracle == plan.acked && visible(&engine, &oracle);
+    let replayed = replays(plan, &calls, &oracle);
     disk.power_loss(plan.keep);
     let recovered = recover(&mut disk);
     let mut with_interrupted = oracle.clone();
     with_interrupted.push(plan.interrupted);
     let present = recovered.as_ref() == Some(&with_interrupted);
     assert!(
-        live && (present || recovered.as_ref() == Some(&oracle)),
+        live && replayed && (present || recovered.as_ref() == Some(&oracle)),
         "seed {seed:#x}\n{plan:?}\nacknowledged {oracle:?}\nrecovered {recovered:?}\n{calls:#?}"
     );
     present
