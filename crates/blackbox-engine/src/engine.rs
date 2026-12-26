@@ -4,7 +4,7 @@ mod compact;
 use crate::{
     budget::BudgetError,
     expire::{expired_paths, ExpireError},
-    head::{Head, HeadError},
+    head::{Head, HeadError, RestoreError},
     retention::RetentionPolicy,
     retire::{self, RetiredSegment},
     seal::{seal, FileSeal, SealError, SealStorage},
@@ -33,6 +33,31 @@ impl Engine {
             }),
             writer: Mutex::default(),
         }
+    }
+
+    /// Rebuild an engine from sealed images and the WAL of the unsealed records.
+    ///
+    /// Supply images in publication order and a head carrying the limits.
+    /// Restored images have no registered file, so retention skips them.
+    /// See [Head::restored] and [Head::replayed] for the input contract.
+    pub fn reopen(head: Head, sealed: Vec<Vec<u8>>, wal: &[u8]) -> Result<Self, RestoreError> {
+        let head = head.restored(&sealed)?.replayed(wal)?;
+        let sealed = sealed.into_iter().map(|image| {
+            Arc::new(PublishedSegment {
+                level: 0,
+                image,
+                path: None,
+                storage_path: None,
+            })
+        });
+        Ok(Self {
+            state: Mutex::new(Snapshot {
+                head: Arc::new(head),
+                sealed: Arc::new(sealed.collect()),
+                tombstones: Arc::default(),
+            }),
+            writer: Mutex::default(),
+        })
     }
 
     /// Pin the current view so later writes cannot change it.
