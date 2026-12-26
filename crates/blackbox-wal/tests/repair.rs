@@ -295,3 +295,15 @@ fn reopens_an_isolated_repaired_file_twice() -> io::Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn verified_prefix_excludes_the_torn_tail() {
+    let prefix = [HEADER.as_slice(), &A].concat();
+    let mut wal = MemoryWal {
+        bytes: [prefix.as_slice(), &[1, 2, 3]].concat(),
+        ..MemoryWal::default()
+    };
+    let plan = plan_repair(&mut wal).unwrap();
+    assert_eq!(plan.verified_prefix(), prefix);
+    assert_eq!((wal.truncates, wal.syncs), (0, 0));
+}
