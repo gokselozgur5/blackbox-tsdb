@@ -134,7 +134,11 @@ fn load_head(bytes: &[u8], segments: &[Segment]) -> Result<Vec<(SeriesId, Sample
     Ok(samples)
 }
 
-fn load_segments(dir: &Path) -> Result<Vec<Segment>, RangeError> {
+/// Reads every segment of `dir`, sorted by path.
+///
+/// A published segment does not change, so an image in `known`, which is sorted
+/// by path, is taken over instead of being read again.
+fn load_segments(dir: &Path, mut known: Vec<Segment>) -> Result<Vec<Segment>, RangeError> {
     let mut paths = Vec::new();
     for entry in fs::read_dir(dir).map_err(RangeError::Io)? {
         let path = entry.map_err(RangeError::Io)?.path();
@@ -145,7 +149,10 @@ fn load_segments(dir: &Path) -> Result<Vec<Segment>, RangeError> {
     paths.sort();
     let mut images = Vec::new();
     for path in paths {
-        let image = fs::read(&path).map_err(RangeError::Io)?;
+        let image = match known.binary_search_by(|(name, _)| name.cmp(&path)) {
+            Ok(i) => std::mem::take(&mut known[i].1),
+            Err(_) => fs::read(&path).map_err(RangeError::Io)?,
+        };
         images.push((path, image));
     }
     Ok(images)
@@ -176,9 +183,10 @@ fn has_mark_after(log: &[u8], mut offset: usize) -> bool {
 /// the log stands if no mark follows its end once the segments are read.
 fn load_store(dir: &Path) -> Result<(Vec<Segment>, Option<Vec<u8>>), RangeError> {
     let path = dir.join("ingest.wal");
+    let mut segments = Vec::new();
     loop {
         let log = read_log(&path)?;
-        let segments = load_segments(dir)?;
+        segments = load_segments(dir, segments)?;
         let end = log.as_ref().map_or(WAL_HEADER_LEN, Vec::len);
         if !read_log(&path)?.is_some_and(|later| has_mark_after(&later, end)) {
             return Ok((segments, log));
