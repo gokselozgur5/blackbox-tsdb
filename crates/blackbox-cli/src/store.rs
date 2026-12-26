@@ -2,7 +2,7 @@ use crate::frame::IngestSample;
 use crate::sync::SyncGate;
 use blackbox_engine::{engine::Engine, head::Head};
 use blackbox_wal::{
-    decode_sample, plan_repair, AppendIo, LockedWal, RepairIo, WalAppender, WalHeader,
+    decode_record, plan_repair, AppendIo, LockedWal, RepairIo, WalAppender, WalHeader, WalRecord,
     WAL_HEADER_LEN,
 };
 use std::{
@@ -422,13 +422,22 @@ fn replay_accepted(engine: &Engine, accepted: &[IngestSample]) -> io::Result<()>
     Ok(())
 }
 
+fn marked_log(offset: usize) -> io::Error {
+    let message = format!("ingest store cannot open a log with a seal mark at offset {offset}");
+    io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
 fn decode_accepted(bytes: &[u8]) -> io::Result<Vec<IngestSample>> {
     let mut accepted = Vec::new();
     let mut offset = WAL_HEADER_LEN;
     while offset < bytes.len() {
-        let (series, sample, consumed) = decode_sample(&bytes[offset..], offset as u64)
+        let (record, consumed) = decode_record(&bytes[offset..], offset as u64)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}")))?;
-        accepted.push(IngestSample { series, sample });
+        match record {
+            WalRecord::Sample(series, sample) => accepted.push(IngestSample { series, sample }),
+            // A seal may have moved earlier samples into a segment, so none are re-accepted.
+            WalRecord::Mark(_) => return Err(marked_log(offset)),
+        }
         offset += consumed;
     }
     Ok(accepted)
