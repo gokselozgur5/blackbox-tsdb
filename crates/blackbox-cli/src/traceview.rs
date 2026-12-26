@@ -35,7 +35,7 @@ pub fn trace_view(
 ) -> Result<(), RangeError> {
     let traces = read_traces(dir, series, start_ns, end_ns)?;
     let Some((first, others)) = traces.split_first() else {
-        return Ok(());
+        return out.flush().map_err(RangeError::Output);
     };
     let base = fit(first, columns);
     let aligned: Vec<_> = others.iter().map(|o| backward(&base, o, None)).collect();
