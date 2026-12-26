@@ -312,3 +312,12 @@ fn a_committed_seal_under_another_name_does_not_cover_an_unresolved_file() {
     let read = recover(&store, &["a/g1.seg", "g2.seg", "g3.seg"]);
     assert_eq!(read, replaced(&store, "g2.seg"));
 }
+
+#[test]
+fn an_open_seal_counts_beside_a_committed_seal_of_the_same_name() {
+    let (store, engine) = reopened_after_commit("committed-and-open");
+    seal_into(&store, &engine, "b/g1.seg", Some(100), &[100], true);
+    seal_into(&store, &engine, "b/g1.seg", None, &[100], true);
+    let read = recover(&store, &["a/g1.seg", "b/g1.seg"]);
+    assert_eq!(read, Ok(vec![100, 100]));
+}
