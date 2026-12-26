@@ -19,6 +19,7 @@ struct Lanes {
     min: [f64; LANES],
     max: [f64; LANES],
     sum: [f64; LANES],
+    nan: [bool; LANES],
 }
 
 impl Lanes {
@@ -28,6 +29,7 @@ impl Lanes {
         self.min[lane] = if value < min { value } else { min };
         self.max[lane] = if value > max { value } else { max };
         self.sum[lane] += value;
+        self.nan[lane] |= value.is_nan();
     }
 }
 
@@ -40,6 +42,7 @@ pub fn reduce(values: &[f64]) -> ColumnSummary {
         min: [f64::INFINITY; LANES],
         max: [f64::NEG_INFINITY; LANES],
         sum: [0.0; LANES],
+        nan: [false; LANES],
     };
     let batches = values.chunks_exact(LANES);
     let tail = batches.remainder();
@@ -55,8 +58,14 @@ pub fn reduce(values: &[f64]) -> ColumnSummary {
 }
 
 fn finish(lanes: &Lanes, len: usize) -> ColumnSummary {
+    let nan = lanes.nan.contains(&true);
     let extremum = |all: [f64; LANES], pick: fn(f64, f64) -> f64| {
-        (len > 0).then(|| all.into_iter().fold(all[0], pick))
+        let value = if nan {
+            f64::NAN
+        } else {
+            all.into_iter().fold(all[0], pick)
+        };
+        (len > 0).then_some(value)
     };
     ColumnSummary {
         count: len as u64,
