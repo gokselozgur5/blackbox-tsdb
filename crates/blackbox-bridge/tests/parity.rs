@@ -1,4 +1,9 @@
+use blackbox_bridge::mcapin::import_mcap;
+use blackbox_bridge::mcapout::{export_mcap, McapChannel};
+use blackbox_engine::{engine::Engine, head::Head};
+use blackbox_wal::{AppendIo, RepairIo, SeriesCatalog, WalAppender, WalHeader};
 use std::collections::HashMap;
+use std::io;
 
 const MAGIC: &[u8] = b"\x89MCAP0\r\n";
 
@@ -211,4 +216,60 @@ fn a_truncated_record_fails_with_its_offset() {
     for len in 37..file.len() {
         assert_eq!(frames(&file[..len]).unwrap_err(), ReadError(37), "{len}");
     }
+}
+
+struct Memory(Vec<u8>);
+
+impl RepairIo for Memory {
+    fn read_snapshot(&mut self) -> io::Result<Vec<u8>> {
+        Ok(self.0.clone())
+    }
+    fn truncate(&mut self, len: u64) -> io::Result<()> {
+        self.0.truncate(len as usize);
+        Ok(())
+    }
+    fn sync(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl AppendIo for Memory {
+    fn write_at_end(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+}
+
+/// Import a recording into an empty store and export everything it holds.
+fn round_trip(recording: &[u8]) -> Vec<u8> {
+    let mut catalog_io = Memory(Vec::new());
+    let header = WalHeader {
+        flags: 0,
+        created_ns: 0,
+    };
+    let mut wal_io = Memory(header.encode().to_vec());
+    let engine = Engine::new(Head::new(4, 8));
+    let mut catalog = SeriesCatalog::open(&mut catalog_io).unwrap();
+    let mut wal = WalAppender::open(&mut wal_io).unwrap();
+    import_mcap(recording, &mut catalog, &engine, &mut wal).unwrap();
+    let channels: Vec<McapChannel> = catalog
+        .iter()
+        .map(|(series, key)| McapChannel {
+            key: key.clone(),
+            series,
+        })
+        .collect();
+    let mut exported = Vec::new();
+    export_mcap(&mut exported, &engine.snapshot().unwrap(), &channels).unwrap();
+    exported
+}
+
+#[test]
+fn a_round_trip_keeps_every_logical_record() {
+    let original = original();
+    let exported = round_trip(&original);
+    assert_ne!(exported, original);
+    let expected = records(&original).unwrap();
+    assert_eq!(expected.len(), 2);
+    assert_eq!(records(&exported).unwrap(), expected);
 }
