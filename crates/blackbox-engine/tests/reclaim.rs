@@ -1,6 +1,6 @@
 use blackbox_engine::{compaction::plan_compaction, engine::Engine};
 use blackbox_segment::{
-    blocks::{encode_block, Sample as BlockSample, SeriesId as BlockSeries},
+    blocks::SeriesId as BlockSeries,
     directory::DirectoryEntry,
     views::IndexedSegmentView,
 };
@@ -11,27 +11,13 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
+mod common;
+
 const SERIES_ID: u32 = 3;
 const SERIES: SeriesId = SeriesId(SERIES_ID);
 
 fn encode_entry(block: &[(i64, f64)], offset: u32) -> (DirectoryEntry, Vec<u8>) {
-    let series_id = BlockSeries(SERIES_ID);
-    let samples: Vec<_> = block
-        .iter()
-        .map(|&(t_ns, value)| BlockSample { t_ns, value })
-        .collect();
-    let encoded = encode_block(series_id, &samples).unwrap();
-    (
-        DirectoryEntry {
-            series_id,
-            sample_count: block.len() as u32,
-            min_t_ns: block.first().unwrap().0,
-            max_t_ns: block.last().unwrap().0,
-            offset,
-            len: encoded.len() as u32,
-        },
-        encoded,
-    )
+    common::encode_entry(SERIES_ID, block, offset)
 }
 
 fn image(blocks: &[&[(i64, f64)]]) -> Vec<u8> {
