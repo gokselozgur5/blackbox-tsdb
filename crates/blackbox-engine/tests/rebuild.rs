@@ -1,9 +1,14 @@
-use blackbox_engine::head::{Head, HeadError};
+use blackbox_engine::{
+    engine::{Engine, EngineError},
+    head::{Head, HeadError},
+};
 use blackbox_segment::{
     blocks::{encode_block, Sample as BlockSample, SeriesId as BlockSeries},
     directory::DirectoryEntry,
 };
-use blackbox_wal::{crc32c, AppendIo, RepairIo, Sample, SeriesId, WalAppender, WalHeader};
+use blackbox_wal::{
+    crc32c, AppendError, AppendIo, RepairIo, Sample, SeriesId, StorageError, WalAppender, WalHeader,
+};
 use std::io;
 
 struct MemoryWal(Vec<u8>);
@@ -90,4 +95,37 @@ fn replayed_records_become_head_samples() {
     appender.append(SeriesId(2), sample(50)).unwrap();
     let head = Head::new(2, 4).replayed(&log.0).unwrap();
     assert_eq!(head.samples(SeriesId(2)), [sample(50)]);
+}
+
+fn backwards(series: u32, prev_ns: i64, got_ns: i64) -> StorageError {
+    StorageError::OutOfOrderTimestamp {
+        series: SeriesId(series),
+        prev_ns,
+        got_ns,
+    }
+}
+
+#[test]
+fn reopen_keeps_sealed_and_logged_frontiers_per_series() {
+    let mut log = MemoryWal::new();
+    let mut appender = WalAppender::open(&mut log).unwrap();
+    appender.append(SeriesId(2), sample(50)).unwrap();
+    let logged = log.0.clone();
+    let engine = Engine::reopen(Head::new(2, 4), vec![image(1, 100)], &logged).unwrap();
+    let mut wal = WalAppender::open(&mut log).unwrap();
+    for (series, last_ns, next_ns) in [(1, 100, 100), (2, 50, 51)] {
+        let error = engine.append(&mut wal, SeriesId(series), sample(last_ns - 1));
+        let expected = AppendError::Storage(backwards(series, last_ns, last_ns - 1));
+        assert!(
+            matches!(&error, Err(EngineError::Append(HeadError::Wal(e))) if *e == expected),
+            "{error:?}"
+        );
+        engine
+            .append(&mut wal, SeriesId(series), sample(next_ns))
+            .unwrap();
+    }
+    let view = engine.snapshot().unwrap();
+    let scan = |series| view.scan(SeriesId(series), i64::MIN, i64::MAX).unwrap();
+    assert_eq!(scan(1), [sample(100), sample(100)]);
+    assert_eq!(scan(2), [sample(50), sample(51)]);
 }
