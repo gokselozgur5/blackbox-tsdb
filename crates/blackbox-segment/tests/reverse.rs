@@ -66,3 +66,18 @@ fn descending_scan_keeps_endpoints_and_repeated_timestamps() {
         [(3, 5.0), (2, 4.0), (2, 3.0), (2, 2.0)]
     );
 }
+
+#[test]
+fn every_range_matches_the_forward_scan_reversed() {
+    let bytes = two_blocks();
+    let view = IndexedSegmentView::open(&bytes).unwrap();
+    for start in 0..=4 {
+        for end in start..=4 {
+            let forward = view.scan_series(SERIES, start, end).unwrap();
+            let mut expected = pairs(forward.map(Result::unwrap));
+            expected.reverse();
+            let reverse = view.scan_series_reverse(SERIES, start, end).unwrap();
+            assert_eq!(pairs(reverse.map(Result::unwrap)), expected);
+        }
+    }
+}
