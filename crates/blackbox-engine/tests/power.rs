@@ -20,6 +20,12 @@ impl Disk {
         let synced = bytes.len();
         Self { bytes, synced }
     }
+
+    // Synced bytes survive, plus at most `keep` bytes of the unsynced tail.
+    fn power_loss(&mut self, keep: usize) {
+        self.synced += keep.min(self.bytes.len() - self.synced);
+        self.bytes.truncate(self.synced);
+    }
 }
 
 impl RepairIo for Disk {
@@ -45,11 +51,10 @@ impl AppendIo for Disk {
 }
 
 #[test]
-fn a_new_disk_holds_a_synced_header() {
+fn power_loss_keeps_synced_bytes_and_a_bounded_tail() {
     let mut disk = Disk::new();
-    assert_eq!(disk.synced, disk.bytes.len());
+    let synced = disk.bytes.clone();
     disk.write_at_end(b"tail").unwrap();
-    disk.sync().unwrap();
-    let visible = disk.read_snapshot().unwrap();
-    assert_eq!(disk.synced, visible.len());
+    disk.power_loss(2);
+    assert_eq!(disk.bytes, [synced.as_slice(), b"ta"].concat());
 }
