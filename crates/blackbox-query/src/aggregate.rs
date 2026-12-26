@@ -142,6 +142,22 @@ fn step(open: &mut Option<WindowAggregate>, window: Window, value: f64) -> Optio
     }
 }
 
+/// An error returned when a saved state cannot continue a query.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContinuationError {
+    /// The requested window width differs from the saved one.
+    WidthMismatch { saved: i64, requested: i64 },
+}
+
+impl std::fmt::Display for ContinuationError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self::WidthMismatch { saved, requested } = *self;
+        write!(f, "saved window width {saved} differs from {requested}")
+    }
+}
+
+impl std::error::Error for ContinuationError {}
+
 /// Aggregation over a column that arrives in pages.
 ///
 /// The window still open at the end of a page is carried into the next one.
@@ -163,6 +179,22 @@ impl PartialAggregate {
             return Err(WindowError::NonPositiveWidth { width }.into());
         }
         Ok(Self { width, open: None })
+    }
+
+    /// Continue from this saved state with the settings of the next request.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ContinuationError::WidthMismatch`] when `width` differs from
+    /// the width the state was started with.
+    pub fn resume(&self, width: i64) -> Result<Self, ContinuationError> {
+        if width != self.width {
+            return Err(ContinuationError::WidthMismatch {
+                saved: self.width,
+                requested: width,
+            });
+        }
+        Ok(self.clone())
     }
 
     /// Add one page and return the windows it closes.
