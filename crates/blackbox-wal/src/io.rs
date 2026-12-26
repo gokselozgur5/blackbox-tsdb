@@ -42,6 +42,18 @@ impl LockedWal {
         })
     }
 
+    /// Locks like [`LockedWal::lock`], but never waits.
+    ///
+    /// Returns `TryLockError::WouldBlock` while another handle holds the lock.
+    /// The given handle is closed on any error.
+    pub fn try_lock(file: std::fs::File) -> Result<Self, std::fs::TryLockError> {
+        file.try_lock()?;
+        Ok(Self {
+            file,
+            pending_truncation: false,
+        })
+    }
+
     /// Returns true when the locked WAL has no bytes.
     pub fn is_empty(&self) -> io::Result<bool> {
         Ok(self.file.metadata()?.len() == 0)
