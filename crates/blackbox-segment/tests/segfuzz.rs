@@ -2,7 +2,7 @@
 
 use blackbox_segment::{
     blocks::{encode_block, Sample, SeriesId},
-    directory::{DirectoryEntry, ENTRY_LEN},
+    directory::{DirectoryEntry, DirectoryError, ENTRY_LEN},
     views::{IndexedSegmentView, SegmentError, SegmentView},
 };
 
@@ -97,10 +97,28 @@ fn assert_rejected(input: &str, bytes: &[u8]) {
 }
 
 #[test]
-fn an_extent_past_the_block_region_is_rejected_after_resealing() {
-    let mut bytes = image();
-    let index = bytes.len() - FOOTER - 2 * ENTRY_LEN;
-    bytes[index + 28..][..4].copy_from_slice(&u32::MAX.to_le_bytes());
-    reseal_footer(&mut bytes);
-    assert_rejected("first directory entry length = u32::MAX", &bytes);
+fn extents_past_the_block_region_are_rejected_after_resealing() {
+    let control = image();
+    let footer = control.len() - FOOTER;
+    let index = footer - 2 * ENTRY_LEN;
+    let past = [index as u32, footer as u32, control.len() as u32, u32::MAX];
+    for field in [24, 28, ENTRY_LEN + 24, ENTRY_LEN + 28] {
+        for value in past {
+            let mut bytes = control.clone();
+            bytes[index + field..][..4].copy_from_slice(&value.to_le_bytes());
+            reseal_footer(&mut bytes);
+            let input = format!("directory byte {field} = {value}");
+            assert_rejected(&input, &bytes);
+            assert!(
+                matches!(
+                    SegmentView::open(&bytes),
+                    Err(SegmentError::Directory(
+                        DirectoryError::ExtentOutsideBlockRegion { .. }
+                            | DirectoryError::ExtentOverflow { .. }
+                    ))
+                ),
+                "first failing input: {input}: bounds check not reached"
+            );
+        }
+    }
 }
