@@ -169,7 +169,7 @@ fn read_segment(path: &Path) -> io::Result<(Vec<u8>, Identity)> {
 }
 
 /// Returns true if `path` failed because nothing, not even a link, has that name.
-fn is_gone(path: &Path, error: &io::Error) -> bool {
+pub(crate) fn is_gone(path: &Path, error: &io::Error) -> bool {
     error.kind() == io::ErrorKind::NotFound && fs::symlink_metadata(path).is_err()
 }
 
