@@ -251,3 +251,48 @@ pub(crate) fn scan(wal: &[u8]) -> Result<Log, RestoreError> {
         committed,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use blackbox_segment::{blocks, directory::DirectoryEntry};
+    use blackbox_wal::crc32c;
+
+    /// A segment image of `count` samples of series 1.
+    fn image_of(count: u32) -> Vec<u8> {
+        let series_id = blocks::SeriesId(1);
+        let sample = |t_ns| blocks::Sample { t_ns, value: 1.0 };
+        let samples: Vec<_> = (0..i64::from(count)).map(sample).collect();
+        let (min_t_ns, max_t_ns) = (0_i64, i64::from(count) - 1);
+        let block = blocks::encode_block(series_id, &samples).unwrap();
+        let mut bytes = b"BSEG\x01\0\0\0".to_vec();
+        bytes.extend([min_t_ns.to_le_bytes(), max_t_ns.to_le_bytes()].concat());
+        bytes.extend(1u32.to_le_bytes());
+        bytes.extend(crc32c(&bytes).to_le_bytes());
+        let (offset, len) = (bytes.len() as u32, block.len() as u32);
+        let entry = DirectoryEntry {
+            series_id,
+            sample_count: count,
+            min_t_ns,
+            max_t_ns,
+            offset,
+            len,
+        };
+        bytes.extend(block);
+        let start = bytes.len() as u64;
+        bytes.extend(entry.to_bytes());
+        bytes.extend(start.to_le_bytes());
+        bytes.extend(crc32c(&entry.to_bytes()).to_le_bytes());
+        bytes.extend(b"GESB");
+        bytes
+    }
+
+    #[test]
+    fn held_samples_are_found_by_image_length_and_checksum() {
+        let images = [image_of(1), image_of(2), b"unreadable".to_vec()];
+        let held = held_samples(&images);
+        let count = |image: &Vec<u8>| held.get(&(image.len() as u64, crc32c(image))).copied();
+        let counts = images.each_ref().map(count);
+        assert_eq!(counts, [Some(1), Some(2), Some(0)]);
+    }
+}
