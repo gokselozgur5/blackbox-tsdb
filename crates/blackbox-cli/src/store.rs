@@ -174,6 +174,10 @@ pub struct IngestStore {
 }
 
 impl IngestStore {
+    /// Opens or creates the store in `dir`.
+    ///
+    /// Returns `WouldBlock` while another store has the log open. This can last
+    /// a moment after a drop while the process starts a child.
     pub fn open(dir: &Path) -> io::Result<Self> {
         Self::open_with_sync(dir, SyncGate::open())
     }
