@@ -1,6 +1,11 @@
+use blackbox_engine::{engine::Engine, head::Head, retention::RetentionPolicy};
 use blackbox_segment::{blocks, directory::DirectoryEntry};
-use blackbox_wal::crc32c;
-use std::{fs, path::PathBuf, process::Command};
+use blackbox_wal::{crc32c, LockedWal, WalHeader};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 /// A sealed image that holds one sample at `t_ns`.
 fn image(t_ns: i64) -> Vec<u8> {
@@ -38,7 +43,7 @@ fn store(name: &str) -> PathBuf {
 }
 
 /// Every file of `dir` with its bytes, in name order.
-fn contents(dir: &PathBuf) -> Vec<(PathBuf, Vec<u8>)> {
+fn contents(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     let entries = fs::read_dir(dir)
         .unwrap()
         .map(|entry| entry.unwrap().path());
@@ -47,22 +52,87 @@ fn contents(dir: &PathBuf) -> Vec<(PathBuf, Vec<u8>)> {
     files
 }
 
+fn preview(dir: &Path, limit: &str, value: &str) -> String {
+    let output = Command::new(env!("CARGO_BIN_EXE_blackbox-cli"))
+        .args(["plan", dir.to_str().unwrap(), "10", limit, value])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8(output.stdout).unwrap()
+}
+
+/// Runs real retention on a copy of `dir` and returns the names it removed.
+fn execute_on_copy(dir: &Path, policy: RetentionPolicy) -> Vec<String> {
+    let copy = dir.with_extension("copy");
+    fs::create_dir(&copy).unwrap();
+    let mut sealed = Vec::new();
+    for name in ["a.seg", "b.seg"] {
+        let bytes = fs::read(dir.join(name)).unwrap();
+        fs::write(copy.join(name), &bytes).unwrap();
+        sealed.push((copy.join(name), bytes));
+    }
+    let header = WalHeader {
+        flags: 0,
+        created_ns: 0,
+    };
+    fs::write(copy.join("ingest.wal"), header.encode()).unwrap();
+    let file = fs::File::options()
+        .read(true)
+        .append(true)
+        .open(copy.join("ingest.wal"));
+    let mut wal = LockedWal::lock(file.unwrap()).unwrap();
+    let engine = Engine::recover(Head::default(), sealed, &mut wal).unwrap();
+    engine.expire(policy, 10).unwrap();
+    engine.retry_retired().unwrap();
+    let removed = ["a.seg", "b.seg"]
+        .into_iter()
+        .filter(|name| !copy.join(name).exists())
+        .map(String::from)
+        .collect();
+    fs::remove_dir_all(copy).unwrap();
+    removed
+}
+
 #[test]
 fn age_preview_names_only_the_expired_segment_and_changes_nothing() {
     let dir = store("age");
     let before = contents(&dir);
-    let output = Command::new(env!("CARGO_BIN_EXE_blackbox-cli"))
-        .args(["plan", dir.to_str().unwrap(), "10", "--max-age", "5"])
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
+    let shown = preview(&dir, "--max-age", "5");
     let expected = format!(
         "segment path={} reason=age bytes={}\ntotal retained_bytes={}\n",
         dir.join("a.seg").display(),
         image(1).len(),
         image(10).len()
     );
-    assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
+    assert_eq!(shown, expected);
     assert_eq!(contents(&dir), before);
+    let policy = RetentionPolicy {
+        max_age_ns: Some(5),
+        max_bytes: None,
+    };
+    assert_eq!(execute_on_copy(&dir, policy), ["a.seg"]);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn byte_limit_preview_reports_size_and_matches_execution() {
+    let dir = store("size");
+    let before = contents(&dir);
+    let shown = preview(&dir, "--max-bytes", "1");
+    let line = |name: &str, bytes: usize| {
+        let path = dir.join(name);
+        format!(
+            "segment path={} reason=size bytes={bytes}\n",
+            path.display()
+        )
+    };
+    let selected = line("a.seg", image(1).len()) + &line("b.seg", image(10).len());
+    assert_eq!(shown, selected + "total retained_bytes=0\n");
+    assert_eq!(contents(&dir), before);
+    let policy = RetentionPolicy {
+        max_age_ns: None,
+        max_bytes: Some(1),
+    };
+    assert_eq!(execute_on_copy(&dir, policy), ["a.seg", "b.seg"]);
     fs::remove_dir_all(dir).unwrap();
 }
