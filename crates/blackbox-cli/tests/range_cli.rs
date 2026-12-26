@@ -13,7 +13,10 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::{Command, Output},
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::{
+        atomic::{AtomicI64, AtomicUsize, Ordering},
+        Arc,
+    },
 };
 
 struct Fixture(PathBuf);
@@ -354,4 +357,49 @@ fn reads_a_seal_retried_under_the_same_name_once() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(0), "{stderr}");
     assert_eq!(output.stdout, row(1, 100, 1.0));
+}
+
+/// Appends the times 1 to 300 and seals each into its own segment.
+fn append_and_seal(dir: &Path, appended: &AtomicI64) {
+    let engine = Engine::new(Head::new(2, 8));
+    let mut file = lock_wal(dir);
+    let mut wal = WalAppender::open(&mut file).unwrap();
+    for t in 1..=300 {
+        engine
+            .append(&mut wal, SeriesId(1), sample(t, 1.0))
+            .unwrap();
+        appended.store(t, Ordering::SeqCst);
+        let image = segment_image(&[(SeriesId(1), sample(t, 1.0))]);
+        let path = dir.join(format!("g{t}.seg"));
+        engine
+            .seal_file_checkpointed(&mut wal, &path, image)
+            .unwrap();
+    }
+}
+
+#[test]
+fn a_read_during_seals_keeps_every_acknowledged_sample() {
+    let fixture = Fixture::create();
+    write_wal(&fixture.0.join("ingest.wal"), &[]);
+    let appended = Arc::new(AtomicI64::new(0));
+    let (dir, counter) = (fixture.0.clone(), Arc::clone(&appended));
+    let writer = std::thread::spawn(move || append_and_seal(&dir, &counter));
+    while !writer.is_finished() {
+        let acknowledged = appended.load(Ordering::SeqCst);
+        let output = run_range(&fixture.0, "0", "1000", &["1"]);
+        // A read that finds a seal open is refused.
+        if output.status.code() == Some(1) {
+            continue;
+        }
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(0), "{stderr}");
+        let times: Vec<_> = output
+            .stdout
+            .chunks(20)
+            .map(|row| i64::from_le_bytes(row[4..12].try_into().unwrap()))
+            .filter(|&t| t <= acknowledged)
+            .collect();
+        assert_eq!(times, (1..=acknowledged).collect::<Vec<_>>());
+    }
+    writer.join().unwrap();
 }
