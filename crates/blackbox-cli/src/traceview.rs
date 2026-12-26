@@ -55,6 +55,7 @@ pub fn trace_view(
         }
         writeln!(out).map_err(RangeError::Output)?;
     }
+    out.flush().map_err(RangeError::Output)?;
     Ok(())
 }
 
