@@ -81,7 +81,9 @@ impl Engine {
         WalHeader::decode(&bytes).map_err(RestoreError::Wal)?;
         let (paths, images): (Vec<_>, Vec<_>) = sealed.into_iter().unzip();
         let mut log = checkpoint::scan(&bytes)?;
-        let completed = log.complete(&paths, &images);
+        let completed = log
+            .decide(&paths, &images)
+            .map_err(RestoreError::Checkpoint)?;
         let head = head.restored(&images)?.replay(&log.unsealed)?;
         if let Some((mark, index)) = completed {
             checkpoint::commit(wal, &mark, &paths[index], &images[index])
