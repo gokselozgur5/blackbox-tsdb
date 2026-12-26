@@ -111,8 +111,11 @@ fn summarize(rows: &[Sample]) -> Vec<WindowAggregate> {
     aggregate(&times, &values, 10).expect("aggregate")
 }
 
-/// Mean nanoseconds of one call of `phase`.
+/// Mean nanoseconds of one call of `phase`, after as many warm-up calls.
 fn mean_ns<T>(mut phase: impl FnMut() -> T) -> u128 {
+    for _ in 0..ITERATIONS {
+        black_box(phase());
+    }
     let start = Instant::now();
     for _ in 0..ITERATIONS {
         black_box(phase());
