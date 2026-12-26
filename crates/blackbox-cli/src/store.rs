@@ -165,6 +165,8 @@ impl AppendIo for WalHandle<'_> {
 pub struct IngestStore {
     wal_file: SyncWal,
     accepted: Vec<IngestSample>,
+    /// Appended samples whose bytes may not have reached the log yet.
+    unflushed: Vec<IngestSample>,
     confirmed: u64,
     sync_failed: bool,
     engine: Engine,
@@ -201,6 +203,7 @@ impl IngestStore {
         Ok(Self {
             wal_file,
             accepted,
+            unflushed: Vec::new(),
             confirmed,
             sync_failed: false,
             engine,
@@ -226,8 +229,9 @@ impl IngestStore {
         })();
         self.wal_file.defer.store(false, Ordering::SeqCst);
         appended?;
+        self.unflushed.push(record);
         self.wal_file.flush_pending()?;
-        self.accepted.push(record);
+        self.accepted.append(&mut self.unflushed);
         Ok(())
     }
 
@@ -255,6 +259,7 @@ impl IngestStore {
                         .map_err(|error| {
                             io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}"))
                         })?;
+                    self.unflushed.push(*record);
                 }
             }
             Ok(())
@@ -262,7 +267,7 @@ impl IngestStore {
         self.wal_file.defer.store(false, Ordering::SeqCst);
         appended?;
         self.wal_file.flush_pending()?;
-        self.accepted.extend(records.iter().copied());
+        self.accepted.append(&mut self.unflushed);
         Ok(())
     }
 
@@ -279,6 +284,7 @@ impl IngestStore {
             self.sync_failed = true;
             return Err(error);
         }
+        self.accepted.append(&mut self.unflushed);
         self.confirmed = self.accepted.len() as u64;
         Ok(())
     }
