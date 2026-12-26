@@ -1,7 +1,10 @@
 use std::ffi::OsStr;
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use blackbox_query::merge::merge;
 use blackbox_segment::blocks::{Sample as BlockSample, SeriesId as BlockSeries};
@@ -13,8 +16,28 @@ use blackbox_wal::{
     WAL_HEADER_LEN,
 };
 
-/// The path and the image of one segment file.
-type Segment = (PathBuf, Vec<u8>);
+/// The path, the image and the file identity of one segment.
+type Segment = (PathBuf, Vec<u8>, Identity);
+
+/// What tells apart two files that had the same name.
+#[derive(PartialEq)]
+struct Identity {
+    len: u64,
+    modified: Option<SystemTime>,
+    #[cfg(unix)]
+    node: (u64, u64),
+}
+
+impl Identity {
+    fn of(metadata: &fs::Metadata) -> Self {
+        Self {
+            len: metadata.len(),
+            modified: metadata.modified().ok(),
+            #[cfg(unix)]
+            node: (metadata.dev(), metadata.ino()),
+        }
+    }
+}
 
 /// A range stream could not be read or written.
 #[derive(Debug)]
@@ -123,7 +146,7 @@ fn load_head(bytes: &[u8], segments: &[Segment]) -> Result<Vec<(SeriesId, Sample
         return Err(RangeError::OpenSeal { name, offset });
     }
     for mark in followed.iter().filter(|mark| !committed.contains(mark)) {
-        let holds = |(path, image): &Segment| {
+        let holds = |(path, image, _): &Segment| {
             path.file_name() == Some(OsStr::new(mark.name())) && mark.names_image(image)
         };
         if segments.iter().any(holds) {
@@ -134,10 +157,19 @@ fn load_head(bytes: &[u8], segments: &[Segment]) -> Result<Vec<(SeriesId, Sample
     Ok(samples)
 }
 
+/// Reads one segment and takes the identity of the file that was opened.
+fn read_segment(path: &Path) -> io::Result<(Vec<u8>, Identity)> {
+    let mut file = fs::File::open(path)?;
+    let identity = Identity::of(&file.metadata()?);
+    let mut image = Vec::new();
+    file.read_to_end(&mut image)?;
+    Ok((image, identity))
+}
+
 /// Reads every segment of `dir`, sorted by path.
 ///
 /// A published segment does not change, so an image in `known`, which is sorted
-/// by path, is taken over instead of being read again.
+/// by path, is taken over only if the path still names the same file.
 /// The directory is listed again if a listed file is removed before it is read.
 fn load_segments(dir: &Path, mut known: Vec<Segment>) -> Result<Vec<Segment>, RangeError> {
     loop {
@@ -152,11 +184,15 @@ fn load_segments(dir: &Path, mut known: Vec<Segment>) -> Result<Vec<Segment>, Ra
         let mut fresh = Vec::new();
         let mut removed = false;
         for path in &paths {
-            if known.binary_search_by(|(name, _)| name.cmp(path)).is_ok() {
-                continue;
+            if let Ok(index) = known.binary_search_by(|(name, ..)| name.cmp(path)) {
+                if fs::metadata(path).is_ok_and(|now| Identity::of(&now) == known[index].2) {
+                    continue;
+                }
+                // The read below handles a path that is gone or cannot be read.
+                known.remove(index);
             }
-            match fs::read(path) {
-                Ok(image) => fresh.push((path.clone(), image)),
+            match read_segment(path) {
+                Ok((image, identity)) => fresh.push((path.clone(), image, identity)),
                 // A path that still exists, such as a dangling link, is an error.
                 Err(error)
                     if error.kind() == io::ErrorKind::NotFound
@@ -171,7 +207,7 @@ fn load_segments(dir: &Path, mut known: Vec<Segment>) -> Result<Vec<Segment>, Ra
         known.extend(fresh);
         known.sort_by(|a, b| a.0.cmp(&b.0));
         if !removed {
-            known.retain(|(path, _)| paths.binary_search(path).is_ok());
+            known.retain(|(path, ..)| paths.binary_search(path).is_ok());
             return Ok(known);
         }
     }
@@ -221,7 +257,7 @@ fn channel_cursors(
     end_ns: i64,
 ) -> Result<Vec<Vec<BlockSample>>, RangeError> {
     let mut cursors = Vec::new();
-    for (_, image) in segments {
+    for (_, image, _) in segments {
         let view = IndexedSegmentView::open(image).map_err(RangeError::InvalidSegment)?;
         let scan = view
             .scan_series(BlockSeries(series.0), start_ns, end_ns)
