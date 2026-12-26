@@ -11,12 +11,88 @@ use crate::{
     views::IndexedSegmentView,
 };
 
+/// One open block of a merge.
+struct Run<I> {
+    /// Next unyielded sample, or `None` until the block is read again.
+    head: Option<Sample>,
+    /// Directory position, which orders equal timestamps.
+    key: (i64, u32),
+    samples: I,
+}
+
+/// Merge `blocks` by time, opening each one only when it can supply the next item.
+///
+/// `blocks` and the items of each opened block must follow the scan direction.
+/// Runs that are not open together share one inline slot, so only overlapping
+/// blocks need heap space here.
+fn merge<'e, I: Iterator<Item = Result<Sample, SegmentError>>>(
+    blocks: impl Iterator<Item = &'e DirectoryEntry>,
+    descending: bool,
+    mut open: impl FnMut(&'e DirectoryEntry) -> Result<I, SegmentError>,
+) -> impl Iterator<Item = Result<Sample, SegmentError>> {
+    let precedes = move |a: (i64, (i64, u32)), b: (i64, (i64, u32))| {
+        if descending {
+            a > b
+        } else {
+            a < b
+        }
+    };
+    let mut blocks = blocks.peekable();
+    let mut lead: Option<Run<I>> = None;
+    let mut rest: Vec<Run<I>> = Vec::new();
+    std::iter::from_fn(move || loop {
+        if let Some(run) = lead.as_mut().filter(|run| run.head.is_none()) {
+            match run.samples.next() {
+                Some(Ok(sample)) => run.head = Some(sample),
+                Some(Err(error)) => return Some(Err(error)),
+                None => lead = None,
+            }
+        }
+        if lead.is_none() {
+            lead = rest.pop();
+        }
+        // Every run in `rest` holds a head, and so does `lead` by now.
+        let order = |run: &Run<I>| (run.head.map_or(0, |sample| sample.t_ns), run.key);
+        if let Some(run) = lead.as_mut() {
+            for other in &mut rest {
+                if precedes(order(other), order(run)) {
+                    std::mem::swap(other, run);
+                }
+            }
+        }
+        let due = blocks.next_if(|entry| {
+            let bound = if descending {
+                entry.max_t_ns
+            } else {
+                entry.min_t_ns
+            };
+            let next = (bound, (entry.min_t_ns, entry.offset));
+            lead.as_ref().is_none_or(|run| precedes(next, order(run)))
+        });
+        let Some(entry) = due else {
+            return lead.as_mut()?.head.take().map(Ok);
+        };
+        match open(entry) {
+            Ok(samples) => {
+                let run = Run {
+                    head: None,
+                    key: (entry.min_t_ns, entry.offset),
+                    samples,
+                };
+                rest.extend(lead.replace(run));
+            }
+            Err(error) => return Some(Err(error)),
+        }
+    })
+}
+
 impl IndexedSegmentView<'_> {
-    /// Yield matching samples in directory order, preserving duplicates.
+    /// Yield matching samples in time order, preserving duplicates.
     ///
-    /// Both endpoints are inclusive. Each selected block is validated before
-    /// yielding samples from it. A bad block yields one error and scanning
-    /// can continue with the next block.
+    /// Both endpoints are inclusive. Equal timestamps keep directory order.
+    /// Overlapping blocks are merged, and only blocks that overlap are open at
+    /// once. Each selected block is validated before yielding samples from it.
+    /// A bad block yields one error and scanning can continue with the others.
     pub fn scan_series(
         &self,
         series_id: SeriesId,
@@ -27,27 +103,18 @@ impl IndexedSegmentView<'_> {
             return Err(PruneError::ReversedBounds { start_ns, end_ns });
         }
         let entries = self.directory.select(series_id, start_ns, end_ns);
-        Ok(entries.flat_map(move |entry| {
+        Ok(merge(entries, false, move |entry| {
             let bytes = block_bytes(self.image, entry);
             let block_error = move |error| SegmentError::Block {
                 offset: entry.offset,
                 error,
             };
-            let (decoders, error) = match validate_entry(entry, bytes)
-                .and_then(|(header, _)| sample_decoders(header, bytes).map_err(block_error))
-            {
-                Ok(decoders) => (Some(decoders), None),
-                Err(error) => (None, Some(error)),
-            };
-            let samples = decoders
-                .into_iter()
-                .flat_map(move |(mut times, mut values)| {
-                    (0..entry.sample_count)
-                        .map(move |_| read_sample(&mut times, &mut values).map_err(block_error))
-                        .take_while(move |item| !matches!(item, Ok(sample) if sample.t_ns > end_ns))
-                        .filter(move |item| !matches!(item, Ok(sample) if sample.t_ns < start_ns))
-                });
-            error.into_iter().map(Err).chain(samples)
+            let (header, _) = validate_entry(entry, bytes)?;
+            let (mut times, mut values) = sample_decoders(header, bytes).map_err(block_error)?;
+            Ok((0..entry.sample_count)
+                .map(move |_| read_sample(&mut times, &mut values).map_err(block_error))
+                .take_while(move |item| !matches!(item, Ok(sample) if sample.t_ns > end_ns))
+                .filter(move |item| !matches!(item, Ok(sample) if sample.t_ns < start_ns)))
         }))
     }
 
