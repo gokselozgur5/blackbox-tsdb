@@ -1,8 +1,16 @@
 //! Reading a sample log that carries seal marks.
 
-use crate::{head::RestoreError, seal::SealError};
+use crate::{
+    head::RestoreError,
+    seal::{seal, FileSeal, SealError},
+};
 use blackbox_wal::{
-    decode_record, AppendError, MarkKind, Sample, SealMark, SeriesId, WalRecord, WAL_HEADER_LEN,
+    decode_record, AppendError, AppendIo, MarkKind, Sample, SealMark, SeriesId, WalAppender,
+    WalRecord, WAL_HEADER_LEN,
+};
+use std::{
+    ffi::OsStr,
+    path::{Path, PathBuf},
 };
 
 /// The seal marks of a log do not allow it to be restored.
@@ -37,6 +45,35 @@ pub(crate) struct Log {
     pub(crate) unsealed: Vec<(SeriesId, Sample)>,
     /// An unresolved begin mark, the samples before it and its offset.
     pub(crate) open: Option<(SealMark, usize, u64)>,
+}
+
+impl Log {
+    /// Drops the samples of an open seal whose file is supplied and returns it.
+    pub(crate) fn complete(
+        &mut self,
+        paths: &[PathBuf],
+        images: &[Vec<u8>],
+    ) -> Option<(SealMark, usize)> {
+        let (mark, cut, _) = self.open.take()?;
+        let name = Some(OsStr::new(mark.name()));
+        let index = (0..paths.len())
+            .find(|&i| paths[i].file_name() == name && mark.names_image(&images[i]))?;
+        self.unsealed.drain(..cut);
+        Some((mark, index))
+    }
+}
+
+pub(crate) fn commit<B: AppendIo + ?Sized>(
+    wal: &mut B,
+    mark: &SealMark,
+    path: &Path,
+    image: &[u8],
+) -> Result<(), CheckpointError> {
+    let mut appender = WalAppender::open(wal).map_err(CheckpointError::Mark)?;
+    seal(&mut FileSeal::new(path.to_path_buf()), image, || ())?;
+    appender
+        .append_mark(&mark.committed())
+        .map_err(CheckpointError::Mark)
 }
 
 /// Reads the records of a log whose header has been checked.

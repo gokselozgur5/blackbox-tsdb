@@ -79,9 +79,14 @@ impl Engine {
             .map_err(|error| HeadError::Wal(AppendError::Io(error.kind())))
             .map_err(RestoreError::Head)?;
         WalHeader::decode(&bytes).map_err(RestoreError::Wal)?;
-        let images: Vec<_> = sealed.into_iter().map(|(_, image)| image).collect();
-        let log = checkpoint::scan(&bytes)?;
+        let (paths, images): (Vec<_>, Vec<_>) = sealed.into_iter().unzip();
+        let mut log = checkpoint::scan(&bytes)?;
+        let completed = log.complete(&paths, &images);
         let head = head.restored(&images)?.replay(&log.unsealed)?;
+        if let Some((mark, index)) = completed {
+            checkpoint::commit(wal, &mark, &paths[index], &images[index])
+                .map_err(RestoreError::Checkpoint)?;
+        }
         Ok(Self::with_images(head, images))
     }
 
