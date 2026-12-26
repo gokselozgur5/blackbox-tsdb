@@ -97,7 +97,7 @@ fn write_pending(
 ///
 /// The caller holds the file lock, so only one opener writes it.
 fn write_missing_header(wal: &mut LockedWal) -> io::Result<()> {
-    if !wal.read_snapshot()?.is_empty() {
+    if !wal.is_empty()? {
         return Ok(());
     }
     let header = WalHeader {
