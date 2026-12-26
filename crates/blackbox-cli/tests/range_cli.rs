@@ -1,3 +1,4 @@
+use blackbox_engine::{engine::Engine, head::Head};
 use blackbox_query::merge::merge;
 use blackbox_segment::{
     blocks::{encode_block, Sample as BlockSample, SeriesId as BlockSeries},
@@ -5,8 +6,8 @@ use blackbox_segment::{
     views::IndexedSegmentView,
 };
 use blackbox_wal::{
-    crc32c, decode_sample, encode_sample, LockedWal, Sample, SealMark, SeriesId, WalAppender,
-    WalHeader, WAL_HEADER_LEN,
+    crc32c, decode_sample, encode_sample, InjectedFault, LockedWal, RecordingIo, Sample, SealMark,
+    SeriesId, WalAppender, WalHeader, WAL_HEADER_LEN,
 };
 use std::{
     fs,
@@ -302,4 +303,47 @@ fn refuses_a_mark_that_closes_no_open_seal() {
     assert!(output.stdout.is_empty());
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("closes no open seal"), "{stderr}");
+}
+
+fn lock_wal(dir: &Path) -> LockedWal {
+    let mut options = fs::OpenOptions::new();
+    let file = options.read(true).write(true).open(dir.join("ingest.wal"));
+    LockedWal::lock(file.unwrap()).unwrap()
+}
+
+/// Fails the committed mark of a seal into `g1.seg`, then retries it into `retry`.
+fn retried_seal(retry: &str) -> (Fixture, Output) {
+    let fixture = Fixture::create();
+    write_wal(&fixture.0.join("ingest.wal"), &[]);
+    let engine = Engine::new(Head::new(2, 8));
+    let image = segment_image(&[(SeriesId(1), sample(100, 1.0))]);
+    let mut log = RecordingIo::new(lock_wal(&fixture.0));
+    // The opening read, the sample and the begin mark come first.
+    let kind = std::io::ErrorKind::Other;
+    log.inject(5, InjectedFault::Fail { kind });
+    let mut wal = WalAppender::open(&mut log).unwrap();
+    engine
+        .append(&mut wal, SeriesId(1), sample(100, 1.0))
+        .unwrap();
+    let first = fixture.0.join("g1.seg");
+    let failed = engine.seal_file_checkpointed(&mut wal, &first, image.clone());
+    assert!(failed.is_err());
+    drop(log);
+    let mut file = lock_wal(&fixture.0);
+    let mut wal = WalAppender::open(&mut file).unwrap();
+    let second = fixture.0.join(retry);
+    engine
+        .seal_file_checkpointed(&mut wal, &second, image)
+        .unwrap();
+    let output = run_range(&fixture.0, "0", "200", &["1"]);
+    (fixture, output)
+}
+
+#[test]
+fn refuses_a_segment_that_was_sealed_again_under_another_name() {
+    let (_fixture, output) = retried_seal("g2.seg");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("g1.seg"), "{stderr}");
 }
