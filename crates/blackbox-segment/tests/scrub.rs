@@ -1,5 +1,5 @@
 use blackbox_segment::{
-    footer::SegmentView,
+    footer::{SegmentError, SegmentView},
     scrub::{scrub, Region},
 };
 
@@ -89,4 +89,31 @@ fn agrees_with_open_on_damaged_and_truncated_images() {
     for length in 0..ORIGINAL.len() {
         assert!(!scrub(&ORIGINAL[..length]).is_empty(), "length {length}");
     }
+}
+
+fn checksum(bytes: &[u8]) -> u32 {
+    !bytes.iter().fold(u32::MAX, |crc, &byte| {
+        (0..8).fold(crc ^ u32::from(byte), |crc, _| {
+            (crc >> 1) ^ (0x82f6_3b78 * (crc & 1))
+        })
+    })
+}
+
+fn spans(image: &[u8]) -> Vec<(std::ops::Range<usize>, SegmentError)> {
+    scrub(image)
+        .into_iter()
+        .map(|finding| (finding.span, finding.error))
+        .collect()
+}
+
+#[test]
+fn leaves_a_two_byte_footer_checksum_error_undetermined() {
+    let end = ORIGINAL.len() - 16;
+    let mut image = flipped(end + 8, 1);
+    image[end + 9] ^= 1;
+    let expected = (
+        end - 64..image.len(),
+        SegmentError::DirectoryChecksumMismatch,
+    );
+    assert_eq!(spans(&image), [expected]);
 }
