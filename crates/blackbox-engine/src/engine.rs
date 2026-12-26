@@ -3,6 +3,7 @@ mod compact;
 
 use crate::{
     budget::BudgetError,
+    checkpoint,
     expire::{expired_paths, ExpireError},
     head::{Head, HeadError, RestoreError},
     retention::RetentionPolicy,
@@ -11,7 +12,7 @@ use crate::{
     snapshot::{PublishedSegment, Snapshot},
 };
 use blackbox_wal::{
-    crc32c, AppendError, AppendIo, MarkKind, Sample, SealMark, SeriesId, WalAppender,
+    crc32c, AppendError, AppendIo, MarkKind, Sample, SealMark, SeriesId, WalAppender, WalHeader,
 };
 use std::{
     path::{Path, PathBuf},
@@ -44,6 +45,10 @@ impl Engine {
     /// See [Head::restored] and [Head::replayed] for the input contract.
     pub fn reopen(head: Head, sealed: Vec<Vec<u8>>, wal: &[u8]) -> Result<Self, RestoreError> {
         let head = head.restored(&sealed)?.replayed(wal)?;
+        Ok(Self::with_images(head, sealed))
+    }
+
+    fn with_images(head: Head, sealed: Vec<Vec<u8>>) -> Self {
         let sealed = sealed.into_iter().map(|image| {
             Arc::new(PublishedSegment {
                 level: 0,
@@ -52,14 +57,14 @@ impl Engine {
                 storage_path: None,
             })
         });
-        Ok(Self {
+        Self {
             state: Mutex::new(Snapshot {
                 head: Arc::new(head),
                 sealed: Arc::new(sealed.collect()),
                 tombstones: Arc::default(),
             }),
             writer: Mutex::default(),
-        })
+        }
     }
 
     /// [Self::reopen] for a log the engine may write to and sealed files whose
@@ -69,12 +74,15 @@ impl Engine {
         sealed: Vec<(PathBuf, Vec<u8>)>,
         wal: &mut B,
     ) -> Result<Self, RestoreError> {
-        let log = wal
+        let bytes = wal
             .read_snapshot()
             .map_err(|error| HeadError::Wal(AppendError::Io(error.kind())))
             .map_err(RestoreError::Head)?;
-        let images = sealed.into_iter().map(|(_, image)| image).collect();
-        Self::reopen(head, images, &log)
+        WalHeader::decode(&bytes).map_err(RestoreError::Wal)?;
+        let images: Vec<_> = sealed.into_iter().map(|(_, image)| image).collect();
+        let log = checkpoint::scan(&bytes)?;
+        let head = head.restored(&images)?.replay(&log)?;
+        Ok(Self::with_images(head, images))
     }
 
     /// Pin the current view so later writes cannot change it.
