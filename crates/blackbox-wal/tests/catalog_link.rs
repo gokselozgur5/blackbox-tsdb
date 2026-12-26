@@ -142,3 +142,17 @@ fn every_recovered_sample_resolves_after_a_crash_at_each_storage_event() {
         }
     }
 }
+
+#[test]
+fn failed_catalog_sync_exposes_no_id_for_the_rest_of_the_session() {
+    let mut catalog_io = RecordingIo::new(Disk::default());
+    inject(&mut catalog_io, 4);
+    let mut catalog = SeriesCatalog::open(&mut catalog_io).unwrap();
+
+    let failed = Err(CatalogError::Io(io::ErrorKind::Other));
+    assert_eq!(catalog.register(key("A")), failed);
+    assert_eq!(catalog.get(&key("A")), None);
+    assert_eq!(catalog.register(key("A")), Err(CatalogError::Poisoned));
+    assert_eq!(catalog.register(key("B")), Err(CatalogError::Poisoned));
+    assert_eq!(catalog.iter().count(), 0);
+}
