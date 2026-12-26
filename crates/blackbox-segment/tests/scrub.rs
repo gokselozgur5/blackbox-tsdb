@@ -78,3 +78,15 @@ fn reports_header_bounds_that_no_block_reaches() {
     image[28..32].copy_from_slice(&checksum.to_le_bytes());
     assert_eq!(found(&image), [(Region::Header, 0..32)]);
 }
+
+#[test]
+fn agrees_with_open_on_damaged_and_truncated_images() {
+    for offset in 0..ORIGINAL.len() {
+        let image = flipped(offset, 1);
+        assert!(SegmentView::open(&image).is_err(), "offset {offset}");
+        assert!(!scrub(&image).is_empty(), "offset {offset}");
+    }
+    for length in 0..ORIGINAL.len() {
+        assert!(!scrub(&ORIGINAL[..length]).is_empty(), "length {length}");
+    }
+}
