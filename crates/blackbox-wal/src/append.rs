@@ -1,7 +1,8 @@
 use std::{collections::HashMap, io};
 
 use crate::{
-    decode_sample, encode_sample, Sample, SeriesId, StorageError, WalHeader, WAL_HEADER_LEN,
+    decode_record, decode_sample, encode_sample, Sample, SealMark, SeriesId, StorageError,
+    WalHeader, WalRecord, WAL_HEADER_LEN,
 };
 
 /// A failure to open or append to a sample WAL.
@@ -21,16 +22,18 @@ pub enum BatchError {
     Append(AppendError),
 }
 
-// Rebuild ordering state only from checked, complete sample records.
+// Rebuild ordering state from checked, complete records. Marks carry none.
 fn scan_timestamps(bytes: &[u8]) -> Result<HashMap<SeriesId, i64>, AppendError> {
     WalHeader::decode(bytes).map_err(AppendError::Storage)?;
     let mut timestamps = HashMap::new();
     let mut offset = WAL_HEADER_LEN;
     while offset < bytes.len() {
-        let (series, sample, consumed) =
-            decode_sample(&bytes[offset..], offset as u64).map_err(AppendError::Storage)?;
-        check_timestamp(&timestamps, series, sample.t_ns).map_err(AppendError::Storage)?;
-        timestamps.insert(series, sample.t_ns);
+        let (record, consumed) =
+            decode_record(&bytes[offset..], offset as u64).map_err(AppendError::Storage)?;
+        if let WalRecord::Sample(series, sample) = record {
+            check_timestamp(&timestamps, series, sample.t_ns).map_err(AppendError::Storage)?;
+            timestamps.insert(series, sample.t_ns);
+        }
         offset += consumed;
     }
     Ok(timestamps)
@@ -62,7 +65,7 @@ pub struct WalAppender<'a, B: ?Sized> {
 }
 
 impl<'a, B: crate::AppendIo + ?Sized> WalAppender<'a, B> {
-    /// Opens a WAL with a valid header and complete, ordered sample records.
+    /// Opens a WAL with a valid header, complete records and ordered samples.
     ///
     /// Recover a damaged tail with the repair API before opening a session.
     pub fn open(backend: &'a mut B) -> Result<Self, AppendError> {
@@ -89,6 +92,15 @@ impl<'a, B: crate::AppendIo + ?Sized> WalAppender<'a, B> {
         self.persist(&bytes)?;
         self.timestamps.insert(series, sample.t_ns);
         Ok(())
+    }
+
+    /// Appends one seal mark and returns success only after syncing it.
+    ///
+    /// Failures poison the session as in [`Self::append`].
+    pub fn append_mark(&mut self, mark: &SealMark) -> Result<(), AppendError> {
+        let end = self.batch_end(&[])?;
+        let bytes = mark.encode(end as u64).map_err(AppendError::Storage)?;
+        self.persist(&bytes)
     }
 
     /// Appends samples in input order and syncs them once.
