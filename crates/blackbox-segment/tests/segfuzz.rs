@@ -122,3 +122,20 @@ fn extents_past_the_block_region_are_rejected_after_resealing() {
         }
     }
 }
+
+#[test]
+fn moved_footer_index_offsets_are_rejected_after_resealing() {
+    let control = image();
+    let footer = control.len() - FOOTER;
+    let index = footer - 2 * ENTRY_LEN;
+    let edges = [control.len() as u64, u64::from(u32::MAX), 1 << 32, u64::MAX];
+    for value in (0..=footer as u64 + 1).chain(edges) {
+        if value == index as u64 {
+            continue;
+        }
+        let mut bytes = control.clone();
+        bytes[footer..][..8].copy_from_slice(&value.to_le_bytes());
+        reseal_footer(&mut bytes);
+        assert_rejected(&format!("footer index offset = {value}"), &bytes);
+    }
+}
