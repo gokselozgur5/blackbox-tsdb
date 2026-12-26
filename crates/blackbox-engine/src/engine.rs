@@ -7,10 +7,12 @@ use crate::{
     head::{Head, HeadError, RestoreError},
     retention::RetentionPolicy,
     retire::{self, RetiredSegment},
-    seal::{seal, FileSeal, SealError, SealStorage},
+    seal::{seal, Destination, FileSeal, SealError, SealStorage},
     snapshot::{PublishedSegment, Snapshot},
 };
-use blackbox_wal::{AppendIo, MarkKind, Sample, SeriesId, WalAppender};
+use blackbox_wal::{
+    crc32c, AppendError, AppendIo, MarkKind, Sample, SealMark, SeriesId, WalAppender,
+};
 use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
@@ -220,6 +222,46 @@ impl Engine {
         self.publish_segment(storage, image, Some(path), level, |_, _| Ok(()))
     }
 
+    /// [Self::seal_file] with seal marks in `wal`, so that reopening can tell
+    /// which of its records the segment covers.
+    ///
+    /// `wal` must be the log that holds the unsealed samples of this engine.
+    /// Retry a failed publication as for [Self::seal_file], through a new
+    /// appender if writing a mark failed. The name of `path` must be 1 to 218
+    /// bytes of UTF-8.
+    pub fn seal_file_checkpointed<B: AppendIo + ?Sized>(
+        &self,
+        wal: &mut WalAppender<'_, B>,
+        path: &Path,
+        image: Vec<u8>,
+    ) -> Result<(), EngineError> {
+        let path = canonical_destination(path).map_err(inspect_destination)?;
+        let mark = path
+            .file_name()
+            .and_then(|name| {
+                SealMark::begin(image.len() as u64, crc32c(&image), name.as_encoded_bytes())
+            })
+            .ok_or_else(|| inspect_destination(std::io::ErrorKind::InvalidInput.into()))?;
+        let mut storage = FileSeal::new(path.clone());
+        let destination = path.clone();
+        self.publish_segment(&mut storage, image, Some(path), 0, |kind, image| {
+            let record = match kind {
+                MarkKind::Begin => {
+                    // Never name a destination that already holds another image.
+                    let found = FileSeal::new(destination.clone())
+                        .destination(image)
+                        .map_err(SealError::Inspect);
+                    if found.map_err(EngineError::Seal)? == Destination::Different {
+                        return Err(EngineError::Seal(SealError::Collision));
+                    }
+                    mark.clone()
+                }
+                _ => mark.committed(),
+            };
+            wal.append_mark(&record).map_err(EngineError::Checkpoint)
+        })
+    }
+
     fn publish_segment(
         &self,
         storage: &mut impl SealStorage,
@@ -306,6 +348,8 @@ pub enum EngineError {
     Seal(SealError),
     Budget(BudgetError),
     HeadMismatch,
+    /// A seal mark could not be made durable.
+    Checkpoint(AppendError),
 }
 
 impl std::fmt::Display for EngineError {
@@ -316,6 +360,7 @@ impl std::fmt::Display for EngineError {
             Self::HeadMismatch => f.write_str("segment does not match the active head"),
             Self::Poisoned => f.write_str("engine lock poisoned"),
             Self::Append(error) => write!(f, "head append failed: {error:?}"),
+            Self::Checkpoint(error) => write!(f, "seal mark write failed: {error:?}"),
         }
     }
 }
