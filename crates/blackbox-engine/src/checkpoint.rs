@@ -57,9 +57,10 @@ pub(crate) struct Log {
 }
 
 impl Log {
-    /// Decides an open seal from the supplied files. It happened if the file it
+    /// Decides an open seal from the supplied files. It happened if a file it
     /// names holds its image, whose samples are then dropped, and did not happen
-    /// if no file has that name. Returns the mark and the index of the file.
+    /// if no file has that name. Returns the mark and, if it happened, the
+    /// indexes of all files with its name and image.
     /// Files of committed seals are not taken for the open seal.
     /// For a seal that a later begin mark followed, refuses more files of its
     /// name and image than the log committed, plus one when such a seal is open.
@@ -67,7 +68,7 @@ impl Log {
         &mut self,
         paths: &[PathBuf],
         images: &[Vec<u8>],
-    ) -> Result<Option<(SealMark, Option<usize>)>, CheckpointError> {
+    ) -> Result<Option<(SealMark, Vec<usize>)>, CheckpointError> {
         for mark in &self.followed {
             let name = Some(OsStr::new(mark.name()));
             let holds = |i: &usize| paths[*i].file_name() == name && mark.names_image(&images[*i]);
@@ -86,37 +87,43 @@ impl Log {
         // As many files with this name and image belong to committed seals.
         let seals = self.committed.iter().filter(|seal| **seal == mark).count();
         let holds = |&i: &usize| mark.names_image(&images[i]);
-        let index = named.clone().filter(holds).nth(seals);
+        let mut files: Vec<_> = named.clone().filter(holds).collect();
+        // Any of them may be the file of the open seal, so all are returned.
+        if files.len() <= seals {
+            files.clear();
+        }
         let committed = |i: usize| {
             let mut seals = self.committed.iter();
             seals.any(|seal| seal.name() == mark.name() && seal.names_image(&images[i]))
         };
-        if index.is_some() {
+        if !files.is_empty() {
             self.unsealed.drain(..cut);
         } else if let Some(other) = named.find(|&i| !committed(i)) {
             return Err(CheckpointError::ImageMismatch(paths[other].clone()));
         }
-        Ok(Some((mark, index)))
+        Ok(Some((mark, files)))
     }
 }
 
-/// Records the decision on an open seal in the log, after making the file of a
-/// seal that happened durable.
+/// Records the decision on an open seal in the log, after making every file of a
+/// seal that happened durable. No files means that it did not happen.
 pub(crate) fn settle<B: AppendIo + ?Sized>(
     wal: &mut B,
     mark: &SealMark,
-    file: Option<(&Path, &[u8])>,
+    files: &[(&Path, &[u8])],
 ) -> Result<(), CheckpointError> {
     let mut appender = WalAppender::open(wal).map_err(CheckpointError::Mark)?;
-    let record = if let Some((path, image)) = file {
+    for &(path, image) in files {
         let mut storage = FileSeal::new(path.to_path_buf());
         seal(&mut storage, image, || ()).map_err(|error| match error {
             SealError::Collision => CheckpointError::ImageMismatch(path.to_path_buf()),
             error => error.into(),
         })?;
-        mark.committed()
-    } else {
+    }
+    let record = if files.is_empty() {
         mark.aborted()
+    } else {
+        mark.committed()
     };
     appender.append_mark(&record).map_err(CheckpointError::Mark)
 }

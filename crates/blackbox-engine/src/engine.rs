@@ -98,9 +98,10 @@ impl Engine {
             .decide(&paths, &images)
             .map_err(RestoreError::Checkpoint)?;
         let head = head.restored(&images)?.replay(&log.unsealed)?;
-        if let Some((mark, index)) = decided {
-            let file = index.map(|i| (paths[i].as_path(), images[i].as_slice()));
-            checkpoint::settle(wal, &mark, file).map_err(RestoreError::Checkpoint)?;
+        if let Some((mark, found)) = decided {
+            let file = |i: usize| (paths[i].as_path(), images[i].as_slice());
+            let files: Vec<_> = found.into_iter().map(file).collect();
+            checkpoint::settle(wal, &mark, &files).map_err(RestoreError::Checkpoint)?;
         }
         let reserved = paths
             .into_iter()
