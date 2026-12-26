@@ -203,36 +203,31 @@ fn holds_all(first: &[(PathBuf, Identity)], second: &[(PathBuf, Identity)]) -> b
     })
 }
 
-/// Lists the segments of `dir`, sorted by path, each with its file identity.
-///
-/// One listing can hold a new file under a reused name and miss the segment that
-/// was merged under another name, so the directory is listed until a listing
-/// keeps every entry of the one before it. New names alone cause no new round.
-/// A segment that is published, merged and removed between or during the two
-/// listings is in neither of them and is not detected.
-fn list_segments(dir: &Path) -> Result<Vec<(PathBuf, Identity)>, RangeError> {
-    let mut first = list_once(dir)?;
-    loop {
-        let second = list_once(dir)?;
-        if holds_all(&first, &second) {
-            return Ok(second);
-        }
-        first = second;
-    }
-}
-
 /// Reads every segment of `dir`, sorted by path.
 ///
 /// A published segment does not change, so an image in `known`, which is sorted
 /// by path, is taken over only if the path still names the same file.
 /// The directory is listed again if a listed file is removed or replaced before
 /// it is read.
-fn load_segments(dir: &Path, mut known: Vec<Segment>) -> Result<Vec<Segment>, RangeError> {
+///
+/// One listing can hold a new file under a reused name and miss the segment that
+/// was merged under another name, so a listing is used only if it keeps every
+/// entry of the one before it, which for the first pass is `listed`. New names
+/// alone cause no new round. A segment that is published, merged and removed
+/// between or during two listings is in neither of them and is not detected.
+fn load_segments(
+    dir: &Path,
+    mut known: Vec<Segment>,
+    listed: &mut Vec<(PathBuf, Identity)>,
+) -> Result<Vec<Segment>, RangeError> {
     loop {
-        let listed = list_segments(dir)?;
+        let first = std::mem::replace(listed, list_once(dir)?);
+        if !holds_all(&first, listed) {
+            continue;
+        }
         let mut fresh = Vec::new();
         let mut changed = false;
-        for (path, identity) in &listed {
+        for (path, identity) in listed.iter() {
             if let Ok(index) = known.binary_search_by(|(name, ..)| name.cmp(path)) {
                 if *identity == known[index].2 {
                     continue;
@@ -292,9 +287,11 @@ fn has_mark_after(log: &[u8], mut offset: usize) -> bool {
 fn load_store(dir: &Path) -> Result<(Vec<Segment>, Option<Vec<u8>>), RangeError> {
     let path = dir.join("ingest.wal");
     let mut segments = Vec::new();
+    // Taken before the log is read, so that a pass lists the directory only once.
+    let mut listed = list_once(dir)?;
     loop {
         let log = read_log(&path)?;
-        segments = load_segments(dir, segments)?;
+        segments = load_segments(dir, segments, &mut listed)?;
         let Some(later) = read_log(&path)? else {
             return Ok((segments, log));
         };
