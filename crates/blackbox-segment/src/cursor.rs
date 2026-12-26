@@ -63,13 +63,22 @@ fn merge<'e, T: Timed, I: Iterator<Item = Result<T, SegmentError>>>(
         };
         (t_ns, (entry.min_t_ns, entry.offset))
     };
+    let earlier = move |a: Option<_>, b| Some(a.filter(|&a| !precedes(b, a)).unwrap_or(b));
     let mut blocks = blocks.peekable();
     let mut lead: Option<Run<T, I>> = None;
     let mut rest: Vec<Run<T, I>> = Vec::new();
+    // Items of `lead` that precede this need no other block. `None` allows all.
+    let mut limit = None;
     std::iter::from_fn(move || loop {
         if let Some(run) = lead.as_mut().filter(|run| run.head.is_none()) {
             match run.samples.next() {
-                Some(Ok(item)) => run.head = Some(item),
+                Some(Ok(item)) => {
+                    let next = (item.t_ns(), run.key);
+                    if limit.is_none_or(|limit| precedes(next, limit)) {
+                        return Some(Ok(item));
+                    }
+                    run.head = Some(item);
+                }
                 Some(Err(error)) => return Some(Err(error)),
                 None => lead = None,
             }
@@ -79,30 +88,42 @@ fn merge<'e, T: Timed, I: Iterator<Item = Result<T, SegmentError>>>(
         }
         // Every run in `rest` holds a head, and so does `lead` by now.
         let order = |run: &Run<T, I>| (run.head.as_ref().map_or(0, Timed::t_ns), run.key);
+        // Smallest head left in `rest`, or largest when descending.
+        let mut least = None;
         if let Some(run) = lead.as_mut() {
             for other in &mut rest {
                 if precedes(order(other), order(run)) {
                     std::mem::swap(other, run);
                 }
+                least = earlier(least, order(other));
             }
         }
         let due = blocks.next_if(|entry| {
             lead.as_ref()
                 .is_none_or(|run| precedes(bound(entry), order(run)))
         });
-        let Some(entry) = due else {
-            return lead.as_mut()?.head.take().map(Ok);
-        };
-        match open(entry) {
-            Ok(samples) => {
-                let run = Run {
-                    head: None,
-                    key: (entry.min_t_ns, entry.offset),
-                    samples,
-                };
-                rest.extend(lead.replace(run));
+        if let Some(entry) = due {
+            match open(entry) {
+                Ok(samples) => {
+                    let run = Run {
+                        head: None,
+                        key: (entry.min_t_ns, entry.offset),
+                        samples,
+                    };
+                    if let Some(old) = lead.replace(run) {
+                        least = earlier(least, order(&old));
+                        rest.push(old);
+                    }
+                }
+                Err(error) => return Some(Err(error)),
             }
-            Err(error) => return Some(Err(error)),
+        }
+        // The open blocks may have changed, so find the limit again.
+        limit = blocks
+            .peek()
+            .map_or(least, |entry| earlier(least, bound(entry)));
+        if due.is_none() {
+            return lead.as_mut()?.head.take().map(Ok);
         }
     })
 }
