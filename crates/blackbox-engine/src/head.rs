@@ -114,7 +114,7 @@ impl Head {
     pub fn replayed(self, wal: &[u8]) -> Result<Self, RestoreError> {
         WalHeader::decode(wal).map_err(RestoreError::Wal)?;
         let log = checkpoint::scan(wal)?;
-        if let Some(offset) = log.open {
+        if let Some((.., offset)) = log.open {
             let open = CheckpointError::OpenSeal { offset };
             return Err(RestoreError::Checkpoint(open));
         }

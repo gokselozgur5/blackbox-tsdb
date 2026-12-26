@@ -2,7 +2,7 @@
 
 use crate::{head::RestoreError, seal::SealError};
 use blackbox_wal::{
-    decode_record, AppendError, MarkKind, Sample, SeriesId, WalRecord, WAL_HEADER_LEN,
+    decode_record, AppendError, MarkKind, Sample, SealMark, SeriesId, WalRecord, WAL_HEADER_LEN,
 };
 
 /// The seal marks of a log do not allow it to be restored.
@@ -35,8 +35,8 @@ impl From<SealError> for CheckpointError {
 /// The samples of a log that no committed seal covers.
 pub(crate) struct Log {
     pub(crate) unsealed: Vec<(SeriesId, Sample)>,
-    /// The offset of an unresolved begin mark.
-    pub(crate) open: Option<u64>,
+    /// An unresolved begin mark, the samples before it and its offset.
+    pub(crate) open: Option<(SealMark, usize, u64)>,
 }
 
 /// Reads the records of a log whose header has been checked.
@@ -68,6 +68,5 @@ pub(crate) fn scan(wal: &[u8]) -> Result<Log, RestoreError> {
         }
         offset += consumed;
     }
-    let open = open.map(|(.., offset)| offset);
     Ok(Log { unsealed, open })
 }
