@@ -26,9 +26,9 @@ pub enum CheckpointError {
     /// so reading it could return its samples twice.
     /// Remove the named file and recover again. The samples stay in the log or
     /// in the segment of the later seal.
-    /// This does not hold if a supplied file with the same file name and image
-    /// was sealed under an earlier log. Both files are then needed: rename the
-    /// one from the earlier log and recover again.
+    /// Do not remove a file that was sealed under an earlier log: it can have
+    /// the name and image of a retried seal and still hold its own samples.
+    /// Rename the file from the earlier log and recover again.
     ReplacedSeal(PathBuf),
     /// The supplied image at `index` is one more copy of the image of a
     /// retried seal than the log committed.
