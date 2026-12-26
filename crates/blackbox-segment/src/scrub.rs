@@ -1,6 +1,7 @@
 //! Integrity findings for a segment image, attributed to the damaged region.
 
-use crate::footer::{SegmentError, SegmentHeader};
+use crate::directory::{BlockDirectory, ENTRY_LEN};
+use crate::footer::{read_directory, SegmentError, SegmentFooter, SegmentHeader};
 use std::ops::Range;
 
 /// The part of a segment image that a finding refers to.
@@ -23,12 +24,49 @@ pub struct Finding {
 /// Check a segment image and return every finding; an intact image has none.
 pub fn scrub(image: &[u8]) -> Vec<Finding> {
     let mut findings = Vec::new();
-    if let Err(error) = SegmentHeader::parse(image) {
+    let header = SegmentHeader::parse(image).map_err(|error| {
         findings.push(Finding {
             region: Region::Header,
             span: 0..image.len().min(32),
             error,
         });
+    });
+    // The layout of an unknown version cannot be interpreted.
+    let unknown = |finding: &Finding| matches!(finding.error, SegmentError::UnsupportedVersion(_));
+    if image.len() < 32 || findings.iter().any(unknown) {
+        return findings;
+    }
+    let count = header.ok().map(|header| header.block_count);
+    if let Err(finding) = check_index(image, count) {
+        findings.push(finding);
     }
     findings
+}
+
+/// Load the directory, or say whether it or the footer is damaged.
+fn check_index(image: &[u8], count: Option<u32>) -> Result<BlockDirectory, Finding> {
+    let end = image.len().saturating_sub(16).max(32);
+    let footer = |error| Finding {
+        region: Region::Footer,
+        span: end..image.len(),
+        error,
+    };
+    let directory = |start: usize, error| Finding {
+        region: Region::Directory,
+        span: start..end,
+        error,
+    };
+    match SegmentFooter::parse(image) {
+        Ok(parsed) => {
+            let start = parsed.index_offset as usize;
+            let held = ((end - start) / ENTRY_LEN) as u32;
+            read_directory(image, count.unwrap_or(held)).map_err(|error| directory(start, error))
+        }
+        Err(error @ SegmentError::DirectoryChecksumMismatch) => {
+            // The parser has already checked that the offset is in range.
+            let start = u64::from_le_bytes(image[end..end + 8].try_into().unwrap());
+            Err(directory(start as usize, error))
+        }
+        Err(error) => Err(footer(error)),
+    }
 }

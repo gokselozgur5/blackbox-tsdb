@@ -22,3 +22,10 @@ fn names_a_damaged_header() {
         assert_eq!(found(&flipped(offset, 1)), [(Region::Header, 0..32)]);
     }
 }
+
+#[test]
+fn names_a_damaged_directory() {
+    let end = ORIGINAL.len() - 16;
+    let found = found(&flipped(end - 64, 1));
+    assert_eq!(found, [(Region::Directory, end - 64..end)]);
+}
