@@ -5,7 +5,8 @@ use blackbox_segment::{
     views::IndexedSegmentView,
 };
 use blackbox_wal::{
-    crc32c, decode_sample, encode_sample, Sample, SeriesId, WalHeader, WAL_HEADER_LEN,
+    crc32c, decode_sample, encode_sample, LockedWal, Sample, SealMark, SeriesId, WalAppender,
+    WalHeader, WAL_HEADER_LEN,
 };
 use std::{
     fs,
@@ -236,4 +237,52 @@ fn streams_two_segments_in_timestamp_order_when_names_sort_against_time() {
     assert_eq!(output.status.code(), Some(0));
     assert!(output.stderr.is_empty());
     assert_eq!(output.stdout, expected);
+}
+
+fn write_marked_wal(dir: &Path, closing: fn(&SealMark) -> Option<SealMark>) {
+    let path = dir.join("ingest.wal");
+    write_wal(&path, &[(SeriesId(1), sample(100, 1.0))]);
+    let file = fs::File::options().read(true).append(true).open(path);
+    let mut log = LockedWal::lock(file.unwrap()).unwrap();
+    let mut wal = WalAppender::open(&mut log).unwrap();
+    let begin = SealMark::begin(4, 0xdead_beef, b"g1.seg").unwrap();
+    wal.append_mark(&begin).unwrap();
+    if let Some(mark) = closing(&begin) {
+        wal.append_mark(&mark).unwrap();
+    }
+    wal.append(SeriesId(1), sample(101, 2.0)).unwrap();
+}
+
+#[test]
+fn drops_samples_covered_by_a_committed_seal() {
+    let fixture = Fixture::create();
+    write_marked_wal(&fixture.0, |begin| Some(begin.committed()));
+    let output = run_range(&fixture.0, "0", "200", &["1"]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    assert_eq!(output.stdout, row(1, 101, 2.0));
+}
+
+#[test]
+fn keeps_samples_of_an_aborted_seal() {
+    let fixture = Fixture::create();
+    write_marked_wal(&fixture.0, |begin| Some(begin.aborted()));
+    let output = run_range(&fixture.0, "0", "200", &["1"]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    assert_eq!(output.stdout, [row(1, 100, 1.0), row(1, 101, 2.0)].concat());
+}
+
+#[test]
+fn refuses_an_unresolved_seal_by_name() {
+    let fixture = Fixture::create();
+    write_marked_wal(&fixture.0, |_| None);
+    let output = run_range(&fixture.0, "0", "200", &["1"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("unresolved seal of g1.seg at offset 42"),
+        "{stderr}"
+    );
 }
