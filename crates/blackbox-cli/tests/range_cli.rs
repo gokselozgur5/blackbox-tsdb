@@ -15,8 +15,9 @@ use std::{
     process::{Command, Output},
     sync::{
         atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering},
-        Arc,
+        mpsc, Arc,
     },
+    time::Duration,
 };
 
 struct Fixture(PathBuf);
@@ -415,7 +416,7 @@ fn a_read_finishes_while_seals_continue() {
         let engine = Engine::new(Head::new(2, 8));
         let mut file = lock_wal(&dir);
         let mut wal = WalAppender::open(&mut file).unwrap();
-        for t in 1..=3000 {
+        for t in 1.. {
             if stopped.load(Ordering::SeqCst) {
                 break;
             }
@@ -433,11 +434,15 @@ fn a_read_finishes_while_seals_continue() {
     while sealed.load(Ordering::SeqCst) < 2000 && !writer.is_finished() {
         std::thread::yield_now();
     }
-    let output = run_range(&fixture.0, "0", "3000", &["1"]);
-    let writer_was_finished = writer.is_finished();
+    let (send, receive) = mpsc::channel();
+    let dir = fixture.0.clone();
+    let end = i64::MAX.to_string();
+    let read = std::thread::spawn(move || send.send(run_range(&dir, "0", &end, &["1"])));
+    let received = receive.recv_timeout(Duration::from_secs(60));
     stop.store(true, Ordering::SeqCst);
     writer.join().unwrap();
-    assert!(!writer_was_finished, "the read waited for the writer");
+    read.join().unwrap().unwrap();
+    let output = received.expect("the read waited for the writer");
     // A read that finds a seal open is refused.
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
