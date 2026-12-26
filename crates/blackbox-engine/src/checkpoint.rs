@@ -52,13 +52,18 @@ pub(crate) struct Log {
     pub(crate) open: Option<(SealMark, usize, u64)>,
     /// Unresolved begin marks that a begin mark of another name or image replaced.
     replaced: Vec<SealMark>,
+    /// Unresolved begin marks that were retried with the same name and image.
+    retried: Vec<SealMark>,
+    /// The begin marks of the committed seals.
+    committed: Vec<SealMark>,
 }
 
 impl Log {
     /// Decides an open seal from the supplied files. It happened if the file it
     /// names holds its image, whose samples are then dropped, and did not happen
     /// if no file has that name. Returns the mark and the index of the file.
-    /// Refuses a file that holds the image of a replaced seal.
+    /// Refuses a file that holds the image of a replaced seal, and more files of
+    /// a retried seal than the log committed, or than one when it committed none.
     pub(crate) fn decide(
         &mut self,
         paths: &[PathBuf],
@@ -68,6 +73,14 @@ impl Log {
             let name = Some(OsStr::new(mark.name()));
             let holds = |i: &usize| paths[*i].file_name() == name && mark.names_image(&images[*i]);
             if let Some(i) = (0..paths.len()).find(holds) {
+                return Err(CheckpointError::ReplacedSeal(paths[i].clone()));
+            }
+        }
+        for mark in &self.retried {
+            let name = Some(OsStr::new(mark.name()));
+            let holds = |i: &usize| paths[*i].file_name() == name && mark.names_image(&images[*i]);
+            let seals = self.committed.iter().filter(|seal| *seal == mark).count();
+            if let Some(i) = (0..paths.len()).filter(holds).nth(seals.max(1)) {
                 return Err(CheckpointError::ReplacedSeal(paths[i].clone()));
             }
         }
@@ -113,7 +126,8 @@ pub(crate) fn scan(wal: &[u8]) -> Result<Log, RestoreError> {
     // The last unresolved begin mark, the samples before it and its offset.
     let mut open: Option<(SealMark, usize, u64)> = None;
     let mut replaced: Vec<SealMark> = Vec::new();
-    let mut committed = Vec::new();
+    let mut retried = Vec::new();
+    let mut committed: Vec<SealMark> = Vec::new();
     let mut offset = WAL_HEADER_LEN;
     while offset < wal.len() {
         let (record, consumed) =
@@ -125,14 +139,17 @@ pub(crate) fn scan(wal: &[u8]) -> Result<Log, RestoreError> {
                 let same = |earlier: &SealMark| {
                     earlier.name() == mark.name() && earlier.committed() == mark.committed()
                 };
+                if replaced.iter().any(same) || open.as_ref().is_some_and(|(e, ..)| same(e)) {
+                    retried.push(mark.clone());
+                }
                 replaced.retain(|earlier| !same(earlier));
                 let next = (mark, unsealed.len(), offset as u64);
                 if let Some((earlier, ..)) = open.replace(next.clone()) {
                     // A file that an earlier commit published is read for that commit.
-                    let published = committed.contains(&earlier.committed());
-                    let retried = earlier.name() == next.0.name()
-                        && earlier.committed() == next.0.committed();
-                    if !retried && !published {
+                    let image = earlier.committed();
+                    let published = committed.iter().any(|seal| seal.committed() == image);
+                    let same = earlier.name() == next.0.name() && image == next.0.committed();
+                    if !same && !published {
                         replaced.push(earlier);
                     }
                 }
@@ -147,7 +164,7 @@ pub(crate) fn scan(wal: &[u8]) -> Result<Log, RestoreError> {
                     .ok_or(RestoreError::Checkpoint(unmatched))?;
                 if mark.kind() == MarkKind::Committed {
                     unsealed.drain(..cut);
-                    committed.push(begin.committed());
+                    committed.push(begin);
                 }
             }
         }
@@ -157,5 +174,7 @@ pub(crate) fn scan(wal: &[u8]) -> Result<Log, RestoreError> {
         unsealed,
         open,
         replaced,
+        retried,
+        committed,
     })
 }
