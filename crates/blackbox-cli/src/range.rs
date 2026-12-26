@@ -1,6 +1,7 @@
+use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use blackbox_query::merge::merge;
 use blackbox_segment::blocks::{Sample as BlockSample, SeriesId as BlockSeries};
@@ -33,6 +34,10 @@ pub enum RangeError {
     UnmatchedMark {
         offset: u64,
     },
+    /// The segment `name` holds a seal that was later retried under another name.
+    ReplacedSeal {
+        name: String,
+    },
 }
 
 impl RangeError {
@@ -58,6 +63,9 @@ impl std::fmt::Display for RangeError {
             Self::UnmatchedMark { offset } => {
                 write!(f, "seal mark at offset {offset} closes no open seal")
             }
+            Self::ReplacedSeal { name } => {
+                write!(f, "segment {name} was sealed again under another name")
+            }
         }
     }
 }
@@ -75,7 +83,10 @@ pub(crate) fn write_row(
     out.write_all(&bytes).map_err(RangeError::Output)
 }
 
-fn load_head(path: &Path) -> Result<Vec<(SeriesId, Sample)>, RangeError> {
+fn load_head(
+    path: &Path,
+    segments: &[(PathBuf, Vec<u8>)],
+) -> Result<Vec<(SeriesId, Sample)>, RangeError> {
     if !path.exists() {
         return Ok(Vec::new());
     }
@@ -84,6 +95,9 @@ fn load_head(path: &Path) -> Result<Vec<(SeriesId, Sample)>, RangeError> {
     let mut samples = Vec::new();
     // The last unresolved begin mark, the samples before it and its offset.
     let mut open: Option<(SealMark, usize, u64)> = None;
+    // Begin marks that a later begin mark follows, and those of committed seals.
+    let mut followed = Vec::new();
+    let mut committed = Vec::new();
     let mut offset = WAL_HEADER_LEN;
     while offset < bytes.len() {
         let at = offset as u64;
@@ -92,15 +106,17 @@ fn load_head(path: &Path) -> Result<Vec<(SeriesId, Sample)>, RangeError> {
         match record {
             WalRecord::Sample(series, sample) => samples.push((series, sample)),
             WalRecord::Mark(mark) if mark.kind() == MarkKind::Begin => {
-                open = Some((mark, samples.len(), at));
+                let next = (mark, samples.len(), at);
+                followed.extend(open.replace(next).map(|(earlier, ..)| earlier));
             }
             WalRecord::Mark(mark) => {
-                let (_, cut, _) = open
+                let (begin, cut, _) = open
                     .take()
                     .filter(|(begin, ..)| mark == begin.committed() || mark == begin.aborted())
                     .ok_or(RangeError::UnmatchedMark { offset: at })?;
                 if mark.kind() == MarkKind::Committed {
                     samples.drain(..cut);
+                    committed.push(begin);
                 }
             }
         }
@@ -110,10 +126,19 @@ fn load_head(path: &Path) -> Result<Vec<(SeriesId, Sample)>, RangeError> {
         let name = mark.name().to_owned();
         return Err(RangeError::OpenSeal { name, offset });
     }
+    for mark in followed.iter().filter(|mark| !committed.contains(mark)) {
+        let holds = |(path, image): &(PathBuf, Vec<u8>)| {
+            path.file_name() == Some(OsStr::new(mark.name())) && mark.names_image(image)
+        };
+        if segments.iter().any(holds) {
+            let name = mark.name().to_owned();
+            return Err(RangeError::ReplacedSeal { name });
+        }
+    }
     Ok(samples)
 }
 
-fn load_segments(dir: &Path) -> Result<Vec<Vec<u8>>, RangeError> {
+fn load_segments(dir: &Path) -> Result<Vec<(PathBuf, Vec<u8>)>, RangeError> {
     let mut paths = Vec::new();
     for entry in fs::read_dir(dir).map_err(RangeError::Io)? {
         let path = entry.map_err(RangeError::Io)?.path();
@@ -124,20 +149,21 @@ fn load_segments(dir: &Path) -> Result<Vec<Vec<u8>>, RangeError> {
     paths.sort();
     let mut images = Vec::new();
     for path in paths {
-        images.push(fs::read(path).map_err(RangeError::Io)?);
+        let image = fs::read(&path).map_err(RangeError::Io)?;
+        images.push((path, image));
     }
     Ok(images)
 }
 
 fn channel_cursors(
     series: SeriesId,
-    segments: &[Vec<u8>],
+    segments: &[(PathBuf, Vec<u8>)],
     head: &[(SeriesId, Sample)],
     start_ns: i64,
     end_ns: i64,
 ) -> Result<Vec<Vec<BlockSample>>, RangeError> {
     let mut cursors = Vec::new();
-    for image in segments {
+    for (_, image) in segments {
         let view = IndexedSegmentView::open(image).map_err(RangeError::InvalidSegment)?;
         let scan = view
             .scan_series(BlockSeries(series.0), start_ns, end_ns)
@@ -173,7 +199,7 @@ pub fn stream_range(
         return Err(RangeError::ReversedBounds { start_ns, end_ns });
     }
     let segments = load_segments(dir)?;
-    let head = load_head(&dir.join("ingest.wal"))?;
+    let head = load_head(&dir.join("ingest.wal"), &segments)?;
     let mut sources = Vec::new();
     for &series in channels {
         for samples in channel_cursors(series, &segments, &head, start_ns, end_ns)? {
