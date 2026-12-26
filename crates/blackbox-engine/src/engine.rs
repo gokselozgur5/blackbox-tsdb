@@ -50,6 +50,10 @@ impl Engine {
     /// Every generation needs its own destination name. This call learns no
     /// file names, so a later seal into the name of an older file with the same
     /// bytes reports success without writing a second copy.
+    ///
+    /// Images equal to the image of a retried seal are refused with
+    /// `ReplacedImage` when there are more of them than this log committed.
+    /// Images from an earlier log are not counted.
     pub fn reopen(head: Head, sealed: Vec<Vec<u8>>, wal: &[u8]) -> Result<Self, RestoreError> {
         let head = head.restored(&sealed)?.replayed(wal)?;
         checkpoint::scan(wal)?

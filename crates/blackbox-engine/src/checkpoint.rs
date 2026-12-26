@@ -29,6 +29,9 @@ pub enum CheckpointError {
     ReplacedSeal(PathBuf),
     /// The supplied image at `index` is one more copy of the image of a
     /// retried seal than the log committed.
+    /// If the segment was published under two names, leave out that image and
+    /// reopen again. If every image is a separate generation, call
+    /// [Engine::recover](crate::engine::Engine::recover) with the file names.
     ReplacedImage { index: usize },
     /// The file of an open seal could not be published again.
     Publish(std::io::ErrorKind),
