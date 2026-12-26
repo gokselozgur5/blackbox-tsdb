@@ -1,4 +1,6 @@
 use blackbox_segment::{
+    blocks::{encode_block, Sample, SeriesId},
+    directory::DirectoryEntry,
     footer::{SegmentError, SegmentView},
     scrub::{scrub, Region},
 };
@@ -115,5 +117,50 @@ fn leaves_a_two_byte_footer_checksum_error_undetermined() {
         end - 64..image.len(),
         SegmentError::DirectoryChecksumMismatch,
     );
+    assert_eq!(spans(&image), [expected]);
+}
+
+/// Seal one single-sample block per series, returning the image and directory start.
+fn sealed(blocks: u32) -> (Vec<u8>, usize) {
+    let sample = Sample {
+        t_ns: 0,
+        value: 0.0,
+    };
+    let mut image = b"BSEG\x01\0\0\0".to_vec();
+    image.extend([0; 16]);
+    image.extend(blocks.to_le_bytes());
+    image.extend(checksum(&image).to_le_bytes());
+    let mut directory = Vec::new();
+    for id in 0..blocks {
+        let block = encode_block(SeriesId(id), &[sample]).unwrap();
+        let entry = DirectoryEntry {
+            series_id: SeriesId(id),
+            sample_count: 1,
+            min_t_ns: 0,
+            max_t_ns: 0,
+            offset: image.len() as u32,
+            len: block.len() as u32,
+        };
+        directory.extend(entry.to_bytes());
+        image.extend(block);
+    }
+    let index = image.len();
+    image.extend(&directory);
+    image.extend((index as u64).to_le_bytes());
+    image.extend(checksum(&directory).to_le_bytes());
+    image.extend(b"GESB");
+    (image, index)
+}
+
+#[test]
+fn leaves_a_one_byte_directory_checksum_error_undetermined() {
+    let (mut image, index) = sealed(5945);
+    assert_eq!(found(&image), []);
+    let end = image.len() - 16;
+    assert_eq!(end - index, 190_240);
+    let before = checksum(&image[index..end]);
+    image[index + 8] ^= 0xdf;
+    assert_eq!(before ^ checksum(&image[index..end]), 0x4c00_0000);
+    let expected = (index..image.len(), SegmentError::DirectoryChecksumMismatch);
     assert_eq!(spans(&image), [expected]);
 }
