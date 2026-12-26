@@ -23,6 +23,8 @@ use std::{
 pub struct Engine {
     state: Mutex<Snapshot>,
     writer: Mutex<Vec<RetiredSegment>>,
+    /// Names of the files that [Self::recover] was given.
+    reserved: Vec<PathBuf>,
 }
 
 impl Engine {
@@ -35,6 +37,7 @@ impl Engine {
                 tombstones: Arc::default(),
             }),
             writer: Mutex::default(),
+            reserved: Vec::new(),
         }
     }
 
@@ -64,6 +67,7 @@ impl Engine {
                 tombstones: Arc::default(),
             }),
             writer: Mutex::default(),
+            reserved: Vec::new(),
         }
     }
 
@@ -72,7 +76,8 @@ impl Engine {
     /// decided from those files and the decision is written to the log.
     ///
     /// Supply every published file of the log: a seal whose file is left out is
-    /// recorded as never published. The files are not registered for retention.
+    /// recorded as never published. The files are not registered for retention,
+    /// but their names are refused as seal destinations.
     pub fn recover<B: AppendIo + ?Sized>(
         head: Head,
         sealed: Vec<(PathBuf, Vec<u8>)>,
@@ -93,7 +98,13 @@ impl Engine {
             let file = index.map(|i| (paths[i].as_path(), images[i].as_slice()));
             checkpoint::settle(wal, &mark, file).map_err(RestoreError::Checkpoint)?;
         }
-        Ok(Self::with_images(head, images))
+        let reserved = paths
+            .into_iter()
+            .map(|path| canonical_destination(&path).unwrap_or(path));
+        Ok(Self {
+            reserved: reserved.collect(),
+            ..Self::with_images(head, images)
+        })
     }
 
     /// Pin the current view so later writes cannot change it.
@@ -316,7 +327,8 @@ impl Engine {
         };
         let destination = path.as_deref().or(storage_path.as_deref());
         if destination.is_some_and(|path| {
-            pending.iter().any(|segment| segment.reserves(path))
+            self.reserved.iter().any(|reserved| reserved == path)
+                || pending.iter().any(|segment| segment.reserves(path))
                 || state.sealed.iter().any(|segment| {
                     segment.path.as_deref().or(segment.storage_path.as_deref()) == Some(path)
                 })
