@@ -171,11 +171,25 @@ fn assert_block_rejected(input: &str, bytes: &[u8], series: u32) {
 }
 
 #[test]
-fn a_lengthened_payload_is_rejected_with_a_fresh_block_checksum() {
-    let mut bytes = image();
-    let (start, len) = extents(&bytes)[0];
-    bytes[start + 12..][..4].copy_from_slice(&u32::MAX.to_le_bytes());
-    let crc = checksum(&bytes[start + 4..start + len]);
-    bytes[start..][..4].copy_from_slice(&crc.to_le_bytes());
-    assert_block_rejected("series 1 payload bit length = u32::MAX", &bytes, 1);
+fn nested_bit_lengths_are_rejected_with_a_fresh_block_checksum() {
+    let control = image();
+    for (series, (start, len)) in (1..).zip(extents(&control)) {
+        // Block payload bit length, then the timestamp stream bit length.
+        for field in [12, 16] {
+            let at = start + field;
+            let old = u32::from_le_bytes(control[at..][..4].try_into().unwrap());
+            let edges = [0, 1 << 31, u32::MAX - 31, u32::MAX];
+            for value in (0..=len as u32 * 8 + 16).chain(edges) {
+                if value == old {
+                    continue;
+                }
+                let mut bytes = control.clone();
+                bytes[at..][..4].copy_from_slice(&value.to_le_bytes());
+                let crc = checksum(&bytes[start + 4..start + len]);
+                bytes[start..][..4].copy_from_slice(&crc.to_le_bytes());
+                let input = format!("series {series} block byte {field} = {value}");
+                assert_block_rejected(&input, &bytes, series);
+            }
+        }
+    }
 }
