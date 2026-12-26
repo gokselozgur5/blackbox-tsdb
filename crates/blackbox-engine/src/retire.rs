@@ -64,8 +64,9 @@ pub(crate) fn same_destination(left: &Path, right: &Path) -> bool {
             && left
                 .file_name()
                 .zip(right.file_name())
-                .is_some_and(|(a, b)| {
-                    a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
+                .is_some_and(|(a, b)| match (a.to_str(), b.to_str()) {
+                    (Some(a), Some(b)) => a.to_lowercase() == b.to_lowercase(),
+                    _ => a.eq_ignore_ascii_case(b),
                 }))
 }
 
