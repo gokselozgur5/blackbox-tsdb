@@ -1,0 +1,40 @@
+//! CSV export of ordered replay rows.
+
+use blackbox_wal::{Sample, SeriesId};
+use std::io::{self, Write};
+
+/// A CSV export could not finish. The output may contain a partial CSV.
+#[derive(Debug)]
+pub enum CsvOutError<E> {
+    Io(io::Error),
+    Replay(E),
+    UnknownSeries { series: SeriesId },
+}
+
+/// Write replay rows in input order using the `channel,t_ns,value` header.
+///
+/// The channel lookup must return unique names that map back to the original
+/// series in the import schema. Timestamps use decimal nanoseconds.
+pub fn export_csv<'a, W, E>(
+    mut output: W,
+    rows: impl IntoIterator<Item = Result<(SeriesId, Sample), E>>,
+    mut channel_name: impl FnMut(SeriesId) -> Option<&'a str>,
+) -> Result<usize, CsvOutError<E>>
+where
+    W: Write,
+{
+    output
+        .write_all(b"channel,t_ns,value\n")
+        .map_err(CsvOutError::Io)?;
+    let mut count = 0;
+    for row in rows {
+        let (series, sample) = row.map_err(CsvOutError::Replay)?;
+        let channel = channel_name(series).ok_or(CsvOutError::UnknownSeries { series })?;
+        output
+            .write_all(channel.as_bytes())
+            .map_err(CsvOutError::Io)?;
+        writeln!(output, ",{},{}", sample.t_ns, sample.value).map_err(CsvOutError::Io)?;
+        count += 1;
+    }
+    Ok(count)
+}
