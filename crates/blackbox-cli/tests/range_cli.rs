@@ -14,7 +14,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Output},
     sync::{
-        atomic::{AtomicI64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering},
         Arc,
     },
 };
@@ -402,4 +402,46 @@ fn a_read_during_seals_keeps_every_acknowledged_sample() {
         assert_eq!(times, (1..=acknowledged).collect::<Vec<_>>());
     }
     writer.join().unwrap();
+}
+
+#[test]
+fn a_read_finishes_while_seals_continue() {
+    let fixture = Fixture::create();
+    write_wal(&fixture.0.join("ingest.wal"), &[]);
+    let sealed = Arc::new(AtomicI64::new(0));
+    let stop = Arc::new(AtomicBool::new(false));
+    let (dir, counter, stopped) = (fixture.0.clone(), Arc::clone(&sealed), Arc::clone(&stop));
+    let writer = std::thread::spawn(move || {
+        let engine = Engine::new(Head::new(2, 8));
+        let mut file = lock_wal(&dir);
+        let mut wal = WalAppender::open(&mut file).unwrap();
+        for t in 1..=3000 {
+            if stopped.load(Ordering::SeqCst) {
+                break;
+            }
+            engine
+                .append(&mut wal, SeriesId(1), sample(t, 1.0))
+                .unwrap();
+            let image = segment_image(&[(SeriesId(1), sample(t, 1.0))]);
+            let path = dir.join(format!("g{t}.seg"));
+            engine
+                .seal_file_checkpointed(&mut wal, &path, image)
+                .unwrap();
+            counter.store(t, Ordering::SeqCst);
+        }
+    });
+    while sealed.load(Ordering::SeqCst) < 2000 && !writer.is_finished() {
+        std::thread::yield_now();
+    }
+    let output = run_range(&fixture.0, "0", "3000", &["1"]);
+    let writer_was_finished = writer.is_finished();
+    stop.store(true, Ordering::SeqCst);
+    writer.join().unwrap();
+    assert!(!writer_was_finished, "the read waited for the writer");
+    // A read that finds a seal open is refused.
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success() || stderr.contains("unresolved seal"),
+        "{stderr}"
+    );
 }
