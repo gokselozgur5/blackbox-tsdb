@@ -62,3 +62,39 @@ fn restore_rejects_an_identical_copy_of_the_block() {
     );
     assert_eq!(other.position(), 2);
 }
+
+#[test]
+fn restore_accepts_a_checkpoint_from_another_empty_slice() {
+    let block = [0u8; 4];
+    let checkpoint = SliceBitReader::new(&block[1..1], 0).unwrap().checkpoint();
+    let mut reader = SliceBitReader::new(&block[3..3], 0).unwrap();
+
+    assert_eq!(reader.restore(&checkpoint), Ok(()));
+    assert_eq!(reader.position(), 0);
+}
+
+#[test]
+fn restore_rejects_an_empty_checkpoint_on_a_non_empty_block() {
+    let block = [0u8; 4];
+    let checkpoint = SliceBitReader::new(&block[..0], 0).unwrap().checkpoint();
+    let mut reader = SliceBitReader::new(&block, 32).unwrap();
+    reader.read_bits(2).unwrap();
+
+    assert_eq!(
+        reader.restore(&checkpoint),
+        Err(CheckpointError::ForeignBlock)
+    );
+    assert_eq!(reader.position(), 2);
+}
+
+#[test]
+fn restore_rejects_a_non_empty_checkpoint_on_an_empty_slice() {
+    let block = [0u8; 4];
+    let checkpoint = SliceBitReader::new(&block, 32).unwrap().checkpoint();
+    let mut reader = SliceBitReader::new(&block[..0], 0).unwrap();
+
+    assert_eq!(
+        reader.restore(&checkpoint),
+        Err(CheckpointError::ForeignBlock)
+    );
+}
