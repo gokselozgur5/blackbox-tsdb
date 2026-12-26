@@ -194,13 +194,13 @@ fn list_once(dir: &Path) -> Result<Vec<(PathBuf, Identity)>, RangeError> {
     }
 }
 
-/// Returns true if every entry of `first` is in `second`, which is sorted by path,
-/// with an equal identity. Names that are only in `second` are allowed.
+/// Returns true if every entry of `first` is in `second` with an equal identity.
+/// Both are sorted by path. Names that are only in `second` are allowed.
 fn holds_all(first: &[(PathBuf, Identity)], second: &[(PathBuf, Identity)]) -> bool {
-    first.iter().all(|(path, identity)| {
-        let found = second.binary_search_by(|(name, _)| name.cmp(path));
-        found.is_ok_and(|index| second[index].1 == *identity)
-    })
+    let mut rest = second.iter();
+    first
+        .iter()
+        .all(|entry| rest.find(|(name, _)| *name >= entry.0) == Some(entry))
 }
 
 /// Reads every segment of `dir`, sorted by path.
