@@ -1,8 +1,9 @@
 //! Records a few samples and seals them into a file in a scratch directory.
 
+use blackbox_engine::{engine::Engine, head::Head};
 use blackbox_segment::{blocks, directory::DirectoryEntry};
-use blackbox_wal::{crc32c, Sample, SeriesId};
-use std::{error::Error, fs, path::PathBuf, time::SystemTime};
+use blackbox_wal::{crc32c, LockedWal, Sample, SeriesId, WalAppender, WalHeader};
+use std::{error::Error, fs, path::Path, path::PathBuf, time::SystemTime};
 
 type Outcome<T> = Result<T, Box<dyn Error>>;
 const SERIES: SeriesId = SeriesId(1);
@@ -61,7 +62,28 @@ fn image(samples: &[Sample]) -> Outcome<Vec<u8>> {
     Ok(bytes)
 }
 
-fn main() -> Outcome<()> {
-    Scratch::new()?;
+fn empty_log() -> [u8; 16] {
+    let (flags, created_ns) = (0, 0);
+    WalHeader { flags, created_ns }.encode()
+}
+
+/// Appends through the log, then seals everything acknowledged into one file.
+pub fn record(dir: &Path) -> Outcome<()> {
+    let log = dir.join("head.wal");
+    fs::write(&log, empty_log())?;
+    let file = fs::OpenOptions::new().read(true).write(true).open(log)?;
+    let mut file = LockedWal::lock(file)?;
+    let mut wal = WalAppender::open(&mut file).map_err(|e| format!("{e:?}"))?;
+    let engine = Engine::new(Head::new(1, 3));
+    for (t_ns, value) in [(1, -0.0), (2, 1.0), (2, 4.0)] {
+        engine.append(&mut wal, SERIES, Sample { t_ns, value })?;
+    }
+    let acknowledged = engine.snapshot()?.scan(SERIES, i64::MIN, i64::MAX)?;
+    engine.seal_file(&dir.join("series.seg"), image(&acknowledged)?)?;
     Ok(())
+}
+
+fn main() -> Outcome<()> {
+    let original = Scratch::new()?;
+    record(&original.0)
 }
