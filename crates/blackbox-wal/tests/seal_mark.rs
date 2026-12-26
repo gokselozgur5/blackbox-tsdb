@@ -1,6 +1,6 @@
 use blackbox_wal::{
-    decode_record, encode_sample, scan_recovery, AppendIo, RecoveryAction, RepairIo, Sample,
-    SealMark, SeriesId, StorageError, WalAppender, WalFrame, WalHeader, WalRecord,
+    decode_record, encode_sample, scan_recovery, AppendError, AppendIo, RecoveryAction, RepairIo,
+    Sample, SealMark, SeriesId, StorageError, WalAppender, WalFrame, WalHeader, WalRecord,
 };
 use std::io;
 
@@ -132,12 +132,26 @@ impl AppendIo for Memory {
 }
 
 #[test]
-fn a_session_appends_marks_between_samples() {
+fn a_session_keeps_the_sample_order_across_marks() {
     let mut log = Memory(log_with_one_sample());
     let mark = begin(b"a.seg").unwrap();
     let mut wal = WalAppender::open(&mut log).unwrap();
     wal.append_mark(&mark).unwrap();
     wal.append_mark(&mark.committed()).unwrap();
     assert_eq!(wal.written_end(), log.0.len());
-    assert!(WalAppender::open(&mut log).is_ok());
+    let mut wal = WalAppender::open(&mut log).unwrap();
+    let sample = Sample {
+        t_ns: 99,
+        value: 1.0,
+    };
+    let early = || StorageError::OutOfOrderTimestamp {
+        series: SeriesId(1),
+        prev_ns: 100,
+        got_ns: 99,
+    };
+    let refused = Err(AppendError::Storage(early()));
+    assert_eq!(wal.append(SeriesId(1), sample), refused);
+    log.0.extend(encode_sample(SeriesId(1), sample, 0).unwrap());
+    let reopened = WalAppender::open(&mut log).err();
+    assert_eq!(reopened, Some(AppendError::Storage(early())));
 }
