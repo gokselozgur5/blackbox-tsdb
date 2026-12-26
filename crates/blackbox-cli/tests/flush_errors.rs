@@ -1,10 +1,12 @@
+use std::fs;
 use std::io::{self, BufWriter, Write};
+use std::path::PathBuf;
 
 use blackbox_cli::{
-    inspect_segment, inspect_segment_json, inspect_wal, inspect_wal_json, InspectError,
-    SegmentInspectError,
+    inspect_segment, inspect_segment_json, inspect_wal, inspect_wal_json, stream_range,
+    InspectError, RangeError, SegmentInspectError,
 };
-use blackbox_wal::WalHeader;
+use blackbox_wal::{encode_sample, Sample, SeriesId, WalHeader};
 
 struct FailWrite;
 
@@ -71,4 +73,42 @@ fn segment_reports_flush_failures() {
     use SegmentInspectError::{InvalidSegment, Output};
     check_report!(inspect_segment, segment, Output(_), InvalidSegment(_));
     check_report!(inspect_segment_json, segment, Output(_), InvalidSegment(_));
+}
+
+/// Create a recording whose head log holds one sample.
+fn recording(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("blackbox-flush-{name}-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let header = WalHeader {
+        flags: 0,
+        created_ns: 0,
+    };
+    let mut bytes = header.encode().to_vec();
+    let sample = Sample {
+        t_ns: 10,
+        value: 1.0,
+    };
+    bytes.extend(encode_sample(SeriesId(1), sample, bytes.len() as u64).unwrap());
+    fs::write(dir.join("ingest.wal"), bytes).unwrap();
+    dir
+}
+
+#[test]
+fn range_reports_flush_failures() {
+    let dir = recording("range");
+    let series = [SeriesId(1)];
+    let result = stream_range(&dir, 0, 20, &series, unflushable());
+    assert!(matches!(result, Err(RangeError::Output(_))), "{result:?}");
+    let mut plain = Vec::new();
+    stream_range(&dir, 0, 20, &series, &mut plain).unwrap();
+    let mut output = BufWriter::new(Vec::new());
+    stream_range(&dir, 0, 20, &series, &mut output).unwrap();
+    assert!(output.buffer().is_empty());
+    assert_eq!(output.get_ref(), &plain);
+    let result = stream_range(&dir, 20, 0, &series, unflushable());
+    assert!(
+        matches!(result, Err(RangeError::ReversedBounds { .. })),
+        "{result:?}"
+    );
+    fs::remove_dir_all(dir).unwrap();
 }
