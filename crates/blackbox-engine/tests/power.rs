@@ -1,6 +1,10 @@
 //! Power-loss schedules checked against the appends the engine acknowledged.
 
-use blackbox_wal::{decode_sample, plan_repair, AppendIo, RepairIo, WalHeader, WAL_HEADER_LEN};
+use blackbox_engine::{engine::Engine, head::Head};
+use blackbox_wal::{
+    decode_sample, plan_repair, AppendIo, RepairIo, Sample, SeriesId, WalAppender, WalHeader,
+    WAL_HEADER_LEN,
+};
 use std::io;
 
 // Series, timestamp and value bits.
@@ -53,6 +57,13 @@ impl AppendIo for Disk {
     }
 }
 
+fn append<B: AppendIo>(engine: &Engine, wal: &mut WalAppender<'_, B>, entry: Entry) -> bool {
+    let (series, t_ns, bits) = entry;
+    let value = f64::from_bits(bits);
+    let sample = Sample { t_ns, value };
+    engine.append(wal, SeriesId(series), sample).is_ok()
+}
+
 // Repairs the WAL and decodes every record left in it.
 fn recover(disk: &mut Disk) -> Option<Vec<Entry>> {
     let bytes = plan_repair(disk).ok()?.apply().ok()?;
@@ -64,6 +75,31 @@ fn recover(disk: &mut Disk) -> Option<Vec<Entry>> {
         offset += consumed;
     }
     Some(entries)
+}
+
+// A live snapshot must show exactly the acknowledged samples.
+fn visible(engine: &Engine, oracle: &[Entry]) -> bool {
+    let snapshot = engine.snapshot().expect("engine lock");
+    (1..=3).all(|series| {
+        let scanned = snapshot.scan(SeriesId(series), i64::MIN, i64::MAX);
+        let scanned = scanned.expect("scan the head").into_iter();
+        let expected = oracle.iter().filter(|entry| entry.0 == series);
+        scanned
+            .map(|sample| (series, sample.t_ns, sample.value.to_bits()))
+            .eq(expected.copied())
+    })
+}
+
+#[test]
+fn an_acknowledged_sample_is_visible_and_recovered() {
+    let a = (1, 10, 1.0f64.to_bits());
+    let engine = Engine::new(Head::default());
+    let mut disk = Disk::new();
+    let mut wal = WalAppender::open(&mut disk).unwrap();
+    assert!(append(&engine, &mut wal, a));
+    assert!(visible(&engine, &[a]));
+    disk.power_loss(0);
+    assert_eq!(recover(&mut disk), Some(vec![a]));
 }
 
 #[test]
