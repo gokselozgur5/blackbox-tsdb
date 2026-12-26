@@ -32,6 +32,12 @@ pub struct Finding {
 /// damaged byte. It names the footer or the directory only when that model
 /// allows exactly one of them, and is otherwise [`Region::Undetermined`], with
 /// a span from the directory start to the end of the image.
+///
+/// Outside that model a [`Region::Footer`] finding does not rule out directory
+/// damage. Two or more damaged directory bytes can give a difference that looks
+/// like one damaged footer checksum byte and that no single directory byte
+/// gives, and the checksum alone cannot separate the two. The image is still
+/// reported as damaged, and no block is read.
 pub fn scrub(image: &[u8]) -> Vec<Finding> {
     let mut findings = Vec::new();
     let header = SegmentHeader::parse(image).map_err(|error| {
