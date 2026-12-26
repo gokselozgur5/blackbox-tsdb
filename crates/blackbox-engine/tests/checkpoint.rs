@@ -101,13 +101,18 @@ fn a_checkpointed_seal_publishes_the_image_once() {
 }
 
 /// Appends one sample at each time, then seals them all into `g1.seg`.
-fn seal_into(store: &Store, log: &mut impl AppendIo, times: &[i64]) -> Result<(), EngineError> {
+fn seal_into(
+    store: &Store,
+    log: &mut impl AppendIo,
+    times: &[i64],
+) -> (Engine, Result<(), EngineError>) {
     let engine = Engine::new(Head::new(2, 8));
     let mut wal = WalAppender::open(log).unwrap();
     for &t_ns in times {
         engine.append(&mut wal, ONE, sample(t_ns)).unwrap();
     }
-    engine.seal_file_checkpointed(&mut wal, &store.file("g1.seg"), image(times))
+    let result = engine.seal_file_checkpointed(&mut wal, &store.file("g1.seg"), image(times));
+    (engine, result)
 }
 
 fn scan(engine: &Engine) -> Vec<i64> {
@@ -120,7 +125,7 @@ fn scan(engine: &Engine) -> Vec<i64> {
 fn reopen_reads_committed_records_from_the_segment_only() {
     for (name, times) in [("frontier", &[100][..]), ("older", &[100, 101])] {
         let store = Store::new(name);
-        seal_into(&store, &mut store.wal(), times).unwrap();
+        seal_into(&store, &mut store.wal(), times).1.unwrap();
         let log = fs::read(store.file("log.wal")).unwrap();
         let engine = Engine::reopen(Head::new(2, 8), vec![image(times)], &log).unwrap();
         assert_eq!(scan(&engine), times);
@@ -132,7 +137,7 @@ fn interrupted_seal(store: &Store, times: &[i64], failing_call: usize) {
     let mut log = RecordingIo::new(store.wal());
     let kind = io::ErrorKind::Other;
     log.inject(failing_call, InjectedFault::Fail { kind });
-    let result = seal_into(store, &mut log, times);
+    let (_, result) = seal_into(store, &mut log, times);
     assert!(matches!(result, Err(EngineError::Checkpoint(_))));
 }
 
@@ -208,7 +213,7 @@ fn a_seal_without_its_file_is_aborted() {
 #[test]
 fn an_equal_sample_logged_after_a_commit_is_kept() {
     let store = Store::new("equal");
-    seal_into(&store, &mut store.wal(), &[100]).unwrap();
+    seal_into(&store, &mut store.wal(), &[100]).1.unwrap();
     let engine = recover(&store, &["g1.seg"]).unwrap();
     let mut file = store.wal();
     let mut wal = WalAppender::open(&mut file).unwrap();
@@ -216,4 +221,29 @@ fn an_equal_sample_logged_after_a_commit_is_kept() {
     drop(file);
     assert_eq!(records(&store), ["100", "Begin", "Committed", "100"]);
     assert_eq!(scan(&recover(&store, &["g1.seg"]).unwrap()), [100, 100]);
+}
+
+// The write and the sync of the begin mark, then of the committed mark.
+#[test]
+fn a_failed_mark_leaves_the_head_and_a_retry_succeeds() {
+    for (call, published) in [(3, false), (4, false), (5, true), (6, true)] {
+        let store = Store::new(&format!("mark-{call}"));
+        let mut log = RecordingIo::new(store.wal());
+        let kind = io::ErrorKind::Other;
+        log.inject(call, InjectedFault::Fail { kind });
+        let (engine, result) = seal_into(&store, &mut log, &[100]);
+        assert!(matches!(result, Err(EngineError::Checkpoint(_))), "{call}");
+        assert_eq!(store.file("g1.seg").exists(), published, "{call}");
+        assert!(!store.file("g1.seg.tmp").exists(), "{call}");
+        assert_eq!(scan(&engine), [100], "{call}");
+        drop(log);
+        let mut file = store.wal();
+        let mut wal = WalAppender::open(&mut file).unwrap();
+        engine
+            .seal_file_checkpointed(&mut wal, &store.file("g1.seg"), image(&[100]))
+            .unwrap();
+        assert_eq!(scan(&engine), [100], "{call}");
+        drop(file);
+        assert_eq!(scan(&recover(&store, &["g1.seg"]).unwrap()), [100]);
+    }
 }
