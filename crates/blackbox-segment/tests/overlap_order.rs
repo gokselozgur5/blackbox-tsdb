@@ -122,3 +122,22 @@ fn a_long_chain_of_overlaps_does_not_grow_the_heap() {
         assert_eq!(peak(64, reverse), peak(4, reverse));
     }
 }
+
+#[test]
+fn a_nested_block_does_not_make_the_reverse_heap_grow() {
+    let peak = |count: i64| {
+        // Only the first two blocks overlap.
+        let mut times = vec![[0, 9], [3, 5]];
+        times.extend((1..count).map(|i| [i * 10, i * 10 + 5]));
+        let blocks: Vec<&[i64]> = times.iter().map(|block| &block[..]).collect();
+        let bytes = image(&blocks);
+        let view = IndexedSegmentView::open(&bytes).unwrap();
+        let heap = allocation_counter::measure(|| {
+            let scan = view.scan_series_reverse(SERIES, i64::MIN, i64::MAX);
+            let found = scan.unwrap().map(Result::unwrap).count();
+            assert_eq!(found, blocks.len() * 2);
+        });
+        heap.bytes_max
+    };
+    assert_eq!(peak(1024), peak(4));
+}
