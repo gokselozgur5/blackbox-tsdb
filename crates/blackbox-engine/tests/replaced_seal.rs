@@ -394,6 +394,8 @@ fn recover_refuses_generations_of_two_logs_with_the_same_file_name() {
     assert_eq!(reopen(&store, 2), Err(RestoreError::Checkpoint(refused)));
     let read = recover(&store, &["a/g1.seg", "b/g1.seg"]);
     assert_eq!(read, replaced(&store, "b/g1.seg"));
+    // Leaving out the file of the earlier log loses its sample.
+    assert_eq!(recover(&store, &["b/g1.seg"]), Ok(vec![100]));
     fs::rename(store.file("a/g1.seg"), store.file("a/old.seg")).unwrap();
     let read = recover(&store, &["a/old.seg", "b/g1.seg"]);
     assert_eq!(read, Ok(vec![100, 100]));
