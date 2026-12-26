@@ -1,5 +1,7 @@
-use blackbox_cli::{IngestSample, IngestStore};
-use blackbox_wal::{AppendIo, RepairIo, SealMark, SeriesId, WalAppender, WalFrame, WalHeader};
+use blackbox_cli::{stream_range, IngestSample, IngestStore};
+use blackbox_wal::{
+    AppendIo, RepairIo, Sample, SealMark, SeriesId, WalAppender, WalFrame, WalHeader,
+};
 use std::{fs, io};
 
 struct Memory(Vec<u8>);
@@ -100,4 +102,43 @@ fn repairs_a_torn_tail_without_seal_marks() {
     let (opened, after) = open_log("torn", &log);
     assert_eq!(opened.unwrap().len(), 1);
     assert_eq!(after, one_sample_log());
+}
+
+#[test]
+fn an_empty_log_opens_as_a_new_store() {
+    let dir = std::env::temp_dir().join(format!("blackbox-marks-empty-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("ingest.wal");
+    fs::write(&path, []).unwrap();
+    let mut out = Vec::new();
+    stream_range(&dir, 0, 9, &[], &mut out).unwrap();
+    assert!(out.is_empty());
+    let mut store = IngestStore::open(&dir).unwrap();
+    assert_eq!(fs::read(&path).unwrap().len(), 16);
+    let sample = Sample {
+        t_ns: 5,
+        value: 1.5,
+    };
+    let series = SeriesId(1);
+    store.append(IngestSample { series, sample }).unwrap();
+    drop(store);
+    stream_range(&dir, 0, 9, &[series], &mut out).unwrap();
+    assert!(!out.is_empty());
+    let written = fs::read(&path).unwrap();
+    // A second open keeps the records and adds no header.
+    let reopened = IngestStore::open(&dir).unwrap();
+    assert_eq!(reopened.accepted_seq(), 1);
+    drop(reopened);
+    assert_eq!(fs::read(&path).unwrap(), written);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_cut_header_is_still_an_error() {
+    for len in [1, 15] {
+        let cut = one_sample_log()[..len].to_vec();
+        let (opened, after) = open_log(&format!("cut-{len}"), &cut);
+        assert!(opened.is_err(), "{len} bytes");
+        assert_eq!(after, cut);
+    }
 }
