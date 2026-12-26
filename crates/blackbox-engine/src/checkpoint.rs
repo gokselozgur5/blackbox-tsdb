@@ -60,6 +60,7 @@ impl Log {
     /// Decides an open seal from the supplied files. It happened if the file it
     /// names holds its image, whose samples are then dropped, and did not happen
     /// if no file has that name. Returns the mark and the index of the file.
+    /// Files of committed seals are not taken for the open seal.
     /// For a seal that a later begin mark followed, refuses more files of its
     /// name and image than the log committed, plus one when such a seal is open.
     pub(crate) fn decide(
@@ -82,10 +83,17 @@ impl Log {
         };
         let name = Some(OsStr::new(mark.name()));
         let mut named = (0..paths.len()).filter(|&i| paths[i].file_name() == name);
-        let index = named.clone().find(|&i| mark.names_image(&images[i]));
+        // As many files with this name and image belong to committed seals.
+        let seals = self.committed.iter().filter(|seal| **seal == mark).count();
+        let holds = |&i: &usize| mark.names_image(&images[i]);
+        let index = named.clone().filter(holds).nth(seals);
+        let committed = |i: usize| {
+            let mut seals = self.committed.iter();
+            seals.any(|seal| seal.name() == mark.name() && seal.names_image(&images[i]))
+        };
         if index.is_some() {
             self.unsealed.drain(..cut);
-        } else if let Some(other) = named.next() {
+        } else if let Some(other) = named.find(|&i| !committed(i)) {
             return Err(CheckpointError::ImageMismatch(paths[other].clone()));
         }
         Ok(Some((mark, index)))
