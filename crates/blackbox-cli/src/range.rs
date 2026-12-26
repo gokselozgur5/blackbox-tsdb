@@ -12,12 +12,24 @@ use blackbox_wal::{decode_sample, Sample, SeriesId, StorageError, WalHeader, WAL
 /// A range stream could not be read or written.
 #[derive(Debug)]
 pub enum RangeError {
-    ReversedBounds { start_ns: i64, end_ns: i64 },
+    ReversedBounds {
+        start_ns: i64,
+        end_ns: i64,
+    },
     Io(io::Error),
     InvalidWal(StorageError),
     InvalidSegment(SegmentError),
     Range(PruneError),
     Output(io::Error),
+    /// The seal of `name`, begun at `offset`, is unresolved; only recovery can decide it.
+    OpenSeal {
+        name: String,
+        offset: u64,
+    },
+    /// The mark at `offset` does not close an open seal of the same image.
+    UnmatchedMark {
+        offset: u64,
+    },
 }
 
 impl RangeError {
@@ -37,6 +49,12 @@ impl std::fmt::Display for RangeError {
             Self::InvalidWal(error) => write!(f, "{error:?}"),
             Self::InvalidSegment(error) => std::fmt::Display::fmt(error, f),
             Self::Range(error) => std::fmt::Display::fmt(error, f),
+            Self::OpenSeal { name, offset } => {
+                write!(f, "unresolved seal of {name} at offset {offset}")
+            }
+            Self::UnmatchedMark { offset } => {
+                write!(f, "seal mark at offset {offset} closes no open seal")
+            }
         }
     }
 }
