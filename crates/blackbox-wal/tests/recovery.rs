@@ -1,4 +1,4 @@
-use blackbox_wal::{scan_recovery, RecoveryAction, RecoveryScan, StorageError};
+use blackbox_wal::{scan_recovery, RecoveryAction, RecoveryScan, SeriesId, StorageError, WalFrame};
 
 const HEADER: [u8; 16] = [0x42, 0x57, 0x41, 0x4c, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 const A: [u8; 26] = [
@@ -130,4 +130,26 @@ fn refuses_repair_when_overlapping_candidates_exhaust_the_search_budget() {
             len: 18 + usize::from(u16::MAX),
         })
     );
+}
+
+fn zero_filled_frame() -> Vec<u8> {
+    let frame = WalFrame {
+        series: SeriesId(7),
+        t_ns: 44,
+        payload: &[0; u16::MAX as usize],
+    };
+    frame.encode(42).unwrap()
+}
+
+#[test]
+fn truncates_a_large_zero_filled_torn_final_frame() {
+    let frame = zero_filled_frame();
+    for retained in [2048, 4096, frame.len() - 1] {
+        let bytes = [HEADER.as_slice(), &A, &frame[..retained]].concat();
+        let expected = RecoveryScan {
+            valid_prefix: 42,
+            action: RecoveryAction::TruncateIncompleteFrame,
+        };
+        assert_eq!(scan_recovery(&bytes), Ok(expected), "retained {retained}");
+    }
 }
