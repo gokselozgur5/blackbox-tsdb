@@ -193,6 +193,17 @@ fn replays(plan: &Plan, calls: &CallSequence, oracle: &[Entry]) -> bool {
     io.index() == calls.len() && acknowledged == oracle
 }
 
+// Each recovered series must accept an append at its last timestamp.
+fn resumes(engine: &Engine, disk: &mut Disk, kept: &[Entry]) -> bool {
+    let Ok(mut wal) = WalAppender::open(disk) else {
+        return false;
+    };
+    (1..=3).all(|series| {
+        let last = kept.iter().rev().find(|entry| entry.0 == series);
+        last.is_none_or(|&entry| append(engine, &mut wal, entry))
+    })
+}
+
 // Crashes and restarts once. Returns whether the interrupted sample survived.
 fn check(seed: u64, plan: &Plan) -> bool {
     let mut io = RecordingIo::new(Disk::new());
@@ -210,9 +221,10 @@ fn check(seed: u64, plan: &Plan) -> bool {
     let kept = if present { &with_interrupted } else { &oracle };
     let restarted = reopen(&disk);
     let rebuilt = restarted.as_ref().is_some_and(|e| visible(e, kept));
+    let resumed = restarted.is_some_and(|e| resumes(&e, &mut disk, kept));
     assert!(
-        live && replayed && rebuilt && recovered.as_ref() == Some(kept),
-        "seed {seed:#x}\n{plan:?}\nacknowledged {oracle:?}\nrecovered {recovered:?}\nrebuilt {rebuilt}\n{calls:#?}"
+        live && replayed && rebuilt && resumed && recovered.as_ref() == Some(kept),
+        "seed {seed:#x}\n{plan:?}\nacknowledged {oracle:?}\nrecovered {recovered:?}\nrebuilt {rebuilt}\nresumed {resumed}\n{calls:#?}"
     );
     present
 }
