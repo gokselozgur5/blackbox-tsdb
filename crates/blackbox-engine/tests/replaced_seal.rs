@@ -1,8 +1,14 @@
 //! A segment whose seal was retried under another name.
 
+use blackbox_engine::{
+    engine::{Engine, EngineError},
+    head::{Head, RestoreError},
+};
 use blackbox_segment::{blocks, directory::DirectoryEntry, footer::SegmentView};
-use blackbox_wal::{crc32c, WalHeader};
-use std::{fs, path::PathBuf};
+use blackbox_wal::{
+    crc32c, InjectedFault, LockedWal, RecordingIo, Sample, SeriesId, WalAppender, WalHeader,
+};
+use std::{fs, io, path::PathBuf};
 
 /// A segment image holding one sample of series 1 at time 100.
 fn image() -> Vec<u8> {
@@ -47,6 +53,12 @@ impl Store {
     fn file(&self, name: &str) -> PathBuf {
         self.0.join(name)
     }
+
+    fn wal(&self) -> LockedWal {
+        let mut options = fs::OpenOptions::new();
+        let file = options.read(true).write(true).open(self.file("log.wal"));
+        LockedWal::lock(file.unwrap()).unwrap()
+    }
 }
 
 impl Drop for Store {
@@ -58,4 +70,51 @@ impl Drop for Store {
 #[test]
 fn the_built_image_is_a_readable_segment() {
     assert!(SegmentView::open(&image()).is_ok());
+}
+
+const ONE: SeriesId = SeriesId(1);
+
+/// Appends a sample and seals it into `g1.seg`, failing the committed mark.
+fn interrupted(store: &Store) -> Engine {
+    let engine = Engine::new(Head::new(2, 8));
+    let mut log = RecordingIo::new(store.wal());
+    // The opening read, the sample and the begin mark come first.
+    let kind = io::ErrorKind::Other;
+    log.inject(5, InjectedFault::Fail { kind });
+    let mut wal = WalAppender::open(&mut log).unwrap();
+    let sample = Sample {
+        t_ns: 100,
+        value: 1.0,
+    };
+    engine.append(&mut wal, ONE, sample).unwrap();
+    let result = engine.seal_file_checkpointed(&mut wal, &store.file("g1.seg"), image());
+    assert!(matches!(result, Err(EngineError::Checkpoint(_))));
+    engine
+}
+
+fn retry(store: &Store, engine: &Engine, name: &str) {
+    let mut file = store.wal();
+    let mut wal = WalAppender::open(&mut file).unwrap();
+    engine
+        .seal_file_checkpointed(&mut wal, &store.file(name), image())
+        .unwrap();
+}
+
+/// Recovers with the named files and returns the times that are read.
+fn recover(store: &Store, names: &[&str]) -> Result<Vec<i64>, RestoreError> {
+    let sealed = names
+        .iter()
+        .map(|name| (store.file(name), fs::read(store.file(name)).unwrap()));
+    let engine = Engine::recover(Head::new(2, 8), sealed.collect(), &mut store.wal())?;
+    let view = engine.snapshot().unwrap();
+    let samples = view.scan(ONE, i64::MIN, i64::MAX).unwrap();
+    Ok(samples.iter().map(|sample| sample.t_ns).collect())
+}
+
+#[test]
+fn a_retry_under_the_same_name_reads_the_sample_once() {
+    let store = Store::new("same-name");
+    let engine = interrupted(&store);
+    retry(&store, &engine, "g1.seg");
+    assert_eq!(recover(&store, &["g1.seg"]), Ok(vec![100]));
 }
