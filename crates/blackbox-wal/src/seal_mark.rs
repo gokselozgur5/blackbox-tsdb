@@ -1,4 +1,4 @@
-use crate::{SeriesId, StorageError, WalFrame};
+use crate::{crc32c, SeriesId, StorageError, WalFrame};
 
 const MAGIC: [u8; 4] = *b"SEAL";
 // Keeps a mark frame within 256 bytes, where tail repair checks every offset.
@@ -31,6 +31,38 @@ impl SealMark {
             image_crc,
             name: name.to_owned(),
         })
+    }
+
+    /// Returns the mark recording that this publication became durable.
+    pub fn committed(&self) -> Self {
+        self.resolved(MarkKind::Committed)
+    }
+
+    /// Returns the mark recording that this publication never happened.
+    pub fn aborted(&self) -> Self {
+        self.resolved(MarkKind::Aborted)
+    }
+
+    fn resolved(&self, kind: MarkKind) -> Self {
+        Self {
+            kind,
+            name: String::new(),
+            ..*self
+        }
+    }
+
+    pub fn kind(&self) -> MarkKind {
+        self.kind
+    }
+
+    /// Returns true when `image` has the recorded length and checksum.
+    pub fn names_image(&self, image: &[u8]) -> bool {
+        self.image_len == image.len() as u64 && self.image_crc == crc32c(image)
+    }
+
+    /// Returns the destination file name, empty unless this is a `Begin` mark.
+    pub fn name(&self) -> &str {
+        &self.name
     }
 
     /// Encodes the mark as one WAL frame at the given absolute offset.
