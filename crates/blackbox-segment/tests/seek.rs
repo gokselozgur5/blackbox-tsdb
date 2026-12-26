@@ -1,0 +1,50 @@
+use blackbox_segment::{blocks::*, directory::DirectoryEntry, views::IndexedSegmentView};
+
+fn crc(bytes: &[u8]) -> u32 {
+    !bytes.iter().fold(u32::MAX, |crc, &byte| {
+        (0..8).fold(crc ^ u32::from(byte), |crc, _| {
+            (crc >> 1) ^ (0x82f6_3b78 & 0u32.wrapping_sub(crc & 1))
+        })
+    })
+}
+
+fn image(blocks: &[&[i64]]) -> Vec<u8> {
+    let times = || blocks.iter().copied().flatten().copied();
+    let mut bytes = b"BSEG\x01\0\0\0".to_vec();
+    bytes.extend(times().min().unwrap().to_le_bytes());
+    bytes.extend(times().max().unwrap().to_le_bytes());
+    bytes.extend((blocks.len() as u32).to_le_bytes());
+    bytes.extend(crc(&bytes).to_le_bytes());
+    let mut index = Vec::new();
+    for block in blocks {
+        let value = |&t_ns| Sample {
+            t_ns,
+            value: t_ns as f64,
+        };
+        let samples: Vec<_> = block.iter().map(value).collect();
+        let encoded = encode_block(SeriesId(7), &samples).unwrap();
+        let entry = DirectoryEntry {
+            series_id: SeriesId(7),
+            sample_count: samples.len() as u32,
+            min_t_ns: block[0],
+            max_t_ns: block[block.len() - 1],
+            offset: bytes.len() as u32,
+            len: encoded.len() as u32,
+        };
+        index.extend(entry.to_bytes());
+        bytes.extend(encoded);
+    }
+    let offset = bytes.len() as u64;
+    bytes.extend(&index);
+    bytes.extend(offset.to_le_bytes());
+    bytes.extend(crc(&index).to_le_bytes());
+    bytes.extend(b"GESB");
+    bytes
+}
+
+#[test]
+fn a_target_past_the_last_sample_returns_none() {
+    let bytes = image(&[&[100, 200]]);
+    let view = IndexedSegmentView::open(&bytes).unwrap();
+    assert_eq!(view.seek_series(SeriesId(7), 201).unwrap(), None);
+}
