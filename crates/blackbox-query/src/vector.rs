@@ -1,4 +1,15 @@
 //! Whole-column reduction in fixed-width lanes the compiler can vectorise.
+//!
+//! Count, minimum and maximum equal those of a scalar pass in column order,
+//! except that the sign of a zero extremum is unspecified. A NaN value makes
+//! both extrema NaN.
+//!
+//! # Sum tolerance
+//!
+//! Lanes add the values in a different order than a scalar pass, so inexact
+//! sums may round differently. For `n < 2^32` finite values `x_i`, where no
+//! intermediate sum overflows, `|lanes - scalar| <= 2 * n * u * sum(|x_i|)`
+//! with `u = f64::EPSILON / 2`. Outside those conditions no bound is given.
 
 /// Number of values reduced side by side.
 pub const LANES: usize = 4;

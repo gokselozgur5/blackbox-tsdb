@@ -1,3 +1,4 @@
+use blackbox_query::aggregate::aggregate;
 use blackbox_query::vector::{reduce, ColumnSummary};
 
 #[test]
@@ -21,5 +22,22 @@ fn a_nan_makes_both_extrema_nan() {
         assert!(summary.min.is_some_and(f64::is_nan), "{position}");
         assert!(summary.max.is_some_and(f64::is_nan), "{position}");
         assert!(summary.sum.is_nan(), "{position}");
+    }
+}
+
+#[test]
+fn mixed_lengths_match_the_scalar_path() {
+    let column = [1e16, 0.1, -1e16, 0.2, -7.5, 0.3, 1e-9, 42.0, -0.4];
+    for len in [0, 1, 3, 4, 5, 8, 9] {
+        let values = &column[..len];
+        let summary = reduce(values);
+        let rows = aggregate(&vec![0; len], values, 1).expect("one window");
+        assert_eq!(summary.count, len as u64);
+        assert_eq!(summary.min, rows.first().map(|row| row.min), "{len}");
+        assert_eq!(summary.max, rows.first().map(|row| row.max), "{len}");
+        let scalar = rows.first().map_or(0.0, |row| row.sum);
+        let magnitude: f64 = values.iter().map(|value| value.abs()).sum();
+        let bound = len as f64 * f64::EPSILON * magnitude;
+        assert!((summary.sum - scalar).abs() <= bound, "{len}");
     }
 }
