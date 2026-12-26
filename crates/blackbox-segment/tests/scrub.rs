@@ -24,8 +24,19 @@ fn names_a_damaged_header() {
 }
 
 #[test]
-fn names_a_damaged_directory() {
+fn tells_footer_damage_from_directory_damage() {
     let end = ORIGINAL.len() - 16;
-    let found = found(&flipped(end - 64, 1));
-    assert_eq!(found, [(Region::Directory, end - 64..end)]);
+    let index = end - 64;
+    for offset in end..ORIGINAL.len() {
+        for mask in 1..=u8::MAX {
+            let findings = found(&flipped(offset, mask));
+            assert_eq!(findings, [(Region::Footer, end..ORIGINAL.len())]);
+        }
+    }
+    for offset in index..end {
+        for mask in 1..=u8::MAX {
+            let findings = found(&flipped(offset, mask));
+            assert_eq!(findings, [(Region::Directory, index..end)]);
+        }
+    }
 }

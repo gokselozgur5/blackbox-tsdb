@@ -1,5 +1,6 @@
 //! Integrity findings for a segment image, attributed to the damaged region.
 
+use crate::blocks::crc32c;
 use crate::directory::{BlockDirectory, ENTRY_LEN};
 use crate::footer::{read_directory, SegmentError, SegmentFooter, SegmentHeader};
 use std::ops::Range;
@@ -62,10 +63,24 @@ fn check_index(image: &[u8], count: Option<u32>) -> Result<BlockDirectory, Findi
             let held = ((end - start) / ENTRY_LEN) as u32;
             read_directory(image, count.unwrap_or(held)).map_err(|error| directory(start, error))
         }
-        Err(error @ SegmentError::DirectoryChecksumMismatch) => {
+        Err(SegmentError::DirectoryChecksumMismatch) => {
             // The parser has already checked that the offset is in range.
-            let start = u64::from_le_bytes(image[end..end + 8].try_into().unwrap());
-            Err(directory(start as usize, error))
+            let start = u64::from_le_bytes(image[end..end + 8].try_into().unwrap()) as usize;
+            let length = (end - start) as u64;
+            let misplaced = match count {
+                Some(count) => length != u64::from(count) * ENTRY_LEN as u64,
+                None => !length.is_multiple_of(ENTRY_LEN as u64),
+            };
+            let stored = u32::from_le_bytes(image[end + 8..end + 12].try_into().unwrap());
+            let difference = (stored ^ crc32c(&image[start..end])).to_le_bytes();
+            if misplaced {
+                Err(footer(SegmentError::InvalidDirectoryOffset))
+            } else if difference.iter().filter(|&&byte| byte != 0).count() == 1 {
+                // Only the stored checksum is off, in a single byte.
+                Err(footer(SegmentError::DirectoryChecksumMismatch))
+            } else {
+                Err(directory(start, SegmentError::DirectoryChecksumMismatch))
+            }
         }
         Err(error) => Err(footer(error)),
     }
