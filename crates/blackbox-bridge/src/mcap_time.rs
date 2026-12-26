@@ -358,6 +358,7 @@ pub fn export_mcap_retaining_clocks<W: Write>(
     restore_publish_times(&mut recording, channels, clocks)?;
     output
         .write_all(&recording)
+        .and_then(|()| output.flush())
         .map_err(|_| McapTimeError::Export(McapOutError::Io))?;
     Ok(n)
 }
