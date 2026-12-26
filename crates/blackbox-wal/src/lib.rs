@@ -14,7 +14,7 @@ mod io;
 mod recovery;
 mod types;
 
-pub use append::{AppendError, WalAppender};
+pub use append::{AppendError, BatchError, WalAppender};
 pub use catalog::{CatalogError, SeriesCatalog};
 pub use crc32c::crc32c;
 pub use filesystem::{

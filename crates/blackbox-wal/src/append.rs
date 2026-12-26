@@ -12,6 +12,15 @@ pub enum AppendError {
     Poisoned,
 }
 
+/// A failure to append a batch of samples.
+#[derive(Debug, PartialEq, Eq)]
+pub enum BatchError {
+    /// The sample at zero-based `index` is invalid and nothing was written.
+    Rejected { index: usize, error: StorageError },
+    /// The session or the backend failed.
+    Append(AppendError),
+}
+
 // Rebuild ordering state only from checked, complete sample records.
 fn scan_timestamps(bytes: &[u8]) -> Result<HashMap<SeriesId, i64>, AppendError> {
     WalHeader::decode(bytes).map_err(AppendError::Storage)?;
@@ -20,7 +29,7 @@ fn scan_timestamps(bytes: &[u8]) -> Result<HashMap<SeriesId, i64>, AppendError> 
     while offset < bytes.len() {
         let (series, sample, consumed) =
             decode_sample(&bytes[offset..], offset as u64).map_err(AppendError::Storage)?;
-        check_timestamp(&timestamps, series, sample.t_ns)?;
+        check_timestamp(&timestamps, series, sample.t_ns).map_err(AppendError::Storage)?;
         timestamps.insert(series, sample.t_ns);
         offset += consumed;
     }
@@ -31,13 +40,13 @@ fn check_timestamp(
     timestamps: &HashMap<SeriesId, i64>,
     series: SeriesId,
     got_ns: i64,
-) -> Result<(), AppendError> {
+) -> Result<(), StorageError> {
     if let Some(&prev_ns) = timestamps.get(&series).filter(|&&prev_ns| got_ns < prev_ns) {
-        return Err(AppendError::Storage(StorageError::OutOfOrderTimestamp {
+        return Err(StorageError::OutOfOrderTimestamp {
             series,
             prev_ns,
             got_ns,
-        }));
+        });
     }
     Ok(())
 }
@@ -82,6 +91,34 @@ impl<'a, B: crate::AppendIo + ?Sized> WalAppender<'a, B> {
         Ok(())
     }
 
+    /// Appends samples in input order and syncs them once.
+    ///
+    /// The whole batch is checked first: a rejected batch writes nothing and leaves
+    /// the session usable. Write and sync failures behave as in [`Self::append`],
+    /// so complete leading records may survive. An empty batch performs no I/O.
+    pub fn append_batch(&mut self, samples: &[(SeriesId, Sample)]) -> Result<(), BatchError> {
+        let mut end = self.batch_end(&[]).map_err(BatchError::Append)?;
+        let mut latest = HashMap::new();
+        let mut bytes = Vec::new();
+        for (index, &(series, sample)) in samples.iter().enumerate() {
+            if let Some(&t_ns) = self.timestamps.get(&series) {
+                latest.entry(series).or_insert(t_ns);
+            }
+            check_timestamp(&latest, series, sample.t_ns)
+                .map_err(|error| BatchError::Rejected { index, error })?;
+            latest.insert(series, sample.t_ns);
+            let frame = encode_sample(series, sample, end as u64)
+                .map_err(|error| BatchError::Rejected { index, error })?;
+            end = Self::checked_end(end, frame.len()).map_err(BatchError::Append)?;
+            bytes.extend_from_slice(&frame);
+        }
+        if !bytes.is_empty() {
+            self.persist(&bytes).map_err(BatchError::Append)?;
+            self.timestamps.extend(latest);
+        }
+        Ok(())
+    }
+
     pub(crate) fn stage(
         &mut self,
         batch: &mut Vec<u8>,
@@ -101,7 +138,7 @@ impl<'a, B: crate::AppendIo + ?Sized> WalAppender<'a, B> {
         sample: Sample,
     ) -> Result<Vec<u8>, AppendError> {
         let end = self.batch_end(batch)?;
-        check_timestamp(&self.timestamps, series, sample.t_ns)?;
+        check_timestamp(&self.timestamps, series, sample.t_ns).map_err(AppendError::Storage)?;
         let bytes = encode_sample(series, sample, end as u64).map_err(AppendError::Storage)?;
         Self::checked_end(end, bytes.len())?;
         Ok(bytes)
