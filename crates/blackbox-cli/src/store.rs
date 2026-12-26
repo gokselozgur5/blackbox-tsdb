@@ -6,8 +6,8 @@ use blackbox_wal::{
     WalAppender, WalHeader, WalRecord, WAL_HEADER_LEN,
 };
 use std::{
-    fs::{self, File, OpenOptions},
-    io::{self, Write},
+    fs::{self, OpenOptions},
+    io,
     path::Path,
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -93,6 +93,22 @@ fn write_pending(
     result
 }
 
+/// Writes the header of a log that has no bytes yet.
+///
+/// The caller holds the file lock, so only one opener writes it.
+fn write_missing_header(wal: &mut LockedWal) -> io::Result<()> {
+    if !wal.read_snapshot()?.is_empty() {
+        return Ok(());
+    }
+    let header = WalHeader {
+        flags: 0,
+        created_ns: 0,
+    };
+    let mut pending = header.encode().to_vec();
+    write_pending(&mut pending, |bytes| wal.write_at_end(bytes))?;
+    wal.sync()
+}
+
 impl RepairIo for SyncWal {
     fn read_snapshot(&mut self) -> io::Result<Vec<u8>> {
         self.read_snapshot_shared()
@@ -163,20 +179,15 @@ impl IngestStore {
     pub fn open_with_sync(dir: &Path, sync: SyncGate) -> io::Result<Self> {
         fs::create_dir_all(dir)?;
         let path = dir.join("ingest.wal");
-        if !path.exists() {
-            let mut file = File::create(&path)?;
-            file.write_all(
-                &WalHeader {
-                    flags: 0,
-                    created_ns: 0,
-                }
-                .encode(),
-            )?;
-            file.sync_all()?;
-        }
-        let file = OpenOptions::new().read(true).append(true).open(&path)?;
+        let file = OpenOptions::new()
+            .read(true)
+            .append(true)
+            .create(true)
+            .open(&path)?;
+        let mut locked = LockedWal::lock(file)?;
+        write_missing_header(&mut locked)?;
         let mut wal_file = SyncWal {
-            inner: Mutex::new(LockedWal::lock(file)?),
+            inner: Mutex::new(locked),
             defer: AtomicBool::new(false),
             pending: Mutex::new(Vec::new()),
         };
