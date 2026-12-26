@@ -364,6 +364,22 @@ fn a_larger_commit_under_another_name_does_not_cover_an_unresolved_file() {
     recover_after_larger_commit("larger-other-name", "c/g3.seg");
 }
 
+#[test]
+fn reopen_does_not_count_an_image_committed_by_an_earlier_log() {
+    let (store, _) = reopened_after_commit("earlier-log");
+    let (flags, created_ns) = (0, 0);
+    let header = WalHeader { flags, created_ns };
+    fs::write(store.file("log.wal"), header.encode()).unwrap();
+    let bytes = fs::read(store.file("log.wal")).unwrap();
+    let engine = Engine::reopen(Head::new(2, 8), vec![image()], &bytes).unwrap();
+    seal_into(&store, &engine, "g2.seg", Some(100), &[100], true);
+    seal_into(&store, &engine, "g2.seg", None, &[100], false);
+    let refused = CheckpointError::ReplacedImage { index: 1 };
+    assert_eq!(reopen(&store, 2), Err(RestoreError::Checkpoint(refused)));
+    let read = recover(&store, &["a/g1.seg", "g2.seg"]);
+    assert_eq!(read, Ok(vec![100, 100]));
+}
+
 /// Appends `samples`, then fails to publish the image of `times` as `b/g1.seg`
 /// after its begin mark is written.
 fn fail_to_publish(store: &Store, engine: &Engine, samples: &[i64], times: &[i64]) {
