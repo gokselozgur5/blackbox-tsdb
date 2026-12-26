@@ -1,7 +1,8 @@
 use blackbox_query::selection_scan::{scan_selection, SelectionScanError};
 use blackbox_segment::blocks::{encode_block, BlockError, Sample, SeriesId};
 use blackbox_segment::directory::DirectoryEntry;
-use blackbox_segment::views::SegmentError;
+use blackbox_segment::prune::PruneError;
+use blackbox_segment::views::{IndexedSegmentView, SegmentError};
 
 fn checksum(bytes: &[u8]) -> u32 {
     !bytes.iter().fold(u32::MAX, |crc, &byte| {
@@ -195,4 +196,17 @@ fn block_with_data_after_its_last_sample_is_rejected() {
         error: BlockError::InvalidSampleCount,
     };
     assert_eq!(scanned(&bytes), [Err(SelectionScanError::Segment(error))]);
+}
+
+#[test]
+fn block_scan_rejects_reversed_bounds() {
+    let bytes = three_blocks();
+    let view = IndexedSegmentView::open(&bytes).unwrap();
+    assert!(matches!(
+        view.scan_series_blocks(SeriesId(1), 5, 2),
+        Err(PruneError::ReversedBounds {
+            start_ns: 5,
+            end_ns: 2
+        })
+    ));
 }
