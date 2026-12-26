@@ -208,6 +208,24 @@ impl IndexedSegmentView<'_> {
         ))
     }
 
+    /// Yield the in-range samples of each selected block in directory order.
+    ///
+    /// Both endpoints are inclusive. Each block is decoded once. Overlapping
+    /// blocks are not merged. A bad block yields one error and the remaining
+    /// blocks can still be read.
+    pub fn scan_series_blocks(
+        &self,
+        series_id: SeriesId,
+        start_ns: i64,
+        end_ns: i64,
+    ) -> Result<impl Iterator<Item = Result<Vec<Sample>, SegmentError>> + '_, PruneError> {
+        if start_ns > end_ns {
+            return Err(PruneError::ReversedBounds { start_ns, end_ns });
+        }
+        let entries = self.directory.select(series_id, start_ns, end_ns);
+        Ok(entries.map(move |entry| self.decode_range(entry, start_ns, end_ns)))
+    }
+
     /// Decode one block once, check it against its entry and keep the
     /// samples inside the inclusive range.
     ///
