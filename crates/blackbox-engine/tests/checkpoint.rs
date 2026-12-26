@@ -1,10 +1,13 @@
 use blackbox_engine::{
     engine::{Engine, EngineError},
-    head::Head,
+    head::{Head, RestoreError},
 };
 use blackbox_segment::{blocks, directory::DirectoryEntry, footer::SegmentView};
-use blackbox_wal::{crc32c, AppendIo, LockedWal, Sample, SeriesId, WalAppender, WalHeader};
-use std::{fs, path::PathBuf};
+use blackbox_wal::{
+    crc32c, AppendIo, InjectedFault, LockedWal, RecordingIo, Sample, SeriesId, WalAppender,
+    WalHeader,
+};
+use std::{fs, io, path::PathBuf};
 
 const ONE: SeriesId = SeriesId(1);
 
@@ -122,4 +125,41 @@ fn reopen_reads_committed_records_from_the_segment_only() {
         let engine = Engine::reopen(Head::new(2, 8), vec![image(times)], &log).unwrap();
         assert_eq!(scan(&engine), times);
     }
+}
+
+/// Runs [seal_into] with one storage call of the log failing.
+fn interrupted_seal(store: &Store, times: &[i64], failing_call: usize) {
+    let mut log = RecordingIo::new(store.wal());
+    let kind = io::ErrorKind::Other;
+    log.inject(failing_call, InjectedFault::Fail { kind });
+    let result = seal_into(store, &mut log, times);
+    assert!(matches!(result, Err(EngineError::Checkpoint(_))));
+}
+
+/// Recovers with the images that the named files hold.
+fn recover(store: &Store, names: &[&str]) -> Result<Engine, RestoreError> {
+    let sealed = names.iter().map(|name| {
+        let path = store.file(name);
+        let image = fs::read(&path).unwrap();
+        (path, image)
+    });
+    Engine::recover(Head::new(2, 8), sealed.collect(), &mut store.wal())
+}
+
+// Calls of the log: the opening read, a write and a sync for each sample, then
+// the same for the begin mark and for the committed mark.
+#[test]
+fn a_sample_at_the_sealed_frontier_is_not_read_twice() {
+    let store = Store::new("twice");
+    interrupted_seal(&store, &[100], 5);
+    let engine = recover(&store, &["g1.seg"]).unwrap();
+    assert_eq!(scan(&engine), [100]);
+}
+
+#[test]
+fn a_sample_below_the_sealed_frontier_does_not_stop_recovery() {
+    let store = Store::new("below");
+    interrupted_seal(&store, &[100, 101], 7);
+    let engine = recover(&store, &["g1.seg"]).unwrap();
+    assert_eq!(scan(&engine), [100, 101]);
 }
