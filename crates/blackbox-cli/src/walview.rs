@@ -75,6 +75,7 @@ fn report_wal(bytes: &[u8], mut out: impl Write, json: bool) -> Result<(), Inspe
         offset += len;
     }
     write_tail(&mut out, json, "clean", offset)?;
+    out.flush()?;
     Ok(())
 }
 
