@@ -31,3 +31,21 @@ fn backup_and_restore_leave_the_original_untouched() {
     restore(&copy.0).unwrap();
     assert_eq!(contents(&original.0).unwrap(), before);
 }
+
+#[test]
+fn concurrent_scratch_directories_do_not_collide() {
+    let threads: Vec<_> = (0..8)
+        .map(|_| {
+            std::thread::spawn(|| {
+                (0..100)
+                    .map(|_| Scratch::new().map_err(|error| error.to_string()))
+                    .collect::<Result<Vec<_>, _>>()
+            })
+        })
+        .collect();
+    let made: Vec<_> = threads
+        .into_iter()
+        .flat_map(|thread| thread.join().unwrap().unwrap())
+        .collect();
+    assert_eq!(made.len(), 800);
+}
