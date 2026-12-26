@@ -55,8 +55,7 @@ pub fn reduce(values: &[f64]) -> ColumnSummary {
         sum: [0.0; LANES],
         nan: [false; LANES],
     };
-    let batches = values.chunks_exact(LANES);
-    let tail = batches.remainder();
+    let (batches, tail) = values.as_chunks::<LANES>();
     for batch in batches {
         for (lane, &value) in batch.iter().enumerate() {
             lanes.observe(lane, value);
