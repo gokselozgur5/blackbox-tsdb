@@ -101,6 +101,14 @@ fn edit_second_entry(bytes: &mut [u8], edit: impl FnOnce(&mut DirectoryEntry)) -
     entry.offset
 }
 
+/// Replace the header time bounds and the header checksum.
+fn edit_header_bounds(bytes: &mut [u8], min_t_ns: i64, max_t_ns: i64) {
+    bytes[8..16].copy_from_slice(&min_t_ns.to_le_bytes());
+    bytes[16..24].copy_from_slice(&max_t_ns.to_le_bytes());
+    let crc = checksum(&bytes[..28]);
+    bytes[28..32].copy_from_slice(&crc.to_le_bytes());
+}
+
 /// Times of the yielded rows, with errors kept in their positions.
 fn scanned(bytes: &[u8]) -> Vec<Result<i64, SelectionScanError>> {
     scan_selection(&[bytes], &[SeriesId(1)], 2, 5)
@@ -141,5 +149,25 @@ fn block_disagreeing_with_its_entry_gives_a_metadata_error() {
     assert_eq!(
         scanned(&bytes),
         [Ok(2), Err(SelectionScanError::Segment(mismatch)), Ok(5)]
+    );
+}
+
+#[test]
+fn overlapping_blocks_are_yielded_in_time_order() {
+    let mut bytes = image(&[(1, &[1, 4]), (1, &[2, 5]), (1, &[3, 4])]);
+    assert_eq!(scanned(&bytes), [Ok(2), Ok(3), Ok(4), Ok(4), Ok(5)]);
+
+    // The error stays where the bad block would have been opened.
+    let offset = edit_second_entry(&mut bytes, |entry| entry.max_t_ns = 6);
+    edit_header_bounds(&mut bytes, 1, 6);
+    let mismatch = SegmentError::BlockMetadataMismatch { offset };
+    assert_eq!(
+        scanned(&bytes),
+        [
+            Err(SelectionScanError::Segment(mismatch)),
+            Ok(3),
+            Ok(4),
+            Ok(4)
+        ]
     );
 }
