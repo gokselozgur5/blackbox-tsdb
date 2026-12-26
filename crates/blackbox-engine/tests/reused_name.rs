@@ -1,5 +1,52 @@
+use blackbox_engine::{
+    engine::{Engine, EngineError},
+    head::Head,
+};
 use blackbox_segment::{blocks, directory::DirectoryEntry, footer::SegmentView};
-use blackbox_wal::crc32c;
+use blackbox_wal::{crc32c, LockedWal, Sample, SeriesId, WalAppender, WalHeader};
+use std::{fs, path::PathBuf};
+
+const ONE: SeriesId = SeriesId(1);
+const SAMPLE: Sample = Sample {
+    t_ns: 100,
+    value: 1.0,
+};
+
+/// A disposable directory with an empty log.
+struct Store(PathBuf);
+
+impl Drop for Store {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+impl Store {
+    fn new(name: &str) -> Self {
+        let dir = format!("blackbox-reused-name-{}-{name}", std::process::id());
+        let store = Self(std::env::temp_dir().join(dir));
+        fs::create_dir(&store.0).unwrap();
+        let (flags, created_ns) = (0, 0);
+        let header = WalHeader { flags, created_ns };
+        fs::write(store.0.join("log.wal"), header.encode()).unwrap();
+        store
+    }
+
+    fn wal(&self) -> LockedWal {
+        let mut options = fs::OpenOptions::new();
+        let file = options.read(true).write(true).open(self.0.join("log.wal"));
+        LockedWal::lock(file.unwrap()).unwrap()
+    }
+
+    fn recover(&self, names: &[&str]) -> Engine {
+        let sealed = names.iter().map(|name| {
+            let path = self.0.join(name);
+            let image = fs::read(&path).unwrap();
+            (path, image)
+        });
+        Engine::recover(Head::new(2, 8), sealed.collect(), &mut self.wal()).unwrap()
+    }
+}
 
 /// A segment image holding one sample of series 1 at each time.
 fn image(times: &[i64]) -> Vec<u8> {
@@ -37,4 +84,35 @@ fn the_built_image_is_a_readable_segment() {
     let image = image(&[100]);
     let segment = SegmentView::open(&image).unwrap();
     assert_eq!(segment.directory().entries()[0].sample_count, 1);
+}
+
+/// Appends [SAMPLE] and seals the head, which holds only it, into `name`.
+fn append_and_seal(engine: &Engine, store: &Store, name: &str) -> Result<(), EngineError> {
+    let mut file = store.wal();
+    let mut wal = WalAppender::open(&mut file).unwrap();
+    engine.append(&mut wal, ONE, SAMPLE).unwrap();
+    seal(engine, &mut wal, store, name)
+}
+
+fn seal(
+    engine: &Engine,
+    wal: &mut WalAppender<'_, LockedWal>,
+    store: &Store,
+    name: &str,
+) -> Result<(), EngineError> {
+    engine.seal_file_checkpointed(wal, &store.0.join(name), image(&[SAMPLE.t_ns]))
+}
+
+fn count(engine: &Engine) -> usize {
+    let view = engine.snapshot().unwrap();
+    view.scan(ONE, i64::MIN, i64::MAX).unwrap().len()
+}
+
+#[test]
+fn a_new_name_seals_after_a_restart() {
+    let store = Store::new("new");
+    append_and_seal(&store.recover(&[]), &store, "g1.seg").unwrap();
+    let engine = store.recover(&["g1.seg"]);
+    append_and_seal(&engine, &store, "g2.seg").unwrap();
+    assert_eq!(count(&store.recover(&["g1.seg", "g2.seg"])), 2);
 }
