@@ -242,11 +242,24 @@ fn load_store(dir: &Path) -> Result<(Vec<Segment>, Option<Vec<u8>>), RangeError>
     loop {
         let log = read_log(&path)?;
         segments = load_segments(dir, segments)?;
-        let end = log.as_ref().map_or(WAL_HEADER_LEN, Vec::len);
-        if !read_log(&path)?.is_some_and(|later| has_mark_after(&later, end)) {
+        let Some(later) = read_log(&path)? else {
             return Ok((segments, log));
+        };
+        match log {
+            None if !has_mark_after(&later, WAL_HEADER_LEN) => return Ok((segments, None)),
+            None => {}
+            Some(first) => {
+                if let Some(log) = settled_log(first, &later) {
+                    return Ok((segments, Some(log)));
+                }
+            }
         }
     }
+}
+
+/// Returns the first copy of the log, or `None` if a mark landed after it.
+fn settled_log(first: Vec<u8>, later: &[u8]) -> Option<Vec<u8>> {
+    (!has_mark_after(later, first.len())).then_some(first)
 }
 
 fn channel_cursors(
@@ -313,4 +326,37 @@ pub fn stream_range(
     }
     out.flush().map_err(RangeError::Output)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use blackbox_wal::WalFrame;
+
+    #[test]
+    fn a_record_that_is_still_being_written_is_left_out() {
+        let header = WalHeader {
+            flags: 0,
+            created_ns: 1,
+        };
+        let mut log = header.encode().to_vec();
+        for t_ns in [1, 2] {
+            let frame = WalFrame {
+                series: SeriesId(1),
+                t_ns,
+                payload: &[0; 8],
+            };
+            log.extend(frame.encode(log.len() as u64).unwrap());
+        }
+        let torn = log[..52].to_vec();
+        assert_eq!(log.len(), 68);
+        assert_eq!(settled_log(torn.clone(), &log), Some(log[..42].to_vec()));
+        assert_eq!(settled_log(torn.clone(), &torn), Some(torn.clone()));
+        assert_eq!(settled_log(torn.clone(), &log[..60]), None);
+        assert_eq!(settled_log(log.clone(), &log), Some(log.clone()));
+        let mark = SealMark::begin(1, 7, b"g1.seg").unwrap();
+        let mut marked = log[..42].to_vec();
+        marked.extend(mark.encode(42).unwrap());
+        assert_eq!(settled_log(marked[..52].to_vec(), &marked), None);
+    }
 }
