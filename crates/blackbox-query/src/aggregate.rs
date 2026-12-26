@@ -115,3 +115,22 @@ pub fn aggregate(
     rows.extend(current);
     Ok(rows)
 }
+
+/// Combine partial rows produced by [`aggregate`] over pieces of one column.
+///
+/// Rows for the same window become one row, ordered by window. An empty
+/// fragment contributes nothing. A NaN extremum stays NaN. Sums are added in
+/// fragment order, so inexact sums may round differently from one pass.
+pub fn combine(fragments: &[Vec<WindowAggregate>]) -> Vec<WindowAggregate> {
+    let mut rows = std::collections::BTreeMap::new();
+    for &part in fragments.iter().flatten() {
+        rows.entry((part.window.left_ns, part.window.right_ns))
+            .and_modify(|row: &mut WindowAggregate| {
+                row.count += part.count;
+                row.sum += part.sum;
+                widen(row, part.min, part.max);
+            })
+            .or_insert(part);
+    }
+    rows.into_values().collect()
+}
