@@ -1,7 +1,10 @@
 use crate::budget::{Budget, BudgetError, Reservation, DEFAULT_BUFFER_BYTES};
 use crate::reservations::SeriesBuffer;
-use blackbox_wal::{AppendError, AppendIo, Sample, SeriesId, StorageError, WalAppender};
-use std::{collections::HashMap, sync::Arc};
+use blackbox_wal::{
+    decode_sample, AppendError, AppendIo, RepairIo, Sample, SeriesId, StorageError, WalAppender,
+    WalHeader, WAL_HEADER_LEN,
+};
+use std::{collections::HashMap, io, sync::Arc};
 
 /// A sample could not be admitted to the head or durably logged.
 #[derive(Debug, PartialEq, Eq)]
@@ -17,6 +20,7 @@ pub enum HeadError {
 #[derive(Debug, PartialEq, Eq)]
 pub enum RestoreError {
     Segment(blackbox_segment::footer::SegmentError),
+    Wal(StorageError),
     Head(HeadError),
 }
 
@@ -97,6 +101,25 @@ impl Head {
                 });
                 head.last_ns = head.last_ns.max(entry.max_t_ns);
             }
+        }
+        Ok(self)
+    }
+
+    /// Adds WAL records under the limits and ordering rule of [`Self::append`].
+    ///
+    /// The WAL must have a repaired tail and hold only unsealed records.
+    pub fn replayed(mut self, wal: &[u8]) -> Result<Self, RestoreError> {
+        WalHeader::decode(wal).map_err(RestoreError::Wal)?;
+        let mut sink = Replayed(&wal[..WAL_HEADER_LEN]);
+        let mut appender = WalAppender::open(&mut sink)
+            .map_err(|error| RestoreError::Head(HeadError::Wal(error)))?;
+        let mut offset = WAL_HEADER_LEN;
+        while offset < wal.len() {
+            let (series, sample, consumed) =
+                decode_sample(&wal[offset..], offset as u64).map_err(RestoreError::Wal)?;
+            self.append(&mut appender, series, sample)
+                .map_err(RestoreError::Head)?;
+            offset += consumed;
         }
         Ok(self)
     }
@@ -186,6 +209,29 @@ impl Head {
             );
         }
         Ok(())
+    }
+}
+
+/// Stands in for the WAL while replaying records that are already durable.
+struct Replayed<'a>(&'a [u8]);
+
+impl RepairIo for Replayed<'_> {
+    fn read_snapshot(&mut self) -> io::Result<Vec<u8>> {
+        Ok(self.0.to_vec())
+    }
+
+    fn truncate(&mut self, _: u64) -> io::Result<()> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
+    fn sync(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl AppendIo for Replayed<'_> {
+    fn write_at_end(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        Ok(bytes.len())
     }
 }
 
