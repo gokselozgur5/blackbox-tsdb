@@ -2,14 +2,12 @@ use blackbox_engine::{
     engine::{Engine, EngineError},
     head::{Head, HeadError},
 };
-use blackbox_segment::{
-    blocks::{encode_block, Sample as BlockSample, SeriesId as BlockSeries},
-    directory::DirectoryEntry,
-};
 use blackbox_wal::{
-    crc32c, AppendError, AppendIo, RepairIo, Sample, SeriesId, StorageError, WalAppender, WalHeader,
+    AppendError, AppendIo, RepairIo, Sample, SeriesId, StorageError, WalAppender, WalHeader,
 };
 use std::io;
+
+mod common;
 
 struct MemoryWal(Vec<u8>);
 
@@ -47,29 +45,7 @@ impl AppendIo for MemoryWal {
 
 /// Builds a segment holding one block for one series.
 fn image(series: u32, t_ns: i64) -> Vec<u8> {
-    let series_id = BlockSeries(series);
-    let block = encode_block(series_id, &[BlockSample { t_ns, value: 1.0 }]).unwrap();
-    let mut bytes = b"BSEG\x01\0\0\0".to_vec();
-    bytes.extend(t_ns.to_le_bytes());
-    bytes.extend(t_ns.to_le_bytes());
-    bytes.extend(1u32.to_le_bytes());
-    bytes.extend(crc32c(&bytes).to_le_bytes());
-    let entry = DirectoryEntry {
-        series_id,
-        sample_count: 1,
-        min_t_ns: t_ns,
-        max_t_ns: t_ns,
-        offset: bytes.len() as u32,
-        len: block.len() as u32,
-    };
-    bytes.extend(block);
-    let offset = bytes.len() as u64;
-    let index = entry.to_bytes();
-    bytes.extend(index);
-    bytes.extend(offset.to_le_bytes());
-    bytes.extend(crc32c(&index).to_le_bytes());
-    bytes.extend(b"GESB");
-    bytes
+    common::image(&[(series, &[(t_ns, 1.0)])])
 }
 
 #[test]
