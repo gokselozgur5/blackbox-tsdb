@@ -1,14 +1,12 @@
+mod common;
+
 use blackbox_engine::{
     compaction::{plan_compaction, PublishCompactionError},
     engine::Engine,
     seal::{Destination, FileSeal, SealStorage},
 };
-use blackbox_segment::{
-    blocks::{encode_block, Sample as BlockSample, SeriesId as BlockSeries},
-    directory::DirectoryEntry,
-    footer::SegmentView,
-};
-use blackbox_wal::{crc32c, LockedWal, Sample, SeriesId, WalAppender, WalHeader};
+use blackbox_segment::footer::SegmentView;
+use blackbox_wal::{LockedWal, Sample, SeriesId, WalAppender, WalHeader};
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -21,49 +19,8 @@ use std::{
 
 const SERIES: SeriesId = SeriesId(3);
 
-fn encode_entry(block: &[(i64, f64)], offset: u32) -> (DirectoryEntry, Vec<u8>) {
-    let series_id = BlockSeries(SERIES.0);
-    let samples: Vec<_> = block
-        .iter()
-        .map(|&(t_ns, value)| BlockSample { t_ns, value })
-        .collect();
-    let encoded = encode_block(series_id, &samples).unwrap();
-    (
-        DirectoryEntry {
-            series_id,
-            sample_count: block.len() as u32,
-            min_t_ns: block.first().unwrap().0,
-            max_t_ns: block.last().unwrap().0,
-            offset,
-            len: encoded.len() as u32,
-        },
-        encoded,
-    )
-}
-
 fn image(blocks: &[&[(i64, f64)]]) -> Vec<u8> {
-    let mut bytes = b"BSEG\x01\0\0\0".to_vec();
-    let times = || {
-        blocks
-            .iter()
-            .flat_map(|block| block.iter().map(|pair| pair.0))
-    };
-    bytes.extend(times().min().unwrap().to_le_bytes());
-    bytes.extend(times().max().unwrap().to_le_bytes());
-    bytes.extend((blocks.len() as u32).to_le_bytes());
-    bytes.extend(crc32c(&bytes).to_le_bytes());
-    let mut index = Vec::new();
-    for block in blocks {
-        let (entry, encoded) = encode_entry(block, bytes.len() as u32);
-        index.extend(entry.to_bytes());
-        bytes.extend(encoded);
-    }
-    let offset = bytes.len() as u64;
-    bytes.extend(&index);
-    bytes.extend(offset.to_le_bytes());
-    bytes.extend(crc32c(&index).to_le_bytes());
-    bytes.extend(b"GESB");
-    bytes
+    common::image(&blocks.iter().map(|&b| (SERIES.0, b)).collect::<Vec<_>>())
 }
 
 struct Fixture(PathBuf);
