@@ -160,4 +160,12 @@ fn labels_seal_marks() {
          mark offset=86 kind=committed image_len=4 image_crc=3735928559 name= frame_bytes=38\n\
          tail=clean offset=124\n"
     ));
+    let mut json = Vec::new();
+    blackbox_cli::inspect_wal_json(&log.0, &mut json).unwrap();
+    let json = String::from_utf8(json).unwrap();
+    assert!(json.contains(concat!(
+        r#"{"type":"mark","offset":42,"kind":"begin","image_len":"4","#,
+        r#""image_crc":3735928559,"name":"g1.seg","frame_bytes":44}"#
+    )));
+    assert!(json.contains(r#""offset":86,"kind":"committed""#));
 }
