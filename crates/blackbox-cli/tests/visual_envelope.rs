@@ -36,3 +36,25 @@ fn single_sample_peaks_survive_a_narrow_view() {
     assert_eq!(fs::read(dir.join("ingest.wal")).unwrap(), before);
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn missing_intervals_stay_blank_across_resizes() {
+    let rows = [(0, 1.0), (1, 2.0), (8, 3.0), (9, 4.0)];
+    let (dir, before) = recording("gaps", &rows);
+    let view = |columns| trace_envelope(&dir, SeriesId(3), 0, 9, columns).unwrap();
+    let five = [Some((1.0, 2.0)), None, None, None, Some((3.0, 4.0))];
+    assert_eq!(view(5), five);
+    assert_eq!(view(2), [Some((1.0, 2.0)), Some((3.0, 4.0))]);
+    assert_eq!(view(5), five);
+    assert!(view(0).is_empty());
+    assert_eq!(fs::read(dir.join("ingest.wal")).unwrap(), before);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn the_whole_timestamp_range_keeps_both_edges() {
+    let (dir, _) = recording("extremes", &[(i64::MIN, 1.0), (i64::MAX, 2.0)]);
+    let envelope = trace_envelope(&dir, SeriesId(3), i64::MIN, i64::MAX, 3).unwrap();
+    assert_eq!(envelope, [Some((1.0, 1.0)), None, Some((2.0, 2.0))]);
+    fs::remove_dir_all(dir).unwrap();
+}
