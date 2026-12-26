@@ -32,6 +32,8 @@ pub enum CheckpointError {
     /// If the segment was published under two names, leave out that image and
     /// reopen again. If every image is a separate generation, call
     /// [Engine::recover](crate::engine::Engine::recover) with the file names.
+    /// It compares names without their directories, so two generations with
+    /// the same image must have different file names.
     ReplacedImage { index: usize },
     /// The file of an open seal could not be published again.
     Publish(std::io::ErrorKind),
