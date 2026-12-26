@@ -79,7 +79,7 @@ impl Log {
     /// [Self::decide] for images without file names: for a seal that a later
     /// begin mark followed, refuses more copies of its image than committed.
     pub(crate) fn refuse_replaced(&mut self, images: &[Vec<u8>]) -> Result<(), CheckpointError> {
-        self.supersede(&held_samples(images));
+        self.supersede(images, &held_images(images));
         for mark in &self.followed {
             let same = |(seal, _): &&(SealMark, Records)| {
                 seal.image_len() == mark.image_len() && seal.image_crc() == mark.image_crc()
@@ -96,10 +96,10 @@ impl Log {
     /// A commit mark can reach the log although its sync failed. The retry then
     /// commits an image with samples that its own mark does not cover.
     /// Moves the committed seals that such a retry replaced to `followed`.
-    fn supersede(&mut self, held: &HeldSamples) {
+    fn supersede(&mut self, images: &[Vec<u8>], held: &HeldImages) {
         let mut next = 0;
         while let Some((mark, covered)) = self.committed.get(next).cloned() {
-            let (at, covered) = self.replace_earlier(&mark, held, next, covered);
+            let (at, covered) = self.replace_earlier(&mark, images, held, next, covered);
             self.committed[at].1 = covered;
             next = at + 1;
         }
@@ -111,12 +111,21 @@ impl Log {
     fn replace_earlier(
         &mut self,
         mark: &SealMark,
-        held: &HeldSamples,
+        images: &[Vec<u8>],
+        held: &HeldImages,
         mut end: usize,
         mut covered: Records,
     ) -> (usize, Records) {
+        // Without an earlier seal, the image need not be decoded.
+        if end == 0 {
+            return (end, covered);
+        }
         let key = (mark.image_len(), mark.image_crc());
-        let mut missing = Missing::new(held.get(&key));
+        // An absent or unreadable image holds no samples. The decoded samples
+        // are dropped as soon as they are counted.
+        let samples = held.get(&key).and_then(|&i| read_samples(&images[i]).ok());
+        let mut missing = Missing::new(samples.as_ref());
+        drop(samples);
         missing.cover(&covered);
         while !missing.0.is_empty() && end > 0 {
             end -= 1;
@@ -140,15 +149,16 @@ impl Log {
         paths: &[PathBuf],
         images: &[Vec<u8>],
     ) -> Result<Option<(SealMark, Vec<usize>)>, CheckpointError> {
-        let held = held_samples(images);
-        self.supersede(&held);
+        let held = held_images(images);
+        self.supersede(images, &held);
         // A published open seal can be such a retry too.
         if let Some((mark, cut, _)) = self.open.clone() {
             let name = Some(OsStr::new(mark.name()));
             let holds = |i: usize| paths[i].file_name() == name && mark.names_image(&images[i]);
             if (0..paths.len()).any(holds) {
                 let records = self.unsealed[..cut].to_vec();
-                self.replace_earlier(&mark, &held, self.committed.len(), records);
+                let end = self.committed.len();
+                self.replace_earlier(&mark, images, &held, end, records);
             }
         }
         for mark in &self.followed {
@@ -189,17 +199,13 @@ impl Log {
     }
 }
 
-/// The samples of each supplied image by its length and checksum.
-type HeldSamples = HashMap<(u64, u32), Samples>;
+/// The index of a supplied image by its length and checksum.
+type HeldImages = HashMap<(u64, u32), usize>;
 
-/// Reads every image once, so that a seal finds its image without hashing.
-/// An image that cannot be read holds no samples.
-fn held_samples(images: &[Vec<u8>]) -> HeldSamples {
-    let entry = |image: &Vec<u8>| {
-        let samples = read_samples(image).unwrap_or_default();
-        ((image.len() as u64, crc32c(image)), samples)
-    };
-    images.iter().map(entry).collect()
+/// Hashes every image once, so that a seal finds its image without hashing.
+fn held_images(images: &[Vec<u8>]) -> HeldImages {
+    let entry = |(i, image): (usize, &Vec<u8>)| ((image.len() as u64, crc32c(image)), i);
+    images.iter().enumerate().map(entry).collect()
 }
 
 /// How often each sample of an image, by series, time and value bits, is
@@ -330,9 +336,10 @@ mod tests {
     #[test]
     fn held_samples_are_found_by_image_length_and_checksum() {
         let images = [image_of(1), image_of(2), b"unreadable".to_vec()];
-        let held = held_samples(&images);
+        let held = held_images(&images);
         let count = |image: &Vec<u8>| {
-            let samples = held.get(&(image.len() as u64, crc32c(image)));
+            let index = held.get(&(image.len() as u64, crc32c(image)));
+            let samples = index.map(|&i| read_samples(&images[i]).unwrap_or_default());
             samples.map(|series| series.values().map(Vec::len).sum())
         };
         let counts = images.each_ref().map(count);
