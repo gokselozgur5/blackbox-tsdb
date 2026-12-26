@@ -118,3 +118,26 @@ fn refuses_a_flipped_payload_bit_in_the_middle_of_three_frames() {
     assert!(matches!(expected, Err(StorageError::CorruptFrame { .. })));
     check("middle payload bit 0", &input, expected);
 }
+
+/// The reference result for a log cut after `retained` bytes.
+fn cut(ends: &[usize], retained: usize) -> Expected {
+    let boundary = *ends.iter().rfind(|&&end| end <= retained).unwrap();
+    let action = if retained == boundary {
+        RecoveryAction::Keep
+    } else {
+        RecoveryAction::TruncateIncompleteFrame
+    };
+    Ok(RecoveryScan {
+        valid_prefix: boundary as u64,
+        action,
+    })
+}
+
+#[test]
+fn recovers_every_tail_cut_including_truncated_length_fields() {
+    let (input, ends) = build_log(&[b"first", b"", b"third"]);
+    for retained in ends[0]..=input.len() {
+        let case = format!("cut to {retained}");
+        check(&case, &input[..retained], cut(&ends, retained));
+    }
+}
