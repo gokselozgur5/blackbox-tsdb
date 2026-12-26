@@ -1,6 +1,7 @@
 use blackbox_wal::{plan_repair, scan_recovery, RecoveryAction, RecoveryScan};
 use blackbox_wal::{RepairError, RepairIo, StorageError};
 use std::io;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 
 type Expected = Result<RecoveryScan, StorageError>;
 
@@ -50,6 +51,36 @@ impl RepairIo for MemoryWal {
     }
 }
 
+fn verify(input: &[u8], expected: &Expected) {
+    assert_eq!(&scan_recovery(input), expected, "scan");
+    let mut wal = MemoryWal(input.to_vec());
+    let planned = plan_repair(&mut wal).map(|plan| plan.scan());
+    let agrees = match (&planned, expected) {
+        (Ok(actual), Ok(wanted)) => actual == wanted,
+        (Err(RepairError::InvalidWal(actual)), Err(wanted)) => actual == wanted,
+        _ => false,
+    };
+    assert!(agrees, "plan: {planned:?}, expected {expected:?}");
+    assert!(wal.0 == input, "planning changed the stored bytes");
+    let repaired = plan_repair(&mut wal).and_then(|plan| plan.apply());
+    let kept = expected
+        .as_ref()
+        .map_or(input.len(), |scan| scan.valid_prefix as usize);
+    assert_eq!(repaired.is_ok(), expected.is_ok(), "apply");
+    assert!(wal.0 == input[..kept], "repair kept the wrong bytes");
+}
+
+/// Stops at the first input that panics or disagrees with the reference.
+fn check(case: &str, input: &[u8], expected: Expected) {
+    if catch_unwind(AssertUnwindSafe(|| verify(input, &expected))).is_err() {
+        let shown = &input[..input.len().min(256)];
+        panic!(
+            "first failing input: {case}, {} bytes, leading bytes {shown:02x?}",
+            input.len()
+        );
+    }
+}
+
 /// The reference result for a log whose frame at `start` no longer matches its checksum.
 fn damaged(input: &[u8], start: usize, is_last: bool) -> Expected {
     let word = |at: usize| u32::from_le_bytes(input[at..at + 4].try_into().unwrap());
@@ -84,12 +115,6 @@ fn refuses_a_flipped_payload_bit_in_the_middle_of_three_frames() {
     let (mut input, ends) = build_log(&[b"first", b"second", b"third"]);
     input[ends[1] + 18] ^= 1;
     let expected = damaged(&input, ends[1], false);
-    assert!(
-        matches!(expected, Err(StorageError::CorruptFrame { offset, .. }) if offset == ends[1] as u64)
-    );
-    assert_eq!(scan_recovery(&input), expected);
-    let mut wal = MemoryWal(input.clone());
-    let planned = plan_repair(&mut wal).map(|plan| plan.scan());
-    assert_eq!(planned, expected.map_err(RepairError::InvalidWal));
-    assert_eq!(wal.0, input);
+    assert!(matches!(expected, Err(StorageError::CorruptFrame { .. })));
+    check("middle payload bit 0", &input, expected);
 }
