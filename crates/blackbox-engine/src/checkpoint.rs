@@ -134,6 +134,14 @@ impl Log {
         images: &[Vec<u8>],
     ) -> Result<Option<(SealMark, Vec<usize>)>, CheckpointError> {
         self.supersede(images);
+        // A published open seal can be such a retry too.
+        if let Some((mark, cut, _)) = self.open.clone() {
+            let name = Some(OsStr::new(mark.name()));
+            let holds = |i: usize| paths[i].file_name() == name && mark.names_image(&images[i]);
+            if (0..paths.len()).any(holds) {
+                self.replace_earlier(&mark, images, self.committed.len(), cut);
+            }
+        }
         for mark in &self.followed {
             let name = Some(OsStr::new(mark.name()));
             let holds = |i: &usize| paths[*i].file_name() == name && mark.names_image(&images[*i]);
