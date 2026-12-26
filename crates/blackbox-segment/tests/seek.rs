@@ -63,3 +63,25 @@ fn seek_returns_the_earliest_sample_and_never_a_prior_one() {
     assert_eq!(seek(&view, 201), None);
     assert_eq!(view.seek_series(SeriesId(8), 0).unwrap(), None);
 }
+
+#[test]
+fn repeated_seeks_match_a_reference_lower_bound_across_sparse_gaps() {
+    let blocks: &[&[i64]] = &[&[100, 200], &[50, 60], &[-40, 55, 900], &[500, 500, 501]];
+    let bytes = image(blocks);
+    let view = IndexedSegmentView::open(&bytes).unwrap();
+    let mut reference = blocks.concat();
+    reference.sort_unstable();
+    let forward = -45..=905;
+    for target in forward
+        .clone()
+        .chain(forward.rev())
+        .chain([i64::MIN, i64::MAX])
+    {
+        let next = reference.partition_point(|&t_ns| t_ns < target);
+        assert_eq!(
+            seek(&view, target),
+            reference.get(next).copied(),
+            "{target}"
+        );
+    }
+}
