@@ -2,8 +2,8 @@ use crate::frame::IngestSample;
 use crate::sync::SyncGate;
 use blackbox_engine::{engine::Engine, head::Head};
 use blackbox_wal::{
-    decode_record, plan_repair, scan_recovery, AppendIo, LockedWal, RepairError, RepairIo,
-    WalAppender, WalHeader, WalRecord, WAL_HEADER_LEN,
+    decode_record, plan_repair, AppendIo, LockedWal, RepairIo, WalAppender, WalHeader, WalRecord,
+    WAL_HEADER_LEN,
 };
 use std::{
     fs::{self, File, OpenOptions},
@@ -169,16 +169,10 @@ impl IngestStore {
             pending: Mutex::new(Vec::new()),
         };
         // Refuse a marked log before repair, so a refused open leaves the file as it was.
-        let snapshot = wal_file.read_snapshot()?;
-        let scan = scan_recovery(&snapshot).map_err(|error| {
-            let error = RepairError::InvalidWal(error);
-            io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}"))
-        })?;
-        decode_accepted(&snapshot[..scan.valid_prefix as usize])?;
-        let recovered = plan_repair(&mut wal_file)
-            .and_then(|plan| plan.apply())
-            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}")))?;
-        let accepted = decode_accepted(&recovered)?;
+        let invalid = |error| io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}"));
+        let plan = plan_repair(&mut wal_file).map_err(invalid)?;
+        let accepted = decode_accepted(plan.verified_prefix())?;
+        plan.apply().map_err(invalid)?;
         let engine = Engine::new(Head::default());
         replay_accepted(&engine, &accepted)?;
         let confirmed = accepted.len() as u64;
