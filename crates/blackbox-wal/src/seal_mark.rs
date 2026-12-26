@@ -33,6 +33,31 @@ impl SealMark {
         })
     }
 
+    fn from_payload(payload: &[u8]) -> Option<Self> {
+        let (head, name) = payload.split_first_chunk::<20>()?;
+        let &[m0, m1, m2, m3, kind, 0, 0, 0, l0, l1, l2, l3, l4, l5, l6, l7, c0, c1, c2, c3] = head
+        else {
+            return None;
+        };
+        let image_len = u64::from_le_bytes([l0, l1, l2, l3, l4, l5, l6, l7]);
+        let image_crc = u32::from_le_bytes([c0, c1, c2, c3]);
+        if [m0, m1, m2, m3] != MAGIC {
+            return None;
+        }
+        let kind = match kind {
+            1 => return Self::begin(image_len, image_crc, name),
+            2 if name.is_empty() => MarkKind::Committed,
+            3 if name.is_empty() => MarkKind::Aborted,
+            _ => return None,
+        };
+        Some(Self {
+            kind,
+            image_len,
+            image_crc,
+            name: String::new(),
+        })
+    }
+
     /// Returns the mark recording that this publication became durable.
     pub fn committed(&self) -> Self {
         self.resolved(MarkKind::Committed)
@@ -89,7 +114,7 @@ pub enum WalRecord {
     Mark(SealMark),
 }
 
-/// Decodes one record and returns it with the consumed byte count.
+/// Decodes a sample or a seal mark and returns it with the consumed byte count.
 pub fn decode_record(bytes: &[u8], offset: u64) -> Result<(WalRecord, usize), StorageError> {
     let (frame, consumed) = WalFrame::decode(bytes, offset)?;
     // Build the sample from this frame so that its checksum is computed once.
@@ -100,8 +125,11 @@ pub fn decode_record(bytes: &[u8], offset: u64) -> Result<(WalRecord, usize), St
         };
         return Ok((WalRecord::Sample(frame.series, sample), consumed));
     }
-    Err(StorageError::BoundsViolation {
-        offset,
-        len: frame.payload.len(),
-    })
+    let mark = SealMark::from_payload(frame.payload)
+        .filter(|_| frame.series.0 == 0 && frame.t_ns == 0)
+        .ok_or(StorageError::BoundsViolation {
+            offset,
+            len: frame.payload.len(),
+        })?;
+    Ok((WalRecord::Mark(mark), consumed))
 }
