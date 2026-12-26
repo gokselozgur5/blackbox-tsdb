@@ -54,7 +54,7 @@ pub(crate) fn unlink_file(path: &Path) -> io::Result<()> {
 
 impl RetiredSegment {
     pub(crate) fn reserves_alias(&self, path: &Path) -> bool {
-        same_destination(&self.path, path)
+        same_destination(&self.path, path) || same_file(&self.path, path)
     }
 }
 
@@ -68,6 +68,21 @@ pub(crate) fn same_destination(left: &Path, right: &Path) -> bool {
                     (Some(a), Some(b)) => a.to_lowercase() == b.to_lowercase(),
                     _ => a.eq_ignore_ascii_case(b),
                 }))
+}
+
+/// Whether both paths exist and are one file, however each name is spelled.
+#[cfg(unix)]
+pub(crate) fn same_file(left: &Path, right: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+
+    let identity = |path| std::fs::symlink_metadata(path).map(|file| (file.dev(), file.ino()));
+    matches!((identity(left), identity(right)), (Ok(a), Ok(b)) if a == b)
+}
+
+/// File identity is not read on this platform; names are compared alone.
+#[cfg(not(unix))]
+pub(crate) fn same_file(_left: &Path, _right: &Path) -> bool {
+    false
 }
 
 #[cfg(test)]
