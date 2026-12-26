@@ -166,3 +166,20 @@ fn leaves_a_one_byte_directory_checksum_error_undetermined() {
     assert_eq!(spans(&image), [expected]);
     assert_eq!(found(&image)[0].0, Region::Undetermined);
 }
+
+#[test]
+fn states_that_two_damaged_directory_bytes_can_read_as_footer_damage() {
+    let end = ORIGINAL.len() - 16;
+    let index = end - 64;
+    // Either byte alone is still attributed to the directory.
+    for (offset, mask) in [(index, 81), (index + 43, 53)] {
+        let findings = found(&flipped(offset, mask));
+        assert_eq!(findings, [(Region::Directory, index..end)]);
+    }
+    // Both together look like one damaged footer checksum byte.
+    let mut image = flipped(index, 81);
+    image[index + 43] ^= 53;
+    let expected = (end..image.len(), SegmentError::DirectoryChecksumMismatch);
+    assert_eq!(spans(&image), [expected]);
+    assert_eq!(found(&image)[0].0, Region::Footer);
+}
