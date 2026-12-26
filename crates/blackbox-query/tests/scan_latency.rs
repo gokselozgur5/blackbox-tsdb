@@ -70,3 +70,18 @@ fn range_across_a_block_edge_returns_one_row_from_each_side() {
     let found: Vec<_> = rows.iter().map(|(id, s)| (id.0, s.t_ns)).collect();
     assert_eq!(found, [(1, 499), (1, 500)]);
 }
+
+fn assert_same_rows(actual: &[(SeriesId, Sample)], expected: &[Sample]) {
+    for index in 0..actual.len().max(expected.len()) {
+        let got = actual.get(index).copied();
+        let want = expected.get(index).map(|&sample| (SeriesId(1), sample));
+        assert_eq!(got, want, "first differing row is {index}");
+    }
+}
+
+#[test]
+fn full_scan_returns_only_the_selected_series_in_time_order() {
+    let rows = scan(&image(), 0, SAMPLES - 1);
+    assert_eq!(rows.len(), 10_000);
+    assert_same_rows(&rows, &samples(1));
+}
