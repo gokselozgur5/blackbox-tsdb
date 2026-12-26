@@ -47,9 +47,24 @@ fn image(layout: [[i64; 2]; 3]) -> Vec<u8> {
     bytes
 }
 
+/// The reference result: a plain filter over the input samples.
+fn expected() -> Vec<Sample> {
+    (1..=6)
+        .map(|t_ns| Sample {
+            t_ns,
+            value: t_ns as f64,
+        })
+        .filter(|sample| (3..=4).contains(&sample.t_ns))
+        .collect()
+}
+
 #[test]
-fn both_layouts_open_as_sealed_segments() {
+fn both_layouts_scan_to_the_filtered_input() {
     for layout in [SPARSE, OVERLAPPING] {
-        IndexedSegmentView::open(&image(layout)).expect("view");
+        let image = image(layout);
+        let view = IndexedSegmentView::open(&image).expect("view");
+        let rows = view.scan_series(SeriesId(1), 3, 4).expect("scan");
+        let rows: Result<Vec<_>, _> = rows.collect();
+        assert_eq!(rows.expect("rows"), expected(), "{layout:?}");
     }
 }
