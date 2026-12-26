@@ -1,7 +1,8 @@
 use std::io::{self, Write};
 
 use blackbox_wal::{
-    scan_recovery, RecoveryAction, StorageError, WalFrame, WalHeader, WAL_HEADER_LEN,
+    decode_record, scan_recovery, MarkKind, RecoveryAction, SealMark, StorageError, WalFrame,
+    WalHeader, WalRecord, WAL_HEADER_LEN,
 };
 
 /// A failure to write the report or validate the WAL.
@@ -61,7 +62,10 @@ fn report_wal(bytes: &[u8], mut out: impl Write, json: bool) -> Result<(), Inspe
             }
         };
         let (series, t_ns) = (frame.series.0, frame.t_ns);
-        if json {
+        // Other payload sizes still print as records, so only a decoded mark is relabeled.
+        if let Ok((WalRecord::Mark(mark), _)) = decode_record(&bytes[offset..], offset as u64) {
+            write_mark(&mut out, json, &mark, offset, len)?;
+        } else if json {
             writeln!(
                 out,
                 r#"{{"type":"record","offset":{offset},"series":{series},"t_ns":"{t_ns}","frame_bytes":{len}}}"#
@@ -77,6 +81,47 @@ fn report_wal(bytes: &[u8], mut out: impl Write, json: bool) -> Result<(), Inspe
     write_tail(&mut out, json, "clean", offset)?;
     out.flush()?;
     Ok(())
+}
+
+fn write_mark(
+    out: &mut impl Write,
+    json: bool,
+    mark: &SealMark,
+    offset: usize,
+    len: usize,
+) -> io::Result<()> {
+    let kind = match mark.kind() {
+        MarkKind::Begin => "begin",
+        MarkKind::Committed => "committed",
+        MarkKind::Aborted => "aborted",
+    };
+    let (image_len, image_crc) = (mark.image_len(), mark.image_crc());
+    if json {
+        let name = json_escape(mark.name());
+        writeln!(
+            out,
+            r#"{{"type":"mark","offset":{offset},"kind":"{kind}","image_len":"{image_len}","image_crc":{image_crc},"name":"{name}","frame_bytes":{len}}}"#
+        )
+    } else {
+        // Escaping keeps a name with control characters on its own line.
+        let name = mark.name().escape_debug();
+        writeln!(
+            out,
+            "mark offset={offset} kind={kind} image_len={image_len} image_crc={image_crc} name={name} frame_bytes={len}"
+        )
+    }
+}
+
+fn json_escape(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '"' | '\\' => escaped.extend(['\\', c]),
+            '\0'..='\x1f' => escaped.push_str(&format!("\\u{:04x}", u32::from(c))),
+            _ => escaped.push(c),
+        }
+    }
+    escaped
 }
 
 fn write_tail(out: &mut impl Write, json: bool, status: &str, offset: usize) -> io::Result<()> {
