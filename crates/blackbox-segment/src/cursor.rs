@@ -86,6 +86,39 @@ fn merge<'e, I: Iterator<Item = Result<Sample, SegmentError>>>(
     })
 }
 
+/// Entries listed by one pass over a directory that is not in reverse scan order.
+const ENTRY_BATCH: usize = 64;
+
+/// Yield `entries` by descending maximum, then by reverse directory order.
+///
+/// Each pass lists the next `ENTRY_BATCH` entries, so heap use does not grow
+/// with the number of entries.
+fn by_descending_maximum<'e>(
+    entries: impl Iterator<Item = &'e DirectoryEntry> + Clone,
+) -> impl Iterator<Item = &'e DirectoryEntry> {
+    let key = |entry: &DirectoryEntry| (entry.max_t_ns, entry.min_t_ns, entry.offset);
+    let mut last = None;
+    std::iter::from_fn(move || {
+        // Kept in ascending order and yielded from the end.
+        let mut batch: Vec<&DirectoryEntry> = Vec::with_capacity(ENTRY_BATCH);
+        for entry in entries.clone() {
+            if last.is_some_and(|last| key(entry) >= last) {
+                continue;
+            }
+            if batch.len() == ENTRY_BATCH {
+                if key(entry) < key(batch[0]) {
+                    continue;
+                }
+                batch.remove(0);
+            }
+            batch.insert(batch.partition_point(|&kept| key(kept) < key(entry)), entry);
+        }
+        last = Some(key(batch.first()?));
+        Some(batch.into_iter().rev())
+    })
+    .flatten()
+}
+
 impl IndexedSegmentView<'_> {
     /// Yield matching samples in time order, preserving duplicates.
     ///
@@ -118,11 +151,13 @@ impl IndexedSegmentView<'_> {
         }))
     }
 
-    /// Yield the items of [`Self::scan_series`] in exactly the reverse order.
+    /// Yield the samples of [`Self::scan_series`] in exactly the reverse order.
     ///
-    /// Only overlapping blocks are held decoded at once, and a bad block yields
-    /// one error before scanning continues. If a later block of the series ends
-    /// before an earlier one, the selected entries are also listed and sorted.
+    /// Only overlapping blocks are held decoded at once. A bad block yields one
+    /// error when the scan reaches it and scanning continues, so with overlaps
+    /// the error is not at the mirrored position. If a later block of the series
+    /// ends before an earlier one, the directory is read again for every
+    /// `ENTRY_BATCH` blocks, listing at most that many entries at a time.
     pub fn scan_series_reverse(
         &self,
         series_id: SeriesId,
@@ -144,18 +179,16 @@ impl IndexedSegmentView<'_> {
         let in_order = selected
             .clone()
             .is_sorted_by(|a, b| a.max_t_ns >= b.max_t_ns);
-        let mut sorted: Vec<&DirectoryEntry> = Vec::new();
-        if !in_order {
-            sorted.extend(selected.clone());
-            sorted.sort_unstable_by_key(|entry| {
-                std::cmp::Reverse((entry.max_t_ns, entry.min_t_ns, entry.offset))
-            });
-        }
+        let rescan = (!in_order).then(|| by_descending_maximum(selected.clone()));
         let blocks = in_order.then_some(selected).into_iter().flatten();
-        Ok(merge(blocks.chain(sorted), true, move |entry| {
-            let samples = self.decode_range(entry, start_ns, end_ns)?;
-            Ok(samples.into_iter().rev().map(Ok))
-        }))
+        Ok(merge(
+            blocks.chain(rescan.into_iter().flatten()),
+            true,
+            move |entry| {
+                let samples = self.decode_range(entry, start_ns, end_ns)?;
+                Ok(samples.into_iter().rev().map(Ok))
+            },
+        ))
     }
 
     /// Validate one block and decode its samples inside the inclusive range.
