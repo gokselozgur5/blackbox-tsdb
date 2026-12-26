@@ -22,6 +22,37 @@ impl std::fmt::Display for StorageError {
 
 impl std::error::Error for StorageError {}
 
+/// An error returned when a checkpoint cannot be restored.
+#[derive(Debug, PartialEq, Eq)]
+pub enum CheckpointError {
+    /// The checkpoint was captured over a different backing slice.
+    ForeignBlock,
+    /// The captured position exceeds the reader's logical end.
+    BeyondValidBits {
+        /// Captured bit position.
+        position: usize,
+        /// Logical end of the reader being restored.
+        valid_bits: usize,
+    },
+}
+
+impl std::fmt::Display for CheckpointError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::ForeignBlock => f.write_str("checkpoint belongs to a different block"),
+            Self::BeyondValidBits {
+                position,
+                valid_bits,
+            } => write!(
+                f,
+                "checkpoint position {position} exceeds {valid_bits} valid bits"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for CheckpointError {}
+
 /// An in-memory reader for a bitstream borrowed for `'a`.
 ///
 /// Bits are read most significant bit first within each byte and field.
