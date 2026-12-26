@@ -44,7 +44,8 @@ impl Engine {
     /// Rebuild an engine from sealed images and their WAL.
     ///
     /// Supply images in publication order and a head carrying the limits.
-    /// Restored images have no registered file, so retention skips them.
+    /// Restored images have no registered file, so retention skips them:
+    /// this call takes bytes only. Use [Self::recover] to register files.
     /// See [Head::restored] and [Head::replayed] for the input contract.
     ///
     /// Every generation needs its own destination name. This call learns no
@@ -60,15 +61,18 @@ impl Engine {
         checkpoint::scan(wal)?
             .refuse_replaced(&sealed)
             .map_err(RestoreError::Checkpoint)?;
-        Ok(Self::with_images(head, sealed))
+        Ok(Self::with_images(
+            head,
+            sealed.into_iter().map(|image| (None, image)),
+        ))
     }
 
-    fn with_images(head: Head, sealed: Vec<Vec<u8>>) -> Self {
-        let sealed = sealed.into_iter().map(|image| {
+    fn with_images(head: Head, sealed: impl Iterator<Item = (Option<PathBuf>, Vec<u8>)>) -> Self {
+        let sealed = sealed.map(|(path, image)| {
             Arc::new(PublishedSegment {
                 level: 0,
                 image,
-                path: None,
+                path,
                 storage_path: None,
             })
         });
@@ -88,8 +92,13 @@ impl Engine {
     /// decided from those files and the decision is written to the log.
     ///
     /// Supply every published file of the log: a seal whose file is left out is
-    /// recorded as never published. The files are not registered for retention,
-    /// but their names are refused as seal destinations.
+    /// recorded as never published.
+    ///
+    /// The supplied paths are registered for retention, and their names are
+    /// refused as seal destinations. Supply each file once, under the ownership
+    /// rules of [Self::seal_file]: [Self::expire] queues these files for
+    /// removal. Levels are not recorded on disk, so every restored segment
+    /// comes back at level 0.
     ///
     /// A file named by `ReplacedSeal` is the one exception to supplying every
     /// published file. A file that retention removed counts as left out. If a
@@ -116,12 +125,14 @@ impl Engine {
             let files: Vec<_> = found.into_iter().map(file).collect();
             checkpoint::settle(wal, &mark, &files).map_err(RestoreError::Checkpoint)?;
         }
-        let reserved = paths
+        let paths: Vec<_> = paths
             .into_iter()
-            .map(|path| canonical_destination(&path).unwrap_or(path));
+            .map(|path| canonical_destination(&path).unwrap_or(path))
+            .collect();
+        let registered = paths.iter().cloned().map(Some).zip(images);
         Ok(Self {
-            reserved: reserved.collect(),
-            ..Self::with_images(head, images)
+            reserved: paths.clone(),
+            ..Self::with_images(head, registered)
         })
     }
 
