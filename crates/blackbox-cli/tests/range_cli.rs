@@ -468,3 +468,16 @@ fn a_read_survives_the_removal_of_old_segments() {
     }
     remover.join().unwrap();
 }
+
+#[cfg(unix)]
+#[test]
+fn refuses_a_segment_path_that_exists_but_cannot_be_read() {
+    let fixture = Fixture::create();
+    let link = fixture.0.join("x.seg");
+    std::os::unix::fs::symlink(fixture.0.join("missing"), link).unwrap();
+    let output = run_range(&fixture.0, "0", "200", &["1"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("No such file or directory"), "{stderr}");
+}
