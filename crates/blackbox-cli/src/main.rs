@@ -6,7 +6,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use blackbox_cli::{
-    inspect_segment, inspect_segment_json, inspect_wal, inspect_wal_json, stream_range,
+    inspect_segment, inspect_segment_json, inspect_wal, inspect_wal_json, stream_range, trace_view,
     InspectError, RangeError, SegmentInspectError,
 };
 use blackbox_wal::SeriesId;
@@ -15,6 +15,9 @@ fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if args.first().is_some_and(|command| command == "range") {
         return run_range(&args[1..]);
+    }
+    if args.first().is_some_and(|command| command == "view") {
+        return run_view(&args[1..]);
     }
     let [command, format, path, rest @ ..] = args.as_slice() else {
         return usage();
@@ -94,13 +97,43 @@ fn run_range(args: &[OsString]) -> ExitCode {
         eprintln!("{}", RangeError::ReversedBounds { start_ns, end_ns });
         return ExitCode::FAILURE;
     }
-    match stream_range(
+    let out = io::stdout().lock();
+    finish(stream_range(
         Path::new(&args[0]),
         start_ns,
         end_ns,
         &channels,
-        io::stdout().lock(),
-    ) {
+        out,
+    ))
+}
+
+fn run_view(args: &[OsString]) -> ExitCode {
+    let [dir, start, end, columns, ids @ ..] = args else {
+        return usage();
+    };
+    let columns = columns.to_str().and_then(|value| value.parse().ok());
+    let series: Option<Vec<_>> = ids.iter().map(|id| parse_u32(id).map(SeriesId)).collect();
+    let (Some(start_ns), Some(end_ns), Some(columns), Some(series)) =
+        (parse_i64(start), parse_i64(end), columns, series)
+    else {
+        return usage();
+    };
+    if series.is_empty() {
+        return usage();
+    }
+    let out = io::stdout().lock();
+    finish(trace_view(
+        Path::new(dir),
+        &series,
+        start_ns,
+        end_ns,
+        columns,
+        out,
+    ))
+}
+
+fn finish(result: Result<(), RangeError>) -> ExitCode {
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) if error.is_broken_pipe() => ExitCode::SUCCESS,
         Err(error) => {
@@ -123,5 +156,6 @@ fn usage() -> ExitCode {
     eprintln!("       blackbox-cli inspect segment <path> [--json] (read-only; verifies CRC-32C)");
     eprintln!("       --json emits one JSON object per line with decimal timestamp strings");
     eprintln!("       blackbox-cli range <dir> <start_ns> <end_ns> <series>...");
+    eprintln!("       blackbox-cli view <dir> <start_ns> <end_ns> <columns> <series>...");
     ExitCode::from(2)
 }

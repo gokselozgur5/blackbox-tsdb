@@ -1,6 +1,6 @@
 use blackbox_cli::{trace_points, trace_view};
 use blackbox_wal::{encode_sample, Sample, SeriesId, WalHeader};
-use std::{fs, path::PathBuf};
+use std::{fs, path::PathBuf, process::Command};
 
 /// Write a one-file recording holding `(series, t_ns, value)` rows.
 fn recording(name: &str, rows: &[(u32, i64, f64)]) -> (PathBuf, Vec<u8>) {
@@ -65,6 +65,26 @@ fn slower_series_align_to_the_first_without_looking_ahead() {
         "t_ns series_1 series_2\n10 1 -\n20 2 7\n30 3 7\n"
     );
     assert_eq!(view(40, 50), "t_ns series_1 series_2\n");
+    assert_eq!(fs::read(dir.join("ingest.wal")).unwrap(), before);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn view_command_prints_rows_within_the_column_budget() {
+    let rows: Vec<_> = (0..100).map(|t| (3, t, t as f64)).collect();
+    let (dir, before) = recording("command", &rows);
+    let view = |columns: &str| {
+        let output = Command::new(env!("CARGO_BIN_EXE_blackbox-cli"))
+            .arg("view")
+            .arg(&dir)
+            .args(["10", "20", columns, "3"])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        String::from_utf8(output.stdout).unwrap()
+    };
+    assert_eq!(view("2"), "t_ns series_3\n10 10\n20 20\n");
+    assert_eq!(view("80").lines().count(), 12);
     assert_eq!(fs::read(dir.join("ingest.wal")).unwrap(), before);
     fs::remove_dir_all(dir).unwrap();
 }
