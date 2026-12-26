@@ -1,12 +1,13 @@
 use blackbox_bridge::mcap_time::{
-    export_mcap_retaining_clocks, import_mcap_retaining_clocks, QueryClock, QUERY_CLOCK,
+    export_mcap_retaining_clocks, import_mcap_retaining_clocks, McapTimeError, QueryClock,
+    QUERY_CLOCK,
 };
-use blackbox_bridge::mcapout::McapChannel;
+use blackbox_bridge::mcapout::{McapChannel, McapOutError};
 use blackbox_engine::{engine::Engine, head::Head};
 use blackbox_wal::{
     AppendIo, ChannelKey, RepairIo, SeriesCatalog, SeriesId, WalAppender, WalHeader,
 };
-use std::io;
+use std::io::{self, BufWriter, Write};
 
 struct MemoryWal(Vec<u8>);
 
@@ -195,4 +196,32 @@ fn preserves_both_clocks_and_labels_the_query_timestamp() {
     )
     .unwrap();
     assert_eq!(message_clocks(&exported), vec![(100, 1 << 63)]);
+}
+
+struct FailingWriter;
+
+impl Write for FailingWriter {
+    fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+        Err(io::Error::other("write failed"))
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn reports_a_write_failure_hidden_by_a_buffer() {
+    let engine = Engine::new(Head::new(4, 8));
+    let mut output = BufWriter::with_capacity(1 << 16, FailingWriter);
+    let result = export_mcap_retaining_clocks(&mut output, &engine.snapshot().unwrap(), &[], &[]);
+    assert_eq!(result, Err(McapTimeError::Export(McapOutError::Io)));
+}
+
+#[test]
+fn leaves_nothing_buffered_after_a_successful_export() {
+    let engine = Engine::new(Head::new(4, 8));
+    let mut output = BufWriter::with_capacity(1 << 16, Vec::new());
+    export_mcap_retaining_clocks(&mut output, &engine.snapshot().unwrap(), &[], &[]).unwrap();
+    assert!(output.buffer().is_empty());
+    assert!(!output.get_ref().is_empty());
 }
