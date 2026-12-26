@@ -1,7 +1,10 @@
 //! Sample scans over indexed compressed blocks.
 
 use crate::{
-    blocks::{read_sample, read_timestamp, sample_decoders, timestamp_decoder, Sample, SeriesId},
+    blocks::{
+        decode_block, read_sample, read_timestamp, sample_decoders, timestamp_decoder, Sample,
+        SeriesId,
+    },
     footer::{block_bytes, validate_entry, SegmentError},
     prune::PruneError,
     views::IndexedSegmentView,
@@ -43,6 +46,37 @@ impl IndexedSegmentView<'_> {
                         .take_while(move |item| !matches!(item, Ok(sample) if sample.t_ns > end_ns))
                         .filter(move |item| !matches!(item, Ok(sample) if sample.t_ns < start_ns))
                 });
+            error.into_iter().map(Err).chain(samples)
+        }))
+    }
+
+    /// Yield the items of [`Self::scan_series`] in exactly the reverse order.
+    ///
+    /// Overlapping blocks are not merged by time. A bad block yields one error before scanning continues.
+    pub fn scan_series_reverse(
+        &self,
+        series_id: SeriesId,
+        start_ns: i64,
+        end_ns: i64,
+    ) -> Result<impl Iterator<Item = Result<Sample, SegmentError>> + '_, PruneError> {
+        if start_ns > end_ns {
+            return Err(PruneError::ReversedBounds { start_ns, end_ns });
+        }
+        let selected: Vec<_> = self.directory.select(series_id, start_ns, end_ns).collect();
+        Ok(selected.into_iter().rev().flat_map(move |entry| {
+            let bytes = block_bytes(self.image, entry);
+            let decoded = validate_entry(entry, bytes).and_then(|_| {
+                decode_block(bytes).map_err(|error| SegmentError::Block {
+                    offset: entry.offset,
+                    error,
+                })
+            });
+            let (mut samples, error) = match decoded {
+                Ok(block) => (block.samples, None),
+                Err(error) => (Vec::new(), Some(error)),
+            };
+            samples.retain(|sample| (start_ns..=end_ns).contains(&sample.t_ns));
+            let samples = samples.into_iter().rev().map(Ok);
             error.into_iter().map(Err).chain(samples)
         }))
     }
