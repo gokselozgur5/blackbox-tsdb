@@ -1,11 +1,13 @@
 use blackbox_wal::{
-    encode_sample, AppendIo, RepairIo, Sample, SeriesId, WalGroup, WalHeader, WAL_HEADER_LEN,
+    encode_sample, AppendError, AppendIo, GroupError, RepairIo, Sample, SeriesId, WalGroup,
+    WalHeader, WAL_HEADER_LEN,
 };
 use std::{io, num::NonZeroU64, num::NonZeroUsize};
 
 struct Disk {
     bytes: Vec<u8>,
     syncs: usize,
+    fail_sync: bool,
 }
 
 impl RepairIo for Disk {
@@ -17,6 +19,9 @@ impl RepairIo for Disk {
     }
     fn sync(&mut self) -> io::Result<()> {
         self.syncs += 1;
+        if self.fail_sync {
+            return Err(io::ErrorKind::Other.into());
+        }
         Ok(())
     }
 }
@@ -42,6 +47,7 @@ fn disk() -> Disk {
     Disk {
         bytes: header.encode().to_vec(),
         syncs: 0,
+        fail_sync: false,
     }
 }
 
@@ -95,6 +101,25 @@ fn frame_larger_than_the_threshold_is_durable_when_enqueue_returns() {
         let ticket = group.enqueue(0, SERIES, SAMPLE).unwrap();
         assert_eq!(ticket.outcome(), Some(&Ok(())));
         assert_eq!(group.durable_end(), WAL_HEADER_LEN + frame_len());
+    }
+    assert_eq!(disk.syncs, 1);
+}
+
+#[test]
+fn failed_threshold_flush_reports_on_the_ticket_and_poisons_the_session() {
+    let mut disk = disk();
+    disk.fail_sync = true;
+    {
+        let mut group = open(&mut disk, 1);
+        let ticket = group.enqueue(0, SERIES, SAMPLE).unwrap();
+        let failure = GroupError::Append(AppendError::Io(io::ErrorKind::Other).into());
+        assert_eq!(ticket.outcome(), Some(&Err(failure.clone())));
+        assert_eq!(group.durable_end(), WAL_HEADER_LEN);
+        assert_eq!(group.barrier(), Err(failure));
+        assert_eq!(
+            group.enqueue(1, SERIES, SAMPLE).unwrap_err(),
+            GroupError::Append(AppendError::Poisoned.into())
+        );
     }
     assert_eq!(disk.syncs, 1);
 }
