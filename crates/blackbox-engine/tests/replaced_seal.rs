@@ -557,3 +557,26 @@ fn every_file_of_an_open_seal_is_synced_before_it_is_committed() {
     let denied = || Err(RestoreError::Checkpoint(CheckpointError::Publish(kind)));
     assert_eq!(results, [denied(), denied()]);
 }
+
+/// The frame of a failed append stays in the log and the append is repeated, so
+/// the retried seal covers as many records as its image holds samples.
+#[test]
+fn a_failed_append_frame_does_not_hide_a_retried_seal() {
+    let store = Store::new("failed-append-frame");
+    let engine = interrupted_at(&store, 6);
+    let mut log = RecordingIo::new(store.wal());
+    // Call 2 syncs the sample, after its frame is written.
+    let kind = io::ErrorKind::Other;
+    log.inject(2, InjectedFault::Fail { kind });
+    let mut wal = WalAppender::open(&mut log).unwrap();
+    let sample = Sample {
+        t_ns: 101,
+        value: 1.0,
+    };
+    assert!(engine.append(&mut wal, ONE, sample).is_err());
+    drop(log);
+    seal_into(&store, &engine, "g2.seg", Some(101), &[100, 101], false);
+    let read = recover(&store, &["g1.seg", "g2.seg"]);
+    assert_eq!(read, replaced(&store, "g1.seg"));
+    assert_eq!(recover(&store, &["g2.seg"]), Ok(vec![100, 101]));
+}
