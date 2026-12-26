@@ -21,6 +21,33 @@ pub fn trace_points(
     Ok(fit(&traces[0], columns))
 }
 
+/// Return the `(min, max)` of one series for each of `columns` time slices.
+///
+/// The inclusive range is cut into equal slices, so every sample counts and a
+/// slice without samples is `None`. The recording is only read.
+pub fn trace_envelope(
+    dir: &Path,
+    series: SeriesId,
+    start_ns: i64,
+    end_ns: i64,
+    columns: usize,
+) -> Result<Vec<Option<(f64, f64)>>, RangeError> {
+    let traces = read_traces(dir, &[series], start_ns, end_ns)?;
+    let mut envelope = vec![None; columns];
+    // The wide type holds the length of the whole timestamp range.
+    let span = i128::from(end_ns) - i128::from(start_ns) + 1;
+    for sample in &traces[0] {
+        let offset = i128::from(sample.t_ns) - i128::from(start_ns);
+        let column = (offset * columns as i128 / span) as usize;
+        // Zero columns have no slot for any sample.
+        if let Some(slot) = envelope.get_mut(column) {
+            let (low, high) = slot.unwrap_or((sample.value, sample.value));
+            *slot = Some((low.min(sample.value), high.max(sample.value)));
+        }
+    }
+    Ok(envelope)
+}
+
 /// Write up to `columns` rows of the first series with the others aligned to it.
 ///
 /// Each other series shows its last value in the range at or before the row
