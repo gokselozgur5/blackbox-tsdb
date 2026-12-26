@@ -24,3 +24,35 @@ fn samples(id: u32) -> Vec<Sample> {
         })
         .collect()
 }
+
+/// One sealed segment holding series 1, then series 2, in blocks of 500.
+fn image() -> Vec<u8> {
+    let mut bytes = b"BSEG\x01\0\0\0".to_vec();
+    bytes.extend(0_i64.to_le_bytes());
+    bytes.extend((SAMPLES - 1).to_le_bytes());
+    let blocks = 2 * SAMPLES as usize / BLOCK;
+    bytes.extend((blocks as u32).to_le_bytes());
+    bytes.extend(checksum(&bytes).to_le_bytes());
+    let mut entries = Vec::new();
+    for series_id in [SeriesId(1), SeriesId(2)] {
+        for chunk in samples(series_id.0).chunks(BLOCK) {
+            let block = encode_block(series_id, chunk).expect("block");
+            entries.push(DirectoryEntry {
+                series_id,
+                sample_count: chunk.len() as u32,
+                min_t_ns: chunk[0].t_ns,
+                max_t_ns: chunk[chunk.len() - 1].t_ns,
+                offset: bytes.len() as u32,
+                len: block.len() as u32,
+            });
+            bytes.extend(block);
+        }
+    }
+    let index = bytes.len();
+    bytes.extend(entries.iter().flat_map(|entry| entry.to_bytes()));
+    let crc = checksum(&bytes[index..]);
+    bytes.extend((index as u64).to_le_bytes());
+    bytes.extend(crc.to_le_bytes());
+    bytes.extend(b"GESB");
+    bytes
+}
