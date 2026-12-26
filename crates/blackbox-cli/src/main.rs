@@ -6,9 +6,10 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use blackbox_cli::{
-    inspect_segment, inspect_segment_json, inspect_wal, inspect_wal_json, stream_range, trace_view,
-    InspectError, RangeError, SegmentInspectError,
+    inspect_segment, inspect_segment_json, inspect_wal, inspect_wal_json, preview_retention,
+    stream_range, trace_view, InspectError, RangeError, SegmentInspectError,
 };
+use blackbox_engine::retention::RetentionPolicy;
 use blackbox_wal::SeriesId;
 
 fn main() -> ExitCode {
@@ -18,6 +19,9 @@ fn main() -> ExitCode {
     }
     if args.first().is_some_and(|command| command == "view") {
         return run_view(&args[1..]);
+    }
+    if args.first().is_some_and(|command| command == "plan") {
+        return run_plan(&args[1..]);
     }
     let [command, format, path, rest @ ..] = args.as_slice() else {
         return usage();
@@ -132,6 +136,42 @@ fn run_view(args: &[OsString]) -> ExitCode {
     ))
 }
 
+fn run_plan(args: &[OsString]) -> ExitCode {
+    let [dir, now, limits @ ..] = args else {
+        return usage();
+    };
+    let (Some(now_ns), Some(policy)) = (parse_i64(now), parse_policy(limits)) else {
+        return usage();
+    };
+    match preview_retention(Path::new(dir), policy, now_ns, io::stdout().lock()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("cannot preview retention: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Reads one or both limits, each given at most once.
+fn parse_policy(args: &[OsString]) -> Option<RetentionPolicy> {
+    let mut policy = RetentionPolicy::default();
+    for pair in args.chunks(2) {
+        let [flag, value] = pair else {
+            return None;
+        };
+        let limit = match flag.to_str()? {
+            "--max-age" => &mut policy.max_age_ns,
+            "--max-bytes" => &mut policy.max_bytes,
+            _ => return None,
+        };
+        if limit.replace(value.to_str()?.parse().ok()?).is_some() {
+            return None;
+        }
+    }
+    (!args.is_empty()).then_some(policy)
+}
+
 fn finish(result: Result<(), RangeError>) -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -157,5 +197,7 @@ fn usage() -> ExitCode {
     eprintln!("       --json emits one JSON object per line with decimal timestamp strings");
     eprintln!("       blackbox-cli range <dir> <start_ns> <end_ns> <series>...");
     eprintln!("       blackbox-cli view <dir> <start_ns> <end_ns> <columns> <series>...");
+    eprintln!("       blackbox-cli plan <dir> <now_ns> [--max-age <ns>] [--max-bytes <n>]");
+    eprintln!("       plan needs at least one limit and only reads; no file is changed");
     ExitCode::from(2)
 }
