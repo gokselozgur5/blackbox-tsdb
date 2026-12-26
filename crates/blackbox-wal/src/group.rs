@@ -37,6 +37,7 @@ pub struct WalGroup<'a, B: ?Sized> {
     outcome: Arc<OnceLock<Result<(), GroupError>>>,
     capacity: NonZeroUsize,
     max_delay_ns: NonZeroU64,
+    byte_threshold: Option<NonZeroUsize>,
     last_now: u64,
     deadline: Option<u64>,
     closed: bool,
@@ -58,6 +59,7 @@ impl<'a, B: AppendIo + ?Sized> WalGroup<'a, B> {
             outcome: Arc::default(),
             capacity,
             max_delay_ns,
+            byte_threshold: None,
             last_now: 0,
             deadline: None,
             closed: false,
@@ -65,8 +67,20 @@ impl<'a, B: AppendIo + ?Sized> WalGroup<'a, B> {
         })
     }
 
+    /// Also flushes once the pending encoded frames reach `bytes`.
+    ///
+    /// The threshold is checked after each admitted sample, so a sample that
+    /// reaches it is flushed before [`Self::enqueue`] returns. It does not
+    /// limit the size of a frame.
+    #[must_use]
+    pub fn with_byte_threshold(mut self, bytes: NonZeroUsize) -> Self {
+        self.byte_threshold = Some(bytes);
+        self
+    }
+
     /// Polls for an expired batch before admitting a new sample.
     /// Capacity is checked after polling. Rejected samples do not start a batch.
+    /// A failed byte-threshold flush still returns the ticket, which holds the error.
     pub fn enqueue(
         &mut self,
         now: u64,
@@ -91,7 +105,15 @@ impl<'a, B: AppendIo + ?Sized> WalGroup<'a, B> {
             .map_err(|error| GroupError::Append(Arc::new(error)))?;
         self.pending += 1;
         self.deadline = Some(deadline);
-        Ok(GroupTicket(Arc::clone(&self.outcome)))
+        let ticket = GroupTicket(Arc::clone(&self.outcome));
+        if self
+            .byte_threshold
+            .is_some_and(|limit| self.bytes.len() >= limit.get())
+        {
+            // The ticket and `failure` both carry a persistence error.
+            let _ = self.flush();
+        }
+        Ok(ticket)
     }
 
     /// Returns the end offset of the last successfully synced batch or the opening length.
