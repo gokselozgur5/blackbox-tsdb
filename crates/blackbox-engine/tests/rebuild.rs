@@ -3,7 +3,42 @@ use blackbox_segment::{
     blocks::{encode_block, Sample as BlockSample, SeriesId as BlockSeries},
     directory::DirectoryEntry,
 };
-use blackbox_wal::crc32c;
+use blackbox_wal::{crc32c, AppendIo, RepairIo, Sample, SeriesId, WalAppender, WalHeader};
+use std::io;
+
+struct MemoryWal(Vec<u8>);
+
+impl MemoryWal {
+    fn new() -> Self {
+        let header = WalHeader {
+            flags: 0,
+            created_ns: 0,
+        };
+        Self(header.encode().to_vec())
+    }
+}
+
+impl RepairIo for MemoryWal {
+    fn read_snapshot(&mut self) -> io::Result<Vec<u8>> {
+        Ok(self.0.clone())
+    }
+
+    fn truncate(&mut self, len: u64) -> io::Result<()> {
+        self.0.truncate(len as usize);
+        Ok(())
+    }
+
+    fn sync(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl AppendIo for MemoryWal {
+    fn write_at_end(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+}
 
 /// Builds a segment holding one block for one series.
 fn image(series: u32, t_ns: i64) -> Vec<u8> {
@@ -42,4 +77,17 @@ fn sealed_series_count_toward_the_series_limit() {
             HeadError::TooManySeries
         ))
     );
+}
+
+fn sample(t_ns: i64) -> Sample {
+    Sample { t_ns, value: 1.0 }
+}
+
+#[test]
+fn replayed_records_become_head_samples() {
+    let mut log = MemoryWal::new();
+    let mut appender = WalAppender::open(&mut log).unwrap();
+    appender.append(SeriesId(2), sample(50)).unwrap();
+    let head = Head::new(2, 4).replayed(&log.0).unwrap();
+    assert_eq!(head.samples(SeriesId(2)), [sample(50)]);
 }
