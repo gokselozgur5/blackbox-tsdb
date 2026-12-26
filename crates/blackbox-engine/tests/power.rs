@@ -7,6 +7,8 @@ use blackbox_wal::{
 };
 use std::io;
 
+const SEEDS: [u64; 10] = [1, 2, 3, 5, 8, 13, 21, 34, 55, 89];
+
 // Series, timestamp and value bits.
 type Entry = (u32, i64, u64);
 
@@ -72,6 +74,47 @@ impl AppendIo for Disk {
     fn write_at_end(&mut self, bytes: &[u8]) -> io::Result<usize> {
         self.bytes.extend_from_slice(bytes);
         Ok(bytes.len())
+    }
+}
+
+// SplitMix64, so a printed seed rebuilds the same plan on every host.
+fn next(state: &mut u64) -> u64 {
+    *state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    let mut mixed = *state;
+    mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    mixed ^ (mixed >> 31)
+}
+
+fn plan(seed: u64) -> Plan {
+    let mut state = seed;
+    let mut t_ns = 0;
+    let count = next(&mut state) % 8;
+    // Timestamps never decrease, within a series or across series.
+    let mut entries: Vec<Entry> = (0..=count)
+        .map(|_| {
+            t_ns += (next(&mut state) % 3) as i64;
+            let series = 1 + (next(&mut state) % 3) as u32;
+            (series, t_ns, next(&mut state))
+        })
+        .collect();
+    let interrupted = entries.pop().expect("at least one entry");
+    // A sample frame is 26 bytes long.
+    let cut = match next(&mut state) % 3 {
+        0 => Cut::Write,
+        1 => Cut::Torn(1 + (next(&mut state) % 25) as usize),
+        _ => Cut::Sync,
+    };
+    // Half of the losses keep the whole frame, the rest cut inside it.
+    let keep = match next(&mut state) % 2 {
+        0 => 26,
+        _ => (next(&mut state) % 26) as usize,
+    };
+    Plan {
+        acked: entries,
+        interrupted,
+        cut,
+        keep,
     }
 }
 
@@ -190,6 +233,12 @@ fn acknowledged_a_survives_an_interrupted_b() {
         };
         assert_eq!(check(0, &plan), survives, "{plan:?}");
     }
+}
+
+#[test]
+fn a_seed_rebuilds_its_plan() {
+    let seed = SEEDS[0] << 32;
+    assert_eq!(format!("{:?}", plan(seed)), format!("{:?}", plan(seed)));
 }
 
 #[test]
