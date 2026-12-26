@@ -1,5 +1,8 @@
-use blackbox_wal::{plan_repair, scan_recovery, RepairError, RepairIo, StorageError};
+use blackbox_wal::{plan_repair, scan_recovery, RecoveryAction, RecoveryScan};
+use blackbox_wal::{RepairError, RepairIo, StorageError};
 use std::io;
+
+type Expected = Result<RecoveryScan, StorageError>;
 
 /// CRC-32C in its non-reflected form, so the reference shares no code with the library.
 fn reference_crc(bytes: &[u8]) -> u32 {
@@ -47,20 +50,46 @@ impl RepairIo for MemoryWal {
     }
 }
 
+/// The reference result for a log whose frame at `start` no longer matches its checksum.
+fn damaged(input: &[u8], start: usize, is_last: bool) -> Expected {
+    let word = |at: usize| u32::from_le_bytes(input[at..at + 4].try_into().unwrap());
+    let len = u16::from_le_bytes([input[start + 4], input[start + 5]]);
+    let end = start + 18 + usize::from(len);
+    let (error, action) = if end > input.len() {
+        let error = StorageError::BoundsViolation {
+            offset: start as u64,
+            len: end - start,
+        };
+        (error, RecoveryAction::TruncateIncompleteFrame)
+    } else {
+        let error = StorageError::CorruptFrame {
+            offset: start as u64,
+            expected_crc: word(start),
+            actual_crc: reference_crc(&input[start + 4..end]),
+        };
+        (error, RecoveryAction::TruncateChecksumMismatch)
+    };
+    let reaches_end = end >= input.len();
+    if is_last && reaches_end {
+        return Ok(RecoveryScan {
+            valid_prefix: start as u64,
+            action,
+        });
+    }
+    Err(error)
+}
+
 #[test]
 fn refuses_a_flipped_payload_bit_in_the_middle_of_three_frames() {
     let (mut input, ends) = build_log(&[b"first", b"second", b"third"]);
     input[ends[1] + 18] ^= 1;
-    let result = scan_recovery(&input);
+    let expected = damaged(&input, ends[1], false);
     assert!(
-        matches!(
-            result,
-            Err(StorageError::CorruptFrame { offset, .. }) if offset == ends[1] as u64
-        ),
-        "{result:?}"
+        matches!(expected, Err(StorageError::CorruptFrame { offset, .. }) if offset == ends[1] as u64)
     );
+    assert_eq!(scan_recovery(&input), expected);
     let mut wal = MemoryWal(input.clone());
     let planned = plan_repair(&mut wal).map(|plan| plan.scan());
-    assert_eq!(planned, result.map_err(RepairError::InvalidWal));
+    assert_eq!(planned, expected.map_err(RepairError::InvalidWal));
     assert_eq!(wal.0, input);
 }
