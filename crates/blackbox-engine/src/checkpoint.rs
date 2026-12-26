@@ -66,8 +66,8 @@ pub(crate) struct Log {
     pub(crate) open: Option<(SealMark, usize, u64)>,
     /// Unresolved begin marks that a later begin mark followed.
     followed: Vec<SealMark>,
-    /// The begin marks of the committed seals.
-    committed: Vec<SealMark>,
+    /// The begin marks of the committed seals and the sample records that each covers.
+    committed: Vec<(SealMark, usize)>,
 }
 
 impl Log {
@@ -75,7 +75,7 @@ impl Log {
     /// begin mark followed, refuses more copies of its image than committed.
     pub(crate) fn refuse_replaced(&self, images: &[Vec<u8>]) -> Result<(), CheckpointError> {
         for mark in &self.followed {
-            let same = |seal: &&SealMark| {
+            let same = |(seal, _): &&(SealMark, usize)| {
                 seal.image_len() == mark.image_len() && seal.image_crc() == mark.image_crc()
             };
             let seals = self.committed.iter().filter(same).count();
@@ -102,7 +102,8 @@ impl Log {
         for mark in &self.followed {
             let name = Some(OsStr::new(mark.name()));
             let holds = |i: &usize| paths[*i].file_name() == name && mark.names_image(&images[*i]);
-            let seals = self.committed.iter().filter(|seal| *seal == mark).count();
+            let seals = self.committed.iter().filter(|(seal, _)| seal == mark);
+            let seals = seals.count();
             let open = self.open.as_ref().is_some_and(|(open, ..)| open == mark);
             let allowed = seals + usize::from(open);
             if let Some(i) = (0..paths.len()).filter(holds).nth(allowed) {
@@ -115,7 +116,8 @@ impl Log {
         let name = Some(OsStr::new(mark.name()));
         let mut named = (0..paths.len()).filter(|&i| paths[i].file_name() == name);
         // As many files with this name and image belong to committed seals.
-        let seals = self.committed.iter().filter(|seal| **seal == mark).count();
+        let seals = self.committed.iter().filter(|(seal, _)| *seal == mark);
+        let seals = seals.count();
         let holds = |&i: &usize| mark.names_image(&images[i]);
         let mut files: Vec<_> = named.clone().filter(holds).collect();
         // Any of them may be the file of the open seal, so all are returned.
@@ -124,7 +126,7 @@ impl Log {
         }
         let committed = |i: usize| {
             let mut seals = self.committed.iter();
-            seals.any(|seal| seal.name() == mark.name() && seal.names_image(&images[i]))
+            seals.any(|(seal, _)| seal.name() == mark.name() && seal.names_image(&images[i]))
         };
         if !files.is_empty() {
             self.unsealed.drain(..cut);
@@ -164,7 +166,7 @@ pub(crate) fn scan(wal: &[u8]) -> Result<Log, RestoreError> {
     // The last unresolved begin mark, the samples before it and its offset.
     let mut open: Option<(SealMark, usize, u64)> = None;
     let mut followed = Vec::new();
-    let mut committed: Vec<SealMark> = Vec::new();
+    let mut committed = Vec::new();
     let mut offset = WAL_HEADER_LEN;
     while offset < wal.len() {
         let (record, consumed) =
@@ -185,7 +187,7 @@ pub(crate) fn scan(wal: &[u8]) -> Result<Log, RestoreError> {
                     .ok_or(RestoreError::Checkpoint(unmatched))?;
                 if mark.kind() == MarkKind::Committed {
                     unsealed.drain(..cut);
-                    committed.push(begin);
+                    committed.push((begin, cut));
                 }
             }
         }
