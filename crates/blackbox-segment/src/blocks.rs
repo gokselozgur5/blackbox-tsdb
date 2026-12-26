@@ -291,7 +291,7 @@ std::thread_local! {
     pub(crate) static FLOAT_MATERIALIZATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-fn materialize_sample(t_ns: i64, bits: u64) -> Sample {
+pub(crate) fn materialize_sample(t_ns: i64, bits: u64) -> Sample {
     #[cfg(test)]
     FLOAT_MATERIALIZATIONS.with(|count| count.set(count.get() + 1));
     Sample {
@@ -319,7 +319,7 @@ fn read_sample_bits(
     Ok((t_ns, bits))
 }
 
-fn visit_samples(
+pub(crate) fn visit_samples(
     block: &[u8],
     mut visit: impl FnMut(i64, u64) -> Result<(), BlockError>,
 ) -> Result<BlockHeader, BlockError> {
