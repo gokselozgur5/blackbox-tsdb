@@ -481,3 +481,32 @@ fn refuses_a_segment_path_that_exists_but_cannot_be_read() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("No such file or directory"), "{stderr}");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_read_does_not_keep_the_image_of_a_reused_name() {
+    let fixture = Fixture::create();
+    let at = |name: &str| fixture.0.join(name);
+    let one = |t| (SeriesId(1), sample(t, 1.0));
+    write_segment(&at("a.seg"), &[one(1)]);
+    let made = Command::new("mkfifo").arg(at("b.seg")).status().unwrap();
+    assert!(made.success());
+    write_segment(&at("c.seg"), &[one(3)]);
+    let dir = fixture.0.clone();
+    let read = std::thread::spawn(move || run_range(&dir, "1", "9", &["1"]));
+    // This open returns once the reader has read a.seg and opened b.seg.
+    let mut options = fs::OpenOptions::new();
+    let mut pipe = options.write(true).open(at("b.seg")).unwrap();
+    // The three segments are merged into d.seg, then a new one is named a.seg.
+    write_segment(&at("d.seg"), &[one(1), one(2), one(3)]);
+    for name in ["a.seg", "b.seg", "c.seg"] {
+        fs::remove_file(at(name)).unwrap();
+    }
+    write_segment(&at("a.seg"), &[one(4)]);
+    std::io::Write::write_all(&mut pipe, &segment_image(&[one(2)])).unwrap();
+    drop(pipe);
+    let output = read.join().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    assert_eq!(output.stdout, [1, 2, 3, 4].map(|t| row(1, t, 1.0)).concat());
+}
