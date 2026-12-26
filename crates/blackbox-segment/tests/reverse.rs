@@ -125,3 +125,26 @@ fn a_bad_block_yields_one_error_and_the_scan_continues() {
         })
     ));
 }
+
+#[test]
+fn reverse_scan_reports_the_same_block_error_as_the_forward_scan() {
+    let mut bytes = image(&[&[(0, 0.0), (0, 0.0), (0, 0.0)]]);
+    let index = bytes.len() - 16 - 32;
+    // Declare two samples and turn the third value record into a window reuse.
+    bytes[40..44].copy_from_slice(&2u32.to_le_bytes());
+    let bit_len = u32::from_le_bytes(bytes[44..48].try_into().unwrap()) + 1;
+    bytes[44..48].copy_from_slice(&bit_len.to_le_bytes());
+    bytes[index - 1] = 0x40;
+    let crc = checksum(&bytes[36..index]);
+    bytes[32..36].copy_from_slice(&crc.to_le_bytes());
+    bytes[index + 4..index + 8].copy_from_slice(&2u32.to_le_bytes());
+    let footer = index + 32;
+    let crc = checksum(&bytes[index..footer]);
+    bytes[footer + 8..footer + 12].copy_from_slice(&crc.to_le_bytes());
+    let view = IndexedSegmentView::open(&bytes).unwrap();
+    let forward: Vec<_> = view.scan_series(SERIES, 0, 0).unwrap().collect();
+    let reverse: Vec<_> = view.scan_series_reverse(SERIES, 0, 0).unwrap().collect();
+    let error = BlockError::InvalidSampleCount;
+    assert_eq!(forward, [Err(SegmentError::Block { offset: 32, error })]);
+    assert_eq!(reverse, forward);
+}
