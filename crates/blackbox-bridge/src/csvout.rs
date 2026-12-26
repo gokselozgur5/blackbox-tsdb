@@ -14,7 +14,8 @@ pub enum CsvOutError<E> {
 /// Write replay rows in input order using the `channel,t_ns,value` header.
 ///
 /// The channel lookup must return unique names that map back to the original
-/// series in the import schema. Timestamps use decimal nanoseconds.
+/// series in the import schema. Timestamps use decimal nanoseconds. A NaN
+/// other than [`f64::NAN`] is written as `NaN:` and its 16 hex digit bits.
 pub fn export_csv<'a, W, E>(
     mut output: W,
     rows: impl IntoIterator<Item = Result<(SeriesId, Sample), E>>,
@@ -31,10 +32,19 @@ where
         let (series, sample) = row.map_err(CsvOutError::Replay)?;
         let channel = channel_name(series).ok_or(CsvOutError::UnknownSeries { series })?;
         write_channel(&mut output, channel).map_err(CsvOutError::Io)?;
-        writeln!(output, ",{},{}", sample.t_ns, sample.value).map_err(CsvOutError::Io)?;
+        write!(output, ",{},", sample.t_ns).map_err(CsvOutError::Io)?;
+        write_value(&mut output, sample.value).map_err(CsvOutError::Io)?;
         count += 1;
     }
     Ok(count)
+}
+
+fn write_value(output: &mut impl Write, value: f64) -> io::Result<()> {
+    if value.is_nan() && value.to_bits() != f64::NAN.to_bits() {
+        writeln!(output, "NaN:{:016x}", value.to_bits())
+    } else {
+        writeln!(output, "{value}")
+    }
 }
 
 fn write_channel(output: &mut impl Write, channel: &str) -> io::Result<()> {
