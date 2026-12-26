@@ -401,6 +401,26 @@ fn recover_refuses_generations_of_two_logs_with_the_same_file_name() {
     assert_eq!(read, Ok(vec![100, 100]));
 }
 
+#[test]
+fn recover_refuses_an_earlier_log_file_named_like_a_retried_seal() {
+    let (store, _) = reopened_after_commit("earlier-log-retried-name");
+    let (flags, created_ns) = (0, 0);
+    let header = WalHeader { flags, created_ns };
+    fs::write(store.file("log.wal"), header.encode()).unwrap();
+    let bytes = fs::read(store.file("log.wal")).unwrap();
+    let engine = Engine::reopen(Head::new(2, 8), vec![image()], &bytes).unwrap();
+    seal_into(&store, &engine, "b/g1.seg", Some(100), &[100], true);
+    seal_into(&store, &engine, "g2.seg", None, &[100], false);
+    assert_eq!(times(&engine), [100, 100]);
+    let read = recover(&store, &["a/g1.seg", "g2.seg"]);
+    assert_eq!(read, replaced(&store, "a/g1.seg"));
+    // Leaving out the named file loses its sample.
+    assert_eq!(recover(&store, &["g2.seg"]), Ok(vec![100]));
+    fs::rename(store.file("a/g1.seg"), store.file("a/old.seg")).unwrap();
+    let read = recover(&store, &["a/old.seg", "g2.seg"]);
+    assert_eq!(read, Ok(vec![100, 100]));
+}
+
 /// Appends `samples`, then fails to publish the image of `times` as `b/g1.seg`
 /// after its begin mark is written.
 fn fail_to_publish(store: &Store, engine: &Engine, samples: &[i64], times: &[i64]) {
