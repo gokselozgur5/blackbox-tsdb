@@ -1,6 +1,9 @@
-use blackbox_engine::{engine::Engine, head::Head};
+use blackbox_engine::{
+    engine::{Engine, EngineError},
+    head::Head,
+};
 use blackbox_segment::{blocks, directory::DirectoryEntry, footer::SegmentView};
-use blackbox_wal::{crc32c, LockedWal, Sample, SeriesId, WalAppender, WalHeader};
+use blackbox_wal::{crc32c, AppendIo, LockedWal, Sample, SeriesId, WalAppender, WalHeader};
 use std::{fs, path::PathBuf};
 
 const ONE: SeriesId = SeriesId(1);
@@ -92,4 +95,31 @@ fn a_checkpointed_seal_publishes_the_image_once() {
     assert_eq!(fs::read(&path).unwrap(), image(&[100]));
     let view = engine.snapshot().unwrap();
     assert_eq!(view.scan(ONE, 0, 200).unwrap(), [sample(100)]);
+}
+
+/// Appends one sample at each time, then seals them all into `g1.seg`.
+fn seal_into(store: &Store, log: &mut impl AppendIo, times: &[i64]) -> Result<(), EngineError> {
+    let engine = Engine::new(Head::new(2, 8));
+    let mut wal = WalAppender::open(log).unwrap();
+    for &t_ns in times {
+        engine.append(&mut wal, ONE, sample(t_ns)).unwrap();
+    }
+    engine.seal_file_checkpointed(&mut wal, &store.file("g1.seg"), image(times))
+}
+
+fn scan(engine: &Engine) -> Vec<i64> {
+    let view = engine.snapshot().unwrap();
+    let samples = view.scan(ONE, i64::MIN, i64::MAX).unwrap();
+    samples.iter().map(|sample| sample.t_ns).collect()
+}
+
+#[test]
+fn reopen_reads_committed_records_from_the_segment_only() {
+    for (name, times) in [("frontier", &[100][..]), ("older", &[100, 101])] {
+        let store = Store::new(name);
+        seal_into(&store, &mut store.wal(), times).unwrap();
+        let log = fs::read(store.file("log.wal")).unwrap();
+        let engine = Engine::reopen(Head::new(2, 8), vec![image(times)], &log).unwrap();
+        assert_eq!(scan(&engine), times);
+    }
 }
