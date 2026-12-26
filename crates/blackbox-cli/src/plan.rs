@@ -3,8 +3,22 @@ use std::{fs, io, io::Write, path::Path, path::PathBuf};
 use blackbox_engine::retention::{plan_retention, RetentionPolicy, SealedSegment};
 use blackbox_segment::footer::SegmentHeader;
 
-/// Reads the path, latest timestamp and length of each `.seg` file, read-only.
-fn inventory(dir: &Path) -> io::Result<Vec<(PathBuf, i64, u64)>> {
+use crate::range::is_gone;
+
+/// Path, latest timestamp and length of one segment.
+type Entry = (PathBuf, i64, u64);
+
+/// Reads each `.seg` file, read-only, until one listing loses no segment.
+fn inventory(dir: &Path) -> io::Result<Vec<Entry>> {
+    loop {
+        if let Some(found) = scan(dir)? {
+            return Ok(found);
+        }
+    }
+}
+
+/// Lists `dir` once, or returns `None` if a listed segment disappeared.
+fn scan(dir: &Path) -> io::Result<Option<Vec<Entry>>> {
     let mut found = Vec::new();
     for entry in fs::read_dir(dir)? {
         let path = entry?.path();
@@ -15,15 +29,34 @@ fn inventory(dir: &Path) -> io::Result<Vec<(PathBuf, i64, u64)>> {
             let message = format!("{}: {reason}", path.display());
             io::Error::new(io::ErrorKind::InvalidData, message)
         };
+        // A writer may put the name back before `is_gone` looks, so any entry
+        // that is not a link also counts as a segment that disappeared.
+        let vanished = |error: &io::Error| {
+            is_gone(&path, error)
+                || error.kind() == io::ErrorKind::NotFound
+                    && fs::symlink_metadata(&path).is_ok_and(|now| !now.is_symlink())
+        };
+        let named = |error: io::Error| {
+            let message = format!("{}: {error}", path.display());
+            io::Error::new(error.kind(), message)
+        };
         // Reading a pipe would block, so only regular files are opened.
-        if !fs::metadata(&path)?.is_file() {
-            return Err(invalid("not a regular file".into()));
-        }
-        let image = fs::read(&path)?;
+        let image = match fs::metadata(&path) {
+            Ok(metadata) if !metadata.is_file() => {
+                return Err(invalid("not a regular file".into()));
+            }
+            Ok(_) => fs::read(&path),
+            Err(error) => Err(error),
+        };
+        let image = match image {
+            Ok(image) => image,
+            Err(error) if vanished(&error) => return Ok(None),
+            Err(error) => return Err(named(error)),
+        };
         let header = SegmentHeader::parse(&image).map_err(|error| invalid(error.to_string()))?;
         found.push((path, header.max_t_ns, image.len() as u64));
     }
-    Ok(found)
+    Ok(Some(found))
 }
 
 /// Report what retention under `policy` at `now_ns` would remove from `dir`.
