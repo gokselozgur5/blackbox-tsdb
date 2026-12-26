@@ -14,6 +14,8 @@ pub enum Region {
     Directory,
     Data,
     Footer,
+    /// Directory or footer: the checksum difference does not tell them apart.
+    Undetermined,
 }
 
 /// One integrity failure and the bytes it affects.
@@ -25,6 +27,11 @@ pub struct Finding {
 }
 
 /// Check a segment image and return every finding; an intact image has none.
+///
+/// A directory checksum mismatch is attributed under the model of a single
+/// damaged byte. It names the footer or the directory only when that model
+/// allows exactly one of them, and is otherwise [`Region::Undetermined`], with
+/// a span from the directory start to the end of the image.
 pub fn scrub(image: &[u8]) -> Vec<Finding> {
     let mut findings = Vec::new();
     let header = SegmentHeader::parse(image).map_err(|error| {
@@ -85,7 +92,21 @@ fn check_blocks(
     }
 }
 
-/// Load the directory, or say whether it or the footer is damaged.
+/// Say whether one damaged byte among `length` directory bytes can change the
+/// CRC-32C by `difference`, which must be nonzero.
+fn one_byte_explains(mut difference: u32, length: usize) -> bool {
+    (0..length).any(|_| {
+        // Undo the eight CRC steps of one byte. After as many rounds as the
+        // distance of the damaged byte from the end, only its error remains.
+        for _ in 0..8 {
+            let bit = difference >> 31;
+            difference = ((difference ^ (0x82f6_3b78 * bit)) << 1) | bit;
+        }
+        difference <= u32::from(u8::MAX)
+    })
+}
+
+/// Load the directory, or say which of it and the footer is damaged, if known.
 fn check_index(image: &[u8], count: Option<u32>) -> Result<BlockDirectory, Finding> {
     let end = image.len().saturating_sub(16).max(32);
     let footer = |error| Finding {
@@ -113,15 +134,24 @@ fn check_index(image: &[u8], count: Option<u32>) -> Result<BlockDirectory, Findi
                 None => !length.is_multiple_of(ENTRY_LEN as u64),
             };
             let stored = u32::from_le_bytes(image[end + 8..end + 12].try_into().unwrap());
-            let difference = (stored ^ crc32c(&image[start..end])).to_le_bytes();
             if misplaced {
-                Err(footer(SegmentError::InvalidDirectoryOffset))
-            } else if difference.iter().filter(|&&byte| byte != 0).count() == 1 {
-                // Only the stored checksum is off, in a single byte.
-                Err(footer(SegmentError::DirectoryChecksumMismatch))
-            } else {
-                Err(directory(start, SegmentError::DirectoryChecksumMismatch))
+                return Err(footer(SegmentError::InvalidDirectoryOffset));
             }
+            let difference = stored ^ crc32c(&image[start..end]);
+            // A damaged footer checksum changes only the bytes that were hit.
+            let bytes = difference.to_le_bytes();
+            let one_in_footer = bytes.iter().filter(|&&byte| byte != 0).count() == 1;
+            let one_in_directory = one_byte_explains(difference, end - start);
+            let mismatch = SegmentError::DirectoryChecksumMismatch;
+            Err(match (one_in_footer, one_in_directory) {
+                (true, false) => footer(mismatch),
+                (false, true) => directory(start, mismatch),
+                _ => Finding {
+                    region: Region::Undetermined,
+                    span: start..image.len(),
+                    error: mismatch,
+                },
+            })
         }
         Err(error) => Err(footer(error)),
     }

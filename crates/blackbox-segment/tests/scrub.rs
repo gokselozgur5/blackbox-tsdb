@@ -118,6 +118,7 @@ fn leaves_a_two_byte_footer_checksum_error_undetermined() {
         SegmentError::DirectoryChecksumMismatch,
     );
     assert_eq!(spans(&image), [expected]);
+    assert_eq!(found(&image)[0].0, Region::Undetermined);
 }
 
 /// Seal one single-sample block per series, returning the image and directory start.
@@ -163,4 +164,5 @@ fn leaves_a_one_byte_directory_checksum_error_undetermined() {
     assert_eq!(before ^ checksum(&image[index..end]), 0x4c00_0000);
     let expected = (index..image.len(), SegmentError::DirectoryChecksumMismatch);
     assert_eq!(spans(&image), [expected]);
+    assert_eq!(found(&image)[0].0, Region::Undetermined);
 }
