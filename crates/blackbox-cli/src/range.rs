@@ -429,6 +429,9 @@ mod tests {
         assert!(stands(&[("a", 1), ("b", 1), ("c", 1)]));
         assert!(!stands(&[("c", 1)]));
         assert!(!stands(&[("a", 1), ("b", 2), ("c", 1)]));
+        assert!(stands(&[("0", 1), ("a", 1), ("aa", 1), ("b", 1)]));
+        assert!(!stands(&[("a", 1)]));
+        assert!(!stands(&[]));
     }
 
     #[test]
