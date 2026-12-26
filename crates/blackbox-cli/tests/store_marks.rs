@@ -75,3 +75,29 @@ fn refuses_seal_marks_by_name_and_keeps_the_log() {
     assert!(message.contains("seal mark"), "{message}");
     assert!(message.contains("offset 42"), "{message}");
 }
+
+#[test]
+fn refused_open_keeps_a_torn_tail() {
+    let mut log = Memory(one_sample_log());
+    let begin = SealMark::begin(4, 0xdeadbeef, b"g1.seg").unwrap();
+    let mut wal = WalAppender::open(&mut log).unwrap();
+    wal.append_mark(&begin).unwrap();
+    wal.append_mark(&begin.committed()).unwrap();
+    log.0.extend([1, 2, 3]);
+    let (opened, after) = open_log("sealed-torn", &log.0);
+    let error = opened.unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    let message = error.to_string();
+    assert!(message.contains("seal mark"), "{message}");
+    assert!(message.contains("offset 42"), "{message}");
+    assert_eq!(after, log.0);
+}
+
+#[test]
+fn repairs_a_torn_tail_without_seal_marks() {
+    let mut log = one_sample_log();
+    log.extend([1, 2, 3]);
+    let (opened, after) = open_log("torn", &log);
+    assert_eq!(opened.unwrap().len(), 1);
+    assert_eq!(after, one_sample_log());
+}
