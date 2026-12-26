@@ -7,7 +7,10 @@ use blackbox_segment::blocks::{Sample as BlockSample, SeriesId as BlockSeries};
 use blackbox_segment::footer::SegmentError;
 use blackbox_segment::prune::PruneError;
 use blackbox_segment::views::IndexedSegmentView;
-use blackbox_wal::{decode_sample, Sample, SeriesId, StorageError, WalHeader, WAL_HEADER_LEN};
+use blackbox_wal::{
+    decode_record, MarkKind, Sample, SealMark, SeriesId, StorageError, WalHeader, WalRecord,
+    WAL_HEADER_LEN,
+};
 
 /// A range stream could not be read or written.
 #[derive(Debug)]
@@ -79,12 +82,33 @@ fn load_head(path: &Path) -> Result<Vec<(SeriesId, Sample)>, RangeError> {
     let bytes = fs::read(path).map_err(RangeError::Io)?;
     WalHeader::decode(&bytes).map_err(RangeError::InvalidWal)?;
     let mut samples = Vec::new();
+    // The last unresolved begin mark, the samples before it and its offset.
+    let mut open: Option<(SealMark, usize, u64)> = None;
     let mut offset = WAL_HEADER_LEN;
     while offset < bytes.len() {
-        let (series, sample, consumed) =
-            decode_sample(&bytes[offset..], offset as u64).map_err(RangeError::InvalidWal)?;
-        samples.push((series, sample));
+        let at = offset as u64;
+        let (record, consumed) =
+            decode_record(&bytes[offset..], at).map_err(RangeError::InvalidWal)?;
+        match record {
+            WalRecord::Sample(series, sample) => samples.push((series, sample)),
+            WalRecord::Mark(mark) if mark.kind() == MarkKind::Begin => {
+                open = Some((mark, samples.len(), at));
+            }
+            WalRecord::Mark(mark) => {
+                let (_, cut, _) = open
+                    .take()
+                    .filter(|(begin, ..)| mark == begin.committed() || mark == begin.aborted())
+                    .ok_or(RangeError::UnmatchedMark { offset: at })?;
+                if mark.kind() == MarkKind::Committed {
+                    samples.drain(..cut);
+                }
+            }
+        }
         offset += consumed;
+    }
+    if let Some((mark, _, offset)) = open {
+        let name = mark.name().to_owned();
+        return Err(RangeError::OpenSeal { name, offset });
     }
     Ok(samples)
 }
