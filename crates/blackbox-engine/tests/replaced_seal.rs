@@ -370,3 +370,26 @@ fn a_committed_file_does_not_refuse_an_open_seal_of_another_image() {
     fail_to_publish(&store, &engine, &[101, 102], &[101, 102]);
     assert_eq!(recover(&store, &["a/g1.seg"]), Ok(vec![100, 101, 102]));
 }
+
+#[cfg(unix)]
+#[test]
+fn every_file_of_an_open_seal_is_synced_before_it_is_committed() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (store, engine) = reopened_after_commit("unsynced-directory");
+    seal_into(&store, &engine, "b/g1.seg", Some(100), &[100], true);
+    let file = |name| (store.file(name), fs::read(store.file(name)).unwrap());
+    let (a, b) = (file("a/g1.seg"), file("b/g1.seg"));
+    let mode = |bits| {
+        let permissions = fs::Permissions::from_mode(bits);
+        fs::set_permissions(store.file("b"), permissions).unwrap();
+    };
+    // The directory stays searchable but cannot be opened to be synced.
+    mode(0o300);
+    let results = [vec![a.clone(), b.clone()], vec![b, a]]
+        .map(|sealed| Engine::recover(Head::new(2, 8), sealed, &mut store.wal()).map(|_| ()));
+    mode(0o700);
+    let kind = io::ErrorKind::PermissionDenied;
+    let denied = || Err(RestoreError::Checkpoint(CheckpointError::Publish(kind)));
+    assert_eq!(results, [denied(), denied()]);
+}
