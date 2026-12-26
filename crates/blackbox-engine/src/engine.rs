@@ -10,7 +10,7 @@ use crate::{
     seal::{seal, FileSeal, SealError, SealStorage},
     snapshot::{PublishedSegment, Snapshot},
 };
-use blackbox_wal::{AppendIo, Sample, SeriesId, WalAppender};
+use blackbox_wal::{AppendIo, MarkKind, Sample, SeriesId, WalAppender};
 use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
@@ -193,7 +193,7 @@ impl Engine {
     /// headroom for the image capacity and the remaining live buffers to fit
     /// together, including any buffers pinned by readers.
     pub fn seal(&self, storage: &mut impl SealStorage, image: Vec<u8>) -> Result<(), EngineError> {
-        self.publish_segment(storage, image, None, 0)
+        self.publish_segment(storage, image, None, 0, |_, _| Ok(()))
     }
 
     /// Seal into a private directory and register the file for retention.
@@ -216,7 +216,8 @@ impl Engine {
         level: u32,
     ) -> Result<(), EngineError> {
         let path = canonical_destination(path).map_err(inspect_destination)?;
-        self.publish_segment(&mut FileSeal::new(path.clone()), image, Some(path), level)
+        let storage = &mut FileSeal::new(path.clone());
+        self.publish_segment(storage, image, Some(path), level, |_, _| Ok(()))
     }
 
     fn publish_segment(
@@ -225,6 +226,7 @@ impl Engine {
         image: Vec<u8>,
         path: Option<PathBuf>,
         level: u32,
+        mut mark: impl FnMut(MarkKind, &[u8]) -> Result<(), EngineError>,
     ) -> Result<(), EngineError> {
         let pending = self.writer.lock().map_err(|_| EngineError::Poisoned)?;
         let mut state = self.state.lock().map_err(|_| EngineError::Poisoned)?;
@@ -271,7 +273,9 @@ impl Engine {
         });
         Arc::make_mut(&mut next.sealed).push(Arc::clone(&segment));
         next.head = Arc::new(next.head.retired());
+        mark(MarkKind::Begin, &segment.image)?;
         seal(storage, &segment.image, || {
+            mark(MarkKind::Committed, &segment.image)?;
             *self.state.lock().map_err(|_| EngineError::Poisoned)? = next;
             Ok(())
         })
