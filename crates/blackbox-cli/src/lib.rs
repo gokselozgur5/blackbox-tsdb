@@ -2,6 +2,7 @@
 
 mod frame;
 mod hangup;
+mod plan;
 mod queue;
 mod range;
 mod reader;
@@ -14,6 +15,7 @@ mod traceview;
 mod walview;
 
 pub use frame::{decode_payload, encode_frame, IngestSample, SAMPLE_FRAME_LEN, SAMPLE_PAYLOAD_LEN};
+pub use plan::preview_retention;
 pub use queue::{FrameQueue, IngestGate};
 pub use range::{stream_range, RangeError};
 pub use reader::read_sample;
