@@ -24,6 +24,8 @@ pub enum CheckpointError {
     ImageMismatch(PathBuf),
     /// This file holds the image of a seal that was retried as another file,
     /// so reading it could return its samples twice.
+    /// Remove the named file and recover again. The samples stay in the log or
+    /// in the segment of the later seal.
     ReplacedSeal(PathBuf),
     /// The file of an open seal could not be published again.
     Publish(std::io::ErrorKind),

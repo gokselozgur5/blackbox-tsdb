@@ -82,6 +82,11 @@ impl Engine {
     /// Supply every published file of the log: a seal whose file is left out is
     /// recorded as never published. The files are not registered for retention,
     /// but their names are refused as seal destinations.
+    ///
+    /// A file named by `ReplacedSeal` is the one exception to supplying every
+    /// published file. A file that retention removed counts as left out. If a
+    /// later seal reused its file name for an identical image, that seal is
+    /// recorded as never published.
     pub fn recover<B: AppendIo + ?Sized>(
         head: Head,
         sealed: Vec<(PathBuf, Vec<u8>)>,
@@ -279,6 +284,12 @@ impl Engine {
     /// Retry a failed publication as for [Self::seal_file], through a new
     /// appender if writing a mark failed. The name of `path` must be 1 to 218
     /// bytes of UTF-8.
+    /// Retry with the same destination. After a retry under another name,
+    /// recovery refuses the first file if it was published.
+    ///
+    /// Marks store the file name without its directory. Do not reuse a file
+    /// name in another directory for the same log, not even after retention
+    /// removed the first file.
     ///
     /// Every generation needs its own destination name, across restarts too.
     /// After [Self::recover] the names of the supplied files are refused; a
