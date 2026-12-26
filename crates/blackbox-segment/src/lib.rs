@@ -6,4 +6,5 @@ mod cursor;
 pub mod directory;
 pub mod footer;
 pub mod prune;
+pub mod scrub;
 pub mod views;
