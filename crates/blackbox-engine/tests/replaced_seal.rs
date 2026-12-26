@@ -291,6 +291,26 @@ fn a_retry_under_the_same_name_after_an_unsynced_commit_reads_once() {
 }
 
 #[test]
+fn reopen_does_not_read_a_retry_after_an_unsynced_commit_twice() {
+    let store = Store::new("unsynced-commit-reopened");
+    let engine = interrupted_at(&store, 6);
+    retry(&store, &engine, "g2.seg");
+    let refused = CheckpointError::ReplacedImage { index: 1 };
+    assert_eq!(reopen(&store, 2), Err(RestoreError::Checkpoint(refused)));
+    assert_eq!(reopen(&store, 1), Ok(vec![100]));
+}
+
+#[test]
+fn an_open_retry_after_an_unsynced_commit_is_not_read_twice() {
+    let store = Store::new("unsynced-commit-open");
+    let engine = interrupted_at(&store, 6);
+    seal_into(&store, &engine, "g2.seg", None, &[100], true);
+    let read = recover(&store, &["g1.seg", "g2.seg"]);
+    assert_eq!(read, replaced(&store, "g1.seg"));
+    assert_eq!(recover(&store, &["g2.seg"]), Ok(vec![100]));
+}
+
+#[test]
 fn two_committed_seals_of_one_image_are_both_read() {
     let store = Store::new("both-committed");
     let sample = Sample {
