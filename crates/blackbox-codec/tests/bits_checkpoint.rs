@@ -46,3 +46,19 @@ fn restore_accepts_a_position_at_the_logical_end() {
     reader.restore(&checkpoint).unwrap();
     assert_eq!(reader.remaining_bits(), 0);
 }
+
+#[test]
+fn restore_rejects_an_identical_copy_of_the_block() {
+    let copy = BLOCK.to_vec();
+    let mut source = SliceBitReader::new(&BLOCK, 32).unwrap();
+    source.read_bits(13).unwrap();
+    let checkpoint = source.checkpoint();
+
+    let mut other = SliceBitReader::new(&copy, 32).unwrap();
+    other.read_bits(2).unwrap();
+    assert_eq!(
+        other.restore(&checkpoint),
+        Err(CheckpointError::ForeignBlock)
+    );
+    assert_eq!(other.position(), 2);
+}
