@@ -120,8 +120,9 @@ impl IndexedSegmentView<'_> {
 
     /// Yield the items of [`Self::scan_series`] in exactly the reverse order.
     ///
-    /// Overlapping blocks are not merged by time. At most one block is held
-    /// decoded, and a bad block yields one error before scanning continues.
+    /// Only overlapping blocks are held decoded at once, and a bad block yields
+    /// one error before scanning continues. If a later block of the series ends
+    /// before an earlier one, the selected entries are also listed and sorted.
     pub fn scan_series_reverse(
         &self,
         series_id: SeriesId,
@@ -138,13 +139,22 @@ impl IndexedSegmentView<'_> {
             .rev()
             .take_while(move |entry| entry.series_id == series_id)
             .filter(move |entry| entry.max_t_ns >= start_ns);
-        Ok(selected.flat_map(move |entry| {
-            let (samples, error) = match self.decode_range(entry, start_ns, end_ns) {
-                Ok(samples) => (samples, None),
-                Err(error) => (Vec::new(), Some(error)),
-            };
-            let samples = samples.into_iter().rev().map(Ok);
-            error.into_iter().map(Err).chain(samples)
+        // The merge takes blocks by descending maximum, which directory order
+        // already gives unless one block's range ends inside an earlier one.
+        let in_order = selected
+            .clone()
+            .is_sorted_by(|a, b| a.max_t_ns >= b.max_t_ns);
+        let mut sorted: Vec<&DirectoryEntry> = Vec::new();
+        if !in_order {
+            sorted.extend(selected.clone());
+            sorted.sort_unstable_by_key(|entry| {
+                std::cmp::Reverse((entry.max_t_ns, entry.min_t_ns, entry.offset))
+            });
+        }
+        let blocks = in_order.then_some(selected).into_iter().flatten();
+        Ok(merge(blocks.chain(sorted), true, move |entry| {
+            let samples = self.decode_range(entry, start_ns, end_ns)?;
+            Ok(samples.into_iter().rev().map(Ok))
         }))
     }
 
