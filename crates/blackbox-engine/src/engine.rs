@@ -62,6 +62,21 @@ impl Engine {
         })
     }
 
+    /// [Self::reopen] for a log the engine may write to and sealed files whose
+    /// names are known, as [Self::seal_file_checkpointed] leaves them.
+    pub fn recover<B: AppendIo + ?Sized>(
+        head: Head,
+        sealed: Vec<(PathBuf, Vec<u8>)>,
+        wal: &mut B,
+    ) -> Result<Self, RestoreError> {
+        let log = wal
+            .read_snapshot()
+            .map_err(|error| HeadError::Wal(AppendError::Io(error.kind())))
+            .map_err(RestoreError::Head)?;
+        let images = sealed.into_iter().map(|(_, image)| image).collect();
+        Self::reopen(head, images, &log)
+    }
+
     /// Pin the current view so later writes cannot change it.
     pub fn snapshot(&self) -> Result<Snapshot, EngineError> {
         let state = self.state.lock().map_err(|_| EngineError::Poisoned)?;
