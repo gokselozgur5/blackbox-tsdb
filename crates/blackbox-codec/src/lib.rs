@@ -25,7 +25,7 @@ mod bitwrite;
 pub use bitwrite::{VecBitWriter, WriteError};
 
 mod bitread;
-pub use bitread::{BitReader, CheckpointError, SliceBitReader, StorageError};
+pub use bitread::{BitCheckpoint, BitReader, CheckpointError, SliceBitReader, StorageError};
 
 mod delta;
 pub use delta::{DeltaEncoder, DeltaError};

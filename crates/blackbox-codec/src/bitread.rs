@@ -22,6 +22,13 @@ impl std::fmt::Display for StorageError {
 
 impl std::error::Error for StorageError {}
 
+/// A bit position captured from a [`SliceBitReader`].
+#[derive(Clone, Copy, Debug)]
+pub struct BitCheckpoint<'a> {
+    bytes: &'a [u8],
+    position: usize,
+}
+
 /// An error returned when a checkpoint cannot be restored.
 #[derive(Debug, PartialEq, Eq)]
 pub enum CheckpointError {
@@ -103,6 +110,35 @@ impl<'a> SliceBitReader<'a> {
     /// Return the number of bits consumed, or the offset of the next bit.
     pub fn position(&self) -> usize {
         self.position
+    }
+
+    /// Capture the current position for a later [`restore`](Self::restore).
+    pub fn checkpoint(&self) -> BitCheckpoint<'a> {
+        BitCheckpoint {
+            bytes: self.bytes,
+            position: self.position,
+        }
+    }
+
+    /// Move back or forward to a captured position.
+    ///
+    /// # Errors
+    /// Returns an error, leaving the position unchanged, if the
+    /// checkpoint was captured over a different backing slice or its position
+    /// exceeds this reader's valid bits. Equal contents do not make two slices
+    /// the same block.
+    pub fn restore(&mut self, checkpoint: &BitCheckpoint<'_>) -> Result<(), CheckpointError> {
+        if !std::ptr::eq(checkpoint.bytes, self.bytes) {
+            return Err(CheckpointError::ForeignBlock);
+        }
+        if checkpoint.position > self.valid_bits {
+            return Err(CheckpointError::BeyondValidBits {
+                position: checkpoint.position,
+                valid_bits: self.valid_bits,
+            });
+        }
+        self.position = checkpoint.position;
+        Ok(())
     }
 
     /// Return the next field without advancing the position.
