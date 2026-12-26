@@ -1,31 +1,12 @@
 use blackbox_engine::{engine::Engine, head::Head, retention::RetentionPolicy};
-use blackbox_segment::{
-    blocks::{encode_block, Sample as BlockSample, SeriesId as BlockSeries},
-    directory::DirectoryEntry,
-};
-use blackbox_wal::{crc32c, LockedWal, Sample, SeriesId, WalAppender, WalHeader};
+use blackbox_wal::{LockedWal, Sample, SeriesId, WalAppender, WalHeader};
 use std::fs;
+
+mod common;
 
 /// Builds a segment holding one sample of series 1.
 fn image(t_ns: i64) -> Vec<u8> {
-    let series_id = BlockSeries(1);
-    let block = encode_block(series_id, &[BlockSample { t_ns, value: 1.0 }]).unwrap();
-    let time = t_ns.to_le_bytes();
-    let mut bytes = [&b"BSEG\x01\0\0\0"[..], &time, &time, &1u32.to_le_bytes()].concat();
-    bytes.extend(crc32c(&bytes).to_le_bytes());
-    let entry = DirectoryEntry {
-        series_id,
-        sample_count: 1,
-        min_t_ns: t_ns,
-        max_t_ns: t_ns,
-        offset: bytes.len() as u32,
-        len: block.len() as u32,
-    };
-    bytes.extend(block);
-    let offset = (bytes.len() as u64).to_le_bytes();
-    let index = entry.to_bytes();
-    let check = crc32c(&index).to_le_bytes();
-    [&bytes[..], &index, &offset, &check, b"GESB"].concat()
+    common::image(&[(1, &[(t_ns, 1.0)])])
 }
 
 #[test]
