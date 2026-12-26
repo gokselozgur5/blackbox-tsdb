@@ -1,6 +1,7 @@
 use blackbox_engine::{
     engine::{Engine, EngineError},
     head::{Head, RestoreError},
+    seal::SealError,
 };
 use blackbox_segment::{blocks, directory::DirectoryEntry, footer::SegmentView};
 use blackbox_wal::{
@@ -246,4 +247,48 @@ fn a_failed_mark_leaves_the_head_and_a_retry_succeeds() {
         drop(file);
         assert_eq!(scan(&recover(&store, &["g1.seg"]).unwrap()), [100]);
     }
+}
+
+#[test]
+fn a_failed_publication_is_aborted_or_retried() {
+    let store = Store::new("publication");
+    // A directory in place of the staging file makes the publication fail.
+    fs::create_dir(store.file("g1.seg.tmp")).unwrap();
+    let (engine, result) = seal_into(&store, &mut store.wal(), &[100]);
+    assert!(matches!(
+        result,
+        Err(EngineError::Seal(SealError::Write(_)))
+    ));
+    assert_eq!(scan(&engine), [100]);
+    assert_eq!(records(&store), ["100", "Begin"]);
+    fs::remove_dir(store.file("g1.seg.tmp")).unwrap();
+    let mut file = store.wal();
+    let mut wal = WalAppender::open(&mut file).unwrap();
+    engine
+        .seal_file_checkpointed(&mut wal, &store.file("g1.seg"), image(&[100]))
+        .unwrap();
+    drop(file);
+    assert_eq!(records(&store), ["100", "Begin", "Begin", "Committed"]);
+    assert_eq!(scan(&recover(&store, &["g1.seg"]).unwrap()), [100]);
+}
+
+#[test]
+fn a_refused_destination_writes_nothing() {
+    let store = Store::new("refused");
+    fs::write(store.file("g1.seg"), image(&[7])).unwrap();
+    let (engine, result) = seal_into(&store, &mut store.wal(), &[100]);
+    assert!(matches!(
+        result,
+        Err(EngineError::Seal(SealError::Collision))
+    ));
+    let mut file = store.wal();
+    let mut wal = WalAppender::open(&mut file).unwrap();
+    let long = format!("{}.seg", "a".repeat(215));
+    for name in [long.as_str(), "g1.other"] {
+        let result = engine.seal_file_checkpointed(&mut wal, &store.file(name), image(&[100]));
+        assert!(matches!(result, Err(EngineError::Seal(_))), "{result:?}");
+        assert!(!store.file(name).exists());
+    }
+    drop(file);
+    assert_eq!(records(&store), ["100"]);
 }
