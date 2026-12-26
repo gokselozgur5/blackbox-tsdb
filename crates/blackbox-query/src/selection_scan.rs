@@ -79,19 +79,13 @@ impl SelectionScan<'_> {
                     return true;
                 }
             };
-            let scan = match view.scan_series(series, self.start_ns, self.end_ns) {
-                Ok(scan) => scan,
+            let batch = match series_batch(&view, series, self.start_ns, self.end_ns) {
+                Ok(batch) => batch,
                 Err(error) => {
                     self.fail(SelectionScanError::Range(error));
                     return true;
                 }
             };
-            let batch: Vec<_> = scan
-                .map(|item| {
-                    item.map(|sample| (series, sample))
-                        .map_err(SelectionScanError::Segment)
-                })
-                .collect();
             if batch.is_empty() {
                 continue;
             }
@@ -105,6 +99,31 @@ impl SelectionScan<'_> {
         self.pending = vec![Err(error)].into_iter();
         self.segment = self.images.len();
     }
+}
+
+/// Collect one series of one segment in time order, with errors in place.
+fn series_batch(
+    view: &IndexedSegmentView<'_>,
+    series: SeriesId,
+    start_ns: i64,
+    end_ns: i64,
+) -> Result<Vec<Result<SelectedSample, SelectionScanError>>, PruneError> {
+    let row = |sample| Ok((series, sample));
+    let mut samples = Vec::new();
+    for block in view.scan_series_blocks(series, start_ns, end_ns)? {
+        let Ok(block) = block else {
+            // Only the merging scan knows where an error belongs among
+            // overlapping blocks, so a damaged series is read again with it.
+            let scan = view.scan_series(series, start_ns, end_ns)?;
+            return Ok(scan
+                .map(|item| item.map_or_else(|e| Err(SelectionScanError::Segment(e)), row))
+                .collect());
+        };
+        samples.extend(block);
+    }
+    // Stable, so equal timestamps of overlapping blocks keep directory order.
+    samples.sort_by_key(|sample| sample.t_ns);
+    Ok(samples.into_iter().map(row).collect())
 }
 
 /// Scan an inclusive timestamp range over a resolved series selection.
