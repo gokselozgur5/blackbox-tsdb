@@ -1,5 +1,9 @@
 use blackbox_query::merge::merge;
-use blackbox_segment::blocks::{Sample, SeriesId};
+use blackbox_segment::{
+    blocks::{encode_block, Sample, SeriesId},
+    directory::DirectoryEntry,
+    views::IndexedSegmentView,
+};
 
 #[test]
 fn matches_stable_reference_sort_for_mixed_channels() {
@@ -110,4 +114,48 @@ fn keeps_at_most_one_unemitted_sample_per_cursor() {
             assert!(reads.get() - emitted <= 1);
         }
     }
+}
+
+#[test]
+fn takes_a_scan_of_overlapping_blocks_without_sorting() {
+    let crc = |bytes: &[u8]| {
+        !bytes.iter().fold(u32::MAX, |crc, &byte| {
+            (0..8).fold(crc ^ u32::from(byte), |crc, _| {
+                (crc >> 1) ^ (0x82f6_3b78 & 0u32.wrapping_sub(crc & 1))
+            })
+        })
+    };
+    let series_id = SeriesId(1);
+    let mut image = b"BSEG\x01\0\0\0".to_vec();
+    image.extend([100_i64, 200].into_iter().flat_map(i64::to_le_bytes));
+    image.extend(2_u32.to_le_bytes());
+    image.extend(crc(&image).to_le_bytes());
+    let mut directory = Vec::new();
+    for times in [[100, 200], [150, 160]] {
+        let samples = times.map(|t_ns| Sample { t_ns, value: 0.0 });
+        let block = encode_block(series_id, &samples).unwrap();
+        let entry = DirectoryEntry {
+            series_id,
+            sample_count: 2,
+            min_t_ns: times[0],
+            max_t_ns: times[1],
+            offset: image.len() as u32,
+            len: block.len() as u32,
+        };
+        directory.extend(entry.to_bytes());
+        image.extend(block);
+    }
+    let index = image.len() as u64;
+    image.extend(&directory);
+    image.extend(index.to_le_bytes());
+    image.extend(crc(&directory).to_le_bytes());
+    image.extend(b"GESB");
+
+    let view = IndexedSegmentView::open(&image).unwrap();
+    let scan = view.scan_series(series_id, i64::MIN, i64::MAX).unwrap();
+    let times: Vec<_> = merge([(series_id, scan)])
+        .unwrap()
+        .map(|item| item.unwrap().1.t_ns)
+        .collect();
+    assert_eq!(times, [100, 150, 160, 200]);
 }
