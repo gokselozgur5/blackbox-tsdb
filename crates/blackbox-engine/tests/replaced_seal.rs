@@ -364,19 +364,38 @@ fn a_larger_commit_under_another_name_does_not_cover_an_unresolved_file() {
     recover_after_larger_commit("larger-other-name", "c/g3.seg");
 }
 
-#[test]
-fn reopen_does_not_count_an_image_committed_by_an_earlier_log() {
-    let (store, _) = reopened_after_commit("earlier-log");
+/// Commits `a/g1.seg`, starts a new log, then leaves the same image unresolved
+/// in `name` and retries it there.
+fn resealed_under_a_new_log(test: &str, name: &str) -> Store {
+    let (store, _) = reopened_after_commit(test);
     let (flags, created_ns) = (0, 0);
     let header = WalHeader { flags, created_ns };
     fs::write(store.file("log.wal"), header.encode()).unwrap();
     let bytes = fs::read(store.file("log.wal")).unwrap();
     let engine = Engine::reopen(Head::new(2, 8), vec![image()], &bytes).unwrap();
-    seal_into(&store, &engine, "g2.seg", Some(100), &[100], true);
-    seal_into(&store, &engine, "g2.seg", None, &[100], false);
+    seal_into(&store, &engine, name, Some(100), &[100], true);
+    seal_into(&store, &engine, name, None, &[100], false);
+    store
+}
+
+#[test]
+fn reopen_does_not_count_an_image_committed_by_an_earlier_log() {
+    let store = resealed_under_a_new_log("earlier-log", "g2.seg");
     let refused = CheckpointError::ReplacedImage { index: 1 };
     assert_eq!(reopen(&store, 2), Err(RestoreError::Checkpoint(refused)));
     let read = recover(&store, &["a/g1.seg", "g2.seg"]);
+    assert_eq!(read, Ok(vec![100, 100]));
+}
+
+#[test]
+fn recover_refuses_generations_of_two_logs_with_the_same_file_name() {
+    let store = resealed_under_a_new_log("earlier-log-same-name", "b/g1.seg");
+    let refused = CheckpointError::ReplacedImage { index: 1 };
+    assert_eq!(reopen(&store, 2), Err(RestoreError::Checkpoint(refused)));
+    let read = recover(&store, &["a/g1.seg", "b/g1.seg"]);
+    assert_eq!(read, replaced(&store, "b/g1.seg"));
+    fs::rename(store.file("a/g1.seg"), store.file("a/old.seg")).unwrap();
+    let read = recover(&store, &["a/old.seg", "b/g1.seg"]);
     assert_eq!(read, Ok(vec![100, 100]));
 }
 
