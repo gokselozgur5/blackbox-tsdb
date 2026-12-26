@@ -1,7 +1,8 @@
 //! A segment whose seal was retried under another name.
 
 use blackbox_segment::{blocks, directory::DirectoryEntry, footer::SegmentView};
-use blackbox_wal::crc32c;
+use blackbox_wal::{crc32c, WalHeader};
+use std::{fs, path::PathBuf};
 
 /// A segment image holding one sample of series 1 at time 100.
 fn image() -> Vec<u8> {
@@ -27,6 +28,31 @@ fn image() -> Vec<u8> {
     bytes.extend(crc32c(&entry.to_bytes()).to_le_bytes());
     bytes.extend(b"GESB");
     bytes
+}
+
+/// A disposable directory with an empty log.
+struct Store(PathBuf);
+
+impl Store {
+    fn new(name: &str) -> Self {
+        let dir = format!("blackbox-replaced-{}-{name}", std::process::id());
+        let store = Self(std::env::temp_dir().join(dir));
+        fs::create_dir(&store.0).unwrap();
+        let (flags, created_ns) = (0, 0);
+        let header = WalHeader { flags, created_ns };
+        fs::write(store.file("log.wal"), header.encode()).unwrap();
+        store
+    }
+
+    fn file(&self, name: &str) -> PathBuf {
+        self.0.join(name)
+    }
+}
+
+impl Drop for Store {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
 }
 
 #[test]
