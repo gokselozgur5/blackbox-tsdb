@@ -132,3 +132,24 @@ fn trace_view_reports_flush_failures() {
     );
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn trace_view_flushes_when_no_series_is_requested() {
+    let dir = recording("trace-empty");
+    let mut output = BufWriter::new(Vec::new());
+    output.write_all(b"title\n").unwrap();
+    trace_view(&dir, &[], 0, 9, 80, &mut output).unwrap();
+    assert!(output.buffer().is_empty());
+    assert_eq!(output.get_ref(), b"title\n");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn trace_view_reports_flush_failure_when_no_series_is_requested() {
+    let dir = recording("trace-empty-error");
+    let mut output = unflushable();
+    output.write_all(b"title\n").unwrap();
+    let result = trace_view(&dir, &[], 0, 9, 80, output);
+    assert!(matches!(result, Err(RangeError::Output(_))), "{result:?}");
+    fs::remove_dir_all(dir).unwrap();
+}
