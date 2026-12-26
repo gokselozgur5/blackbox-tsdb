@@ -2,13 +2,31 @@
 
 use blackbox_engine::{engine::Engine, head::Head};
 use blackbox_wal::{
-    decode_sample, plan_repair, AppendIo, RepairIo, Sample, SeriesId, WalAppender, WalHeader,
-    WAL_HEADER_LEN,
+    decode_sample, plan_repair, AppendIo, InjectedFault, RecordingIo, RepairIo, Sample, SeriesId,
+    WalAppender, WalHeader, WAL_HEADER_LEN,
 };
 use std::io;
 
 // Series, timestamp and value bits.
 type Entry = (u32, i64, u64);
+
+// Where the last append is interrupted, always before its sync completes.
+#[derive(Clone, Copy, Debug)]
+enum Cut {
+    Write,
+    Torn(usize),
+    Sync,
+}
+
+// Appends that must be acknowledged, then one that is interrupted.
+#[derive(Debug)]
+struct Plan {
+    acked: Vec<Entry>,
+    interrupted: Entry,
+    cut: Cut,
+    // Unsynced bytes that reach the medium before power is lost.
+    keep: usize,
+}
 
 // An append-only file that separates written bytes from synced bytes.
 #[derive(Debug, PartialEq)]
@@ -57,11 +75,40 @@ impl AppendIo for Disk {
     }
 }
 
+fn inject(io: &mut RecordingIo<Disk>, plan: &Plan) {
+    // Call 0 reads the header and each acknowledged append writes and syncs.
+    let write = 1 + 2 * plan.acked.len();
+    let fail = InjectedFault::Fail {
+        kind: io::ErrorKind::Other,
+    };
+    match plan.cut {
+        Cut::Write => io.inject(write, fail),
+        Cut::Torn(written) => {
+            io.inject(write, InjectedFault::ShortWrite { written });
+            io.inject(write + 1, fail);
+        }
+        Cut::Sync => io.inject(write + 1, fail),
+    }
+}
+
 fn append<B: AppendIo>(engine: &Engine, wal: &mut WalAppender<'_, B>, entry: Entry) -> bool {
     let (series, t_ns, bits) = entry;
     let value = f64::from_bits(bits);
     let sample = Sample { t_ns, value };
     engine.append(wal, SeriesId(series), sample).is_ok()
+}
+
+// Returns the oracle, built only from what `append` acknowledged.
+fn drive(plan: &Plan, io: &mut impl AppendIo) -> (Vec<Entry>, Engine) {
+    let engine = Engine::new(Head::default());
+    let mut wal = WalAppender::open(io).expect("open a clean WAL");
+    let mut oracle = Vec::new();
+    for &entry in plan.acked.iter().chain([&plan.interrupted]) {
+        if append(&engine, &mut wal, entry) {
+            oracle.push(entry);
+        }
+    }
+    (oracle, engine)
 }
 
 // Repairs the WAL and decodes every record left in it.
@@ -88,6 +135,26 @@ fn visible(engine: &Engine, oracle: &[Entry]) -> bool {
             .map(|sample| (series, sample.t_ns, sample.value.to_bits()))
             .eq(expected.copied())
     })
+}
+
+#[test]
+fn an_interrupted_b_is_not_acknowledged() {
+    let a = (1, 10, 1.0f64.to_bits());
+    let b = (1, 11, 2.0f64.to_bits());
+    for cut in [Cut::Write, Cut::Torn(5), Cut::Sync] {
+        let plan = Plan {
+            acked: vec![a],
+            interrupted: b,
+            cut,
+            keep: 0,
+        };
+        let mut io = RecordingIo::new(Disk::new());
+        inject(&mut io, &plan);
+        let (oracle, engine) = drive(&plan, &mut io);
+        assert!(oracle == [a] && visible(&engine, &oracle), "{plan:?}");
+        io.inner_mut().power_loss(plan.keep);
+        assert_eq!(recover(io.inner_mut()), Some(oracle), "{plan:?}");
+    }
 }
 
 #[test]
