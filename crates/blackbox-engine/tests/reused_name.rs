@@ -14,6 +14,13 @@ const SAMPLE: Sample = Sample {
     value: 1.0,
 };
 
+/// Pairs of names that some filesystems treat as one file.
+const SPELLINGS: [(&str, &str); 3] = [
+    ("\u{e9}.seg", "e\u{301}.seg"),
+    ("a\u{3c3}.seg", "a\u{3c2}.seg"),
+    ("\u{df}.seg", "ss.seg"),
+];
+
 /// A disposable directory with an empty log.
 struct Store(PathBuf);
 
@@ -200,12 +207,7 @@ fn a_retired_name_in_another_case_is_refused() {
 
 #[test]
 fn a_name_that_is_the_same_file_in_another_spelling_is_refused() {
-    let pairs = [
-        ("\u{e9}.seg", "e\u{301}.seg"),
-        ("a\u{3c3}.seg", "a\u{3c2}.seg"),
-        ("\u{df}.seg", "ss.seg"),
-    ];
-    for (index, (first, second)) in pairs.into_iter().enumerate() {
+    for (index, (first, second)) in SPELLINGS.into_iter().enumerate() {
         let store = Store::new(&format!("spelling-{index}"));
         let engine = store.recover(&[]);
         append_and_seal(&engine, &store, first).unwrap();
