@@ -109,10 +109,16 @@ impl Head {
     /// Adds WAL records under the limits and ordering rule of [`Self::append`].
     ///
     /// The WAL must have a repaired tail. Records covered by a committed seal
-    /// mark are skipped; all others must be unsealed.
+    /// mark are skipped; all others must be unsealed. A log that ends with an
+    /// unresolved seal is refused.
     pub fn replayed(self, wal: &[u8]) -> Result<Self, RestoreError> {
         WalHeader::decode(wal).map_err(RestoreError::Wal)?;
-        self.replay(&checkpoint::scan(wal)?)
+        let log = checkpoint::scan(wal)?;
+        if let Some(offset) = log.open {
+            let open = CheckpointError::OpenSeal { offset };
+            return Err(RestoreError::Checkpoint(open));
+        }
+        self.replay(&log.unsealed)
     }
 
     pub(crate) fn replay(mut self, records: &[(SeriesId, Sample)]) -> Result<Self, RestoreError> {
