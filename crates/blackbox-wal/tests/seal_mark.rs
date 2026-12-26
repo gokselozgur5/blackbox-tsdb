@@ -1,4 +1,7 @@
-use blackbox_wal::{decode_record, SealMark, SeriesId, StorageError, WalFrame, WalRecord};
+use blackbox_wal::{
+    decode_record, encode_sample, scan_recovery, RecoveryAction, Sample, SealMark, SeriesId,
+    StorageError, WalFrame, WalHeader, WalRecord,
+};
 
 // Image length 100, image CRC 0x12345678, name `a.seg`.
 const BEGIN: &str = "6c55f11d19000000000000000000000000005345414c01000000\
@@ -75,5 +78,33 @@ fn a_frame_that_breaks_the_mark_layout_is_rejected() {
         let (offset, len) = (16, bytes.len() - 18);
         let expected = Err(StorageError::BoundsViolation { offset, len });
         assert_eq!(decode_record(&bytes, 16), expected, "{}", hex(&bytes));
+    }
+}
+
+// A header and one sample for series 1 at 100.
+fn log_with_one_sample() -> Vec<u8> {
+    let header = WalHeader {
+        flags: 0,
+        created_ns: 0,
+    };
+    let mut log = header.encode().to_vec();
+    let sample = Sample {
+        t_ns: 100,
+        value: 1.0,
+    };
+    log.extend(encode_sample(SeriesId(1), sample, 16).unwrap());
+    log
+}
+
+#[test]
+fn every_torn_begin_mark_repairs_to_the_previous_record() {
+    let mut log = log_with_one_sample();
+    let boundary = log.len();
+    let mark = begin(&[b'a'; 218]).unwrap();
+    log.extend(mark.encode(boundary as u64).unwrap());
+    for cut in boundary + 1..log.len() {
+        let scan = scan_recovery(&log[..cut]).unwrap();
+        assert_eq!(scan.valid_prefix, boundary as u64, "cut {cut}");
+        assert_eq!(scan.action, RecoveryAction::TruncateIncompleteFrame);
     }
 }
