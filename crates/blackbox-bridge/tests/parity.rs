@@ -218,6 +218,24 @@ fn a_truncated_record_fails_with_its_offset() {
     }
 }
 
+/// The first position where two recordings disagree, described in full.
+fn first_mismatch(expected: &[Record], actual: &[Record]) -> Option<String> {
+    let index =
+        (0..expected.len().max(actual.len())).find(|&i| expected.get(i) != actual.get(i))?;
+    let show = |record: Option<&Record>| match record {
+        Some(r) => format!(
+            "time {} channel {} tags {:?} bits {:#018x}",
+            r.log_time, r.channel, r.tags, r.bits
+        ),
+        None => "no record".to_owned(),
+    };
+    Some(format!(
+        "index {index}: expected {}, found {}",
+        show(expected.get(index)),
+        show(actual.get(index))
+    ))
+}
+
 struct Memory(Vec<u8>);
 
 impl RepairIo for Memory {
@@ -271,5 +289,29 @@ fn a_round_trip_keeps_every_logical_record() {
     assert_ne!(exported, original);
     let expected = records(&original).unwrap();
     assert_eq!(expected.len(), 2);
-    assert_eq!(records(&exported).unwrap(), expected);
+    assert_eq!(
+        first_mismatch(&expected, &records(&exported).unwrap()),
+        None
+    );
+}
+
+#[test]
+fn a_flipped_payload_bit_is_reported_with_its_record() {
+    let original = original();
+    let expected = records(&original).unwrap();
+    let mut exported = round_trip(&original);
+    let (_, at, body) = frames(&exported)
+        .unwrap()
+        .into_iter()
+        .filter(|frame| frame.0 == 0x05)
+        .nth(1)
+        .unwrap();
+    let low_byte = at + body.len() - 8;
+    exported[low_byte] ^= 0x02;
+    let report = first_mismatch(&expected, &records(&exported).unwrap());
+    let wanted = "index 1: expected time 100 channel /odom tags [] bits 0x7ff8000000000001, \
+                  found time 100 channel /odom tags [] bits 0x7ff8000000000003";
+    assert_eq!(report.as_deref(), Some(wanted));
+    let short = first_mismatch(&expected, &expected[..1]).unwrap();
+    assert!(short.ends_with("found no record"), "{short}");
 }
