@@ -286,3 +286,16 @@ fn refuses_an_unresolved_seal_by_name() {
         "{stderr}"
     );
 }
+
+#[test]
+fn refuses_a_mark_that_closes_no_open_seal() {
+    let fixture = Fixture::create();
+    write_marked_wal(&fixture.0, |_| {
+        SealMark::begin(5, 0, b"g1.seg").map(|other| other.committed())
+    });
+    let output = run_range(&fixture.0, "0", "200", &["1"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("closes no open seal"), "{stderr}");
+}
