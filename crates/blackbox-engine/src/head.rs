@@ -13,6 +13,13 @@ pub enum HeadError {
     Wal(AppendError),
 }
 
+/// Durable state could not be restored into a head.
+#[derive(Debug, PartialEq, Eq)]
+pub enum RestoreError {
+    Segment(blackbox_segment::footer::SegmentError),
+    Head(HeadError),
+}
+
 /// Bounded per-series buffers for samples acknowledged during ingestion.
 ///
 /// The head starts empty and retains each series' last acknowledged timestamp
@@ -65,6 +72,33 @@ impl Head {
             max_series,
             samples_per_series,
         }
+    }
+
+    /// Replaces the head contents with the timestamp frontiers of sealed images.
+    ///
+    /// Each sealed series counts toward the series limit and keeps no samples
+    /// in the head.
+    pub fn restored(mut self, sealed: &[Vec<u8>]) -> Result<Self, RestoreError> {
+        self.samples.clear();
+        for image in sealed {
+            let segment = blackbox_segment::footer::SegmentView::open(image)
+                .map_err(RestoreError::Segment)?;
+            for entry in segment.directory().entries() {
+                let series = SeriesId(entry.series_id.0);
+                if !self.samples.contains_key(&series) && self.samples.len() == self.max_series {
+                    return Err(RestoreError::Head(HeadError::TooManySeries));
+                }
+                self.samples
+                    .try_reserve(1)
+                    .map_err(|_| RestoreError::Head(HeadError::AllocationFailed))?;
+                let head = self.samples.entry(series).or_insert_with(|| SeriesHead {
+                    samples: Arc::default(),
+                    last_ns: entry.max_t_ns,
+                });
+                head.last_ns = head.last_ns.max(entry.max_t_ns);
+            }
+        }
+        Ok(self)
     }
 
     /// Returns reserved ingestion bytes across this head and its live clones.
