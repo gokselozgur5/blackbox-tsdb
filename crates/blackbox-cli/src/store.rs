@@ -442,7 +442,11 @@ fn repair_error(error: RepairError) -> io::Error {
 }
 
 fn append_error(error: AppendError) -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}"))
+    let kind = match error {
+        AppendError::Io(kind) => kind,
+        _ => io::ErrorKind::InvalidData,
+    };
+    io::Error::new(kind, format!("{error:?}"))
 }
 
 fn decode_accepted(bytes: &[u8]) -> io::Result<Vec<IngestSample>> {
