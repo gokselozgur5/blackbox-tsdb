@@ -118,8 +118,13 @@ fn records(file: &[u8]) -> Result<Vec<Record>, ReadError> {
             });
         }
     }
-    out.sort_by(|a, b| (a.log_time, &a.channel, &a.tags).cmp(&(b.log_time, &b.channel, &b.tags)));
+    sort(&mut out);
     Ok(out)
+}
+
+fn sort(records: &mut [Record]) {
+    records
+        .sort_by(|a, b| (a.log_time, &a.channel, &a.tags).cmp(&(b.log_time, &b.channel, &b.tags)));
 }
 
 fn push_text(out: &mut Vec<u8>, text: &str) {
@@ -280,14 +285,44 @@ fn import(recording: &[u8]) -> (Engine, Vec<McapChannel>) {
     (engine, channels)
 }
 
+/// What the engine holds, in the same order as `records`.
+fn held(engine: &Engine, channels: &[McapChannel]) -> Vec<Record> {
+    let snapshot = engine.snapshot().unwrap();
+    let mut out = Vec::new();
+    for McapChannel { key, series } in channels {
+        for sample in snapshot.scan(*series, i64::MIN, i64::MAX).unwrap() {
+            let tags = key.tags().iter();
+            let mut tags: Tags = tags.map(|(k, v)| (k.to_string(), v.to_string())).collect();
+            tags.sort();
+            out.push(Record {
+                channel: key.name().to_owned(),
+                tags,
+                log_time: u64::try_from(sample.t_ns).unwrap(),
+                bits: sample.value.to_bits(),
+            });
+        }
+    }
+    sort(&mut out);
+    out
+}
+
 /// Import a recording into an empty store and export everything it holds.
+///
+/// The imported samples must match the recording before anything is exported.
 fn round_trip(recording: &[u8]) -> Vec<u8> {
     let (engine, channels) = import(recording);
+    let expected = records(recording).unwrap();
+    let after_import = first_mismatch(&expected, &held(&engine, &channels));
+    assert_eq!(after_import, None, "engine after import");
     let mut exported = Vec::new();
     export_mcap(&mut exported, &engine.snapshot().unwrap(), &channels).unwrap();
     exported
 }
 
+/// Compares channel name, tags, log time and payload bits.
+///
+/// Exported `publish_time` and message order across the file are out of scope.
+/// Both readings are sorted before they are compared.
 #[test]
 fn a_round_trip_keeps_every_logical_record() {
     let original = original();
