@@ -1,7 +1,7 @@
 //! Seeded mutations of segment offsets and block bit lengths with fresh checksums.
 
 use blackbox_segment::{
-    blocks::{encode_block, Sample, SeriesId},
+    blocks::{encode_block, BlockError, Sample, SeriesId},
     directory::{DirectoryEntry, DirectoryError, ENTRY_LEN},
     views::{IndexedSegmentView, SegmentError, SegmentView},
 };
@@ -163,7 +163,7 @@ fn extents(bytes: &[u8]) -> Vec<(usize, usize)> {
         .collect()
 }
 
-/// Require open and both scans to report a structured block error.
+/// Require open and both scans to report a block error other than a checksum.
 fn assert_block_rejected(input: &str, bytes: &[u8], series: u32) {
     let errors = bounded(input, || {
         let view = IndexedSegmentView::open(bytes).unwrap();
@@ -176,7 +176,8 @@ fn assert_block_rejected(input: &str, bytes: &[u8], series: u32) {
     });
     for error in errors {
         assert!(
-            matches!(error, Some(SegmentError::Block { .. })),
+            matches!(&error, Some(SegmentError::Block { error, .. })
+                if !matches!(error, BlockError::ChecksumMismatch { .. })),
             "first failing input: {input}: got {error:?}"
         );
     }
