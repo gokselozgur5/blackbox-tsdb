@@ -1,7 +1,9 @@
 //! Reading a sample log that carries seal marks.
 
-use crate::head::RestoreError;
-use blackbox_wal::{decode_record, MarkKind, Sample, SeriesId, WalRecord, WAL_HEADER_LEN};
+use crate::{head::RestoreError, seal::SealError};
+use blackbox_wal::{
+    decode_record, AppendError, MarkKind, Sample, SeriesId, WalRecord, WAL_HEADER_LEN,
+};
 
 /// The seal marks of a log do not allow it to be restored.
 #[derive(Debug, PartialEq, Eq)]
@@ -10,6 +12,24 @@ pub enum CheckpointError {
     UnmatchedMark { offset: u64 },
     /// The seal begun at `offset` is unresolved; only recovery can decide it.
     OpenSeal { offset: u64 },
+    /// The file of an open seal could not be published again.
+    Publish(std::io::ErrorKind),
+    /// The resolution of an open seal could not be made durable.
+    Mark(AppendError),
+}
+
+impl From<SealError> for CheckpointError {
+    fn from(error: SealError) -> Self {
+        Self::Publish(match error {
+            SealError::Inspect(error)
+            | SealError::Write(error)
+            | SealError::FileSync(error)
+            | SealError::Rename(error)
+            | SealError::DirectorySync(error) => error.kind(),
+            SealError::Collision => std::io::ErrorKind::AlreadyExists,
+            SealError::InvalidImage(_) => std::io::ErrorKind::InvalidData,
+        })
+    }
 }
 
 /// The samples of a log that no committed seal covers.
