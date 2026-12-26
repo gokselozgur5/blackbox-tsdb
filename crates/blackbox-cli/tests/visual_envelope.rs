@@ -58,3 +58,17 @@ fn the_whole_timestamp_range_keeps_both_edges() {
     assert_eq!(envelope, [Some((1.0, 1.0)), None, Some((2.0, 2.0))]);
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn a_nan_sample_makes_its_slice_nan_in_either_order() {
+    let nan = f64::NAN;
+    let rows = [(0, nan), (1, 2.0), (5, 1.0), (6, nan), (8, 3.0), (9, 4.0)];
+    let (dir, _) = recording("nan", &rows);
+    let envelope = trace_envelope(&dir, SeriesId(3), 0, 9, 3).unwrap();
+    for slice in &envelope[..2] {
+        let (low, high) = slice.unwrap();
+        assert!(low.is_nan() && high.is_nan(), "{envelope:?}");
+    }
+    assert_eq!(envelope[2], Some((3.0, 4.0)));
+    fs::remove_dir_all(dir).unwrap();
+}
