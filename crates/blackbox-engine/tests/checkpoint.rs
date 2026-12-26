@@ -455,3 +455,20 @@ fn an_unmarked_log_left_unrotated_behaves_as_before() {
     let engine = Engine::reopen(Head::new(2, 8), sealed, &UNMARKED[..42]).unwrap();
     assert_eq!(scan(&engine), [100, 100]);
 }
+
+#[test]
+fn a_failed_begin_mark_poisons_the_session() {
+    let store = Store::new("poisoned");
+    let mut log = RecordingIo::new(store.wal());
+    let kind = io::ErrorKind::Other;
+    log.inject(3, InjectedFault::Fail { kind });
+    let engine = Engine::new(Head::new(2, 8));
+    let mut wal = WalAppender::open(&mut log).unwrap();
+    engine.append(&mut wal, ONE, sample(100)).unwrap();
+    let path = store.file("g1.seg");
+    for expected in [AppendError::Io(kind), AppendError::Poisoned] {
+        let result = engine.seal_file_checkpointed(&mut wal, &path, image(&[100]));
+        assert!(matches!(result, Err(EngineError::Checkpoint(e)) if e == expected));
+        assert!(!path.exists());
+    }
+}
