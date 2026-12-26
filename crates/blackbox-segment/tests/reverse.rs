@@ -1,7 +1,8 @@
 use blackbox_segment::{
-    blocks::{encode_block, Sample, SeriesId},
+    blocks::{encode_block, BlockError, Sample, SeriesId},
     directory::DirectoryEntry,
-    views::IndexedSegmentView,
+    prune::PruneError,
+    views::{IndexedSegmentView, SegmentError},
 };
 
 const SERIES: SeriesId = SeriesId(1);
@@ -97,4 +98,30 @@ fn peak_heap_use_is_one_decoded_block() {
     });
     assert_eq!(count, 192);
     assert_eq!(heap.bytes_max, 3 * std::mem::size_of::<Sample>() as u64);
+}
+
+#[test]
+fn a_bad_block_yields_one_error_and_the_scan_continues() {
+    let mut bytes = two_blocks();
+    // Damage the checksum of the first block, which a descending scan reads last.
+    bytes[32] ^= 1;
+    let view = IndexedSegmentView::open(&bytes).unwrap();
+    let mut reverse = view.scan_series_reverse(SERIES, 2, 3).unwrap();
+    assert_eq!(reverse.next().unwrap().unwrap().value, 5.0);
+    assert_eq!(reverse.next().unwrap().unwrap().value, 4.0);
+    assert!(matches!(
+        reverse.next(),
+        Some(Err(SegmentError::Block {
+            offset: 32,
+            error: BlockError::ChecksumMismatch { .. },
+        }))
+    ));
+    assert!(reverse.next().is_none());
+    assert!(matches!(
+        view.scan_series_reverse(SERIES, 3, 2),
+        Err(PruneError::ReversedBounds {
+            start_ns: 3,
+            end_ns: 2
+        })
+    ));
 }
