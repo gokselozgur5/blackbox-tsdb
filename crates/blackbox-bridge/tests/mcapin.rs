@@ -203,3 +203,38 @@ fn truncated_chunk_is_reported_before_invalid_messages() {
         .unwrap()
         .is_empty());
 }
+
+fn import_fresh(records: Vec<u8>) -> (Result<usize, McapInError>, Option<SeriesId>, usize) {
+    let (mut catalog_io, mut wal_io, engine) = open();
+    let result = {
+        let mut catalog = SeriesCatalog::open(&mut catalog_io).unwrap();
+        let mut wal = WalAppender::open(&mut wal_io).unwrap();
+        import_mcap(finish(records).as_slice(), &mut catalog, &engine, &mut wal)
+    };
+    let catalog = SeriesCatalog::open(&mut catalog_io).unwrap();
+    let key = ChannelKey::new("/imu", &[("axis", "x")]).unwrap();
+    let snap = engine.snapshot().unwrap();
+    let stored = snap.scan(SeriesId(0), i64::MIN, i64::MAX).unwrap();
+    (result, catalog.get(&key), stored.len())
+}
+
+#[test]
+fn a_message_that_goes_back_in_time_is_reported_before_any_write() {
+    let one = channel(1, 1, "/imu", "axis", "x");
+    let two = channel(2, 1, "/imu", "axis", "x");
+    let single = [schema(1, "f64"), one.clone()].concat();
+
+    let a = [single.clone(), message(1, 200, 1.0), message(1, 100, 2.0)].concat();
+    let (result, entry, stored) = import_fresh(a);
+    assert!(result.is_err());
+    assert_eq!((entry, stored), (None, 0));
+
+    let pair = [schema(1, "f64"), one, two].concat();
+    let b = [pair, message(1, 200, 1.0), message(2, 100, 2.0)].concat();
+    let (result, entry, stored) = import_fresh(b);
+    assert!(result.is_err());
+    assert_eq!((entry, stored), (None, 0));
+
+    let c = [single, message(1, 100, 1.0), message(1, 100, 2.0)].concat();
+    assert_eq!(import_fresh(c), (Ok(2), Some(SeriesId(0)), 2));
+}
