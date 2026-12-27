@@ -1,5 +1,6 @@
 use blackbox_cli::{
     encode_frame, IngestConfig, IngestGate, IngestSample, IngestServer, IngestStore,
+    SAMPLE_FRAME_LEN,
 };
 use blackbox_wal::{Sample, SeriesId};
 use std::{
@@ -183,6 +184,31 @@ fn wait_for_queued_reports_a_client_that_left_early() {
     assert!(server.wait_for_queued(1));
     drop(client);
     assert!(!server.wait_for_queued(2));
+    gate.resume();
+    drop(server);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn wait_for_queued_reports_a_malformed_frame() {
+    let dir = fixture();
+    let gate = IngestGate::paused();
+    let server = IngestServer::start(
+        &dir,
+        IngestConfig {
+            buffer_frames: 2,
+            gate: gate.clone(),
+        },
+    )
+    .unwrap();
+    let mut client = TcpStream::connect(server.addr()).unwrap();
+    client
+        .write_all(&encode_frame(SeriesId(1), sample(1)))
+        .unwrap();
+    assert!(server.wait_for_queued(1));
+    client.write_all(&[0xff; SAMPLE_FRAME_LEN]).unwrap();
+    assert!(!server.wait_for_queued(2));
+    drop(client);
     gate.resume();
     drop(server);
     fs::remove_dir_all(dir).unwrap();
