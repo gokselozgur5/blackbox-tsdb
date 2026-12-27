@@ -106,6 +106,15 @@ impl<'a, B: crate::AppendIo + ?Sized> SeriesCatalog<'a, B> {
         self.registry.entries_by_id()
     }
 
+    /// Reports whether the key fits in a catalog record, without writing it.
+    ///
+    /// Returns the frame error that `register` would report for the size of a
+    /// new record. The catalog is left unchanged. Identifier exhaustion and a
+    /// poisoned session are not reported.
+    pub fn check(&self, key: &crate::ChannelKey) -> Result<(), CatalogError> {
+        crate::catalog_record::encode(SeriesId(0), key, self.end).map(drop)
+    }
+
     /// Registers a key and returns its ID after the new record has synced.
     ///
     /// A failed write or sync blocks further registration until reopen. A

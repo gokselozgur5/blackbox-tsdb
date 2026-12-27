@@ -228,3 +228,20 @@ fn failed_sync_hides_the_new_mapping_and_requires_reopen() {
     assert_eq!(recovered.get(&key("uncertain")), Some(SeriesId(0)));
     assert_eq!(recovered.get(&key("retry")), None);
 }
+
+#[test]
+fn check_reports_a_key_that_cannot_be_stored_without_writing() {
+    use blackbox_wal::{CatalogError, StorageError};
+
+    let fixture = Fixture::new();
+    let mut file = fixture.lock();
+    let mut catalog = SeriesCatalog::open(&mut file).unwrap();
+    let largest = key(&"x".repeat(65_531));
+    assert_eq!(catalog.check(&largest), Ok(()));
+    assert!(matches!(
+        catalog.check(&key(&"x".repeat(65_532))),
+        Err(CatalogError::Frame(StorageError::BoundsViolation { .. }))
+    ));
+    assert_eq!(catalog.get(&largest), None);
+    assert_eq!(catalog.register(key("valid")), Ok(SeriesId(0)));
+}
