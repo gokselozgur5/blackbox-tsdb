@@ -5,7 +5,8 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::{AtomicBool, AtomicUsize, Ordering},
+    time::Duration,
 };
 
 /// A sealed image that holds one sample at `t_ns`.
@@ -178,4 +179,37 @@ fn a_segment_that_disappears_is_listed_again() {
         runs.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
     });
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn the_preview_ends_while_segments_are_still_being_removed() {
+    let dir = store("expiry");
+    let segments: Vec<_> = (0..6000)
+        .map(|n| dir.join(format!("s{n:04}.seg")))
+        .collect();
+    for segment in &segments {
+        fs::write(segment, image(10)).unwrap();
+    }
+    let done = AtomicBool::new(false);
+    let removed = AtomicUsize::new(0);
+    let seen = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            for segment in &segments[..4000] {
+                if done.load(Ordering::Relaxed) {
+                    break;
+                }
+                fs::remove_file(segment).unwrap();
+                removed.fetch_add(1, Ordering::Relaxed);
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        });
+        // Stops the remover also when the preview fails its assertion.
+        let run = std::panic::catch_unwind(|| preview(&dir, "--max-age", "5"));
+        let seen = removed.load(Ordering::Relaxed);
+        done.store(true, Ordering::Relaxed);
+        run.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        seen
+    });
+    fs::remove_dir_all(dir).unwrap();
+    assert!(seen < 4000, "the preview returned after the last removal");
 }
