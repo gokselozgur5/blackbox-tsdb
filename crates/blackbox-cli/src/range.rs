@@ -7,6 +7,8 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use blackbox_engine::checkpoint::{unsealed_records, CheckpointError};
+use blackbox_engine::head::RestoreError;
 use blackbox_query::merge::merge;
 use blackbox_segment::blocks::{Sample as BlockSample, SeriesId as BlockSeries};
 use blackbox_segment::footer::SegmentError;
@@ -112,7 +114,21 @@ pub(crate) fn write_row(
     out.write_all(&bytes).map_err(RangeError::Output)
 }
 
-fn load_head(bytes: &[u8], segments: &[Segment]) -> Result<Vec<(SeriesId, Sample)>, RangeError> {
+/// Refuses what the engine refuses, lending it the images for that check.
+fn load_head(
+    bytes: &[u8],
+    segments: &mut [Segment],
+) -> Result<Vec<(SeriesId, Sample)>, RangeError> {
+    let paths: Vec<PathBuf> = segments.iter().map(|(path, ..)| path.clone()).collect();
+    let images: Vec<Vec<u8>> = segments
+        .iter_mut()
+        .map(|(_, image, _)| std::mem::take(image))
+        .collect();
+    let checked = unsealed_records(bytes, &paths, &images);
+    for ((_, image, _), taken) in segments.iter_mut().zip(images) {
+        *image = taken;
+    }
+    checked.map_err(|error| head_error(bytes, error))?;
     WalHeader::decode(bytes).map_err(RangeError::InvalidWal)?;
     let mut samples = Vec::new();
     // The last unresolved begin mark, the samples before it and its offset.
@@ -158,6 +174,31 @@ fn load_head(bytes: &[u8], segments: &[Segment]) -> Result<Vec<(SeriesId, Sample
         }
     }
     Ok(samples)
+}
+
+fn head_error(bytes: &[u8], error: RestoreError) -> RangeError {
+    let other = |found: String| RangeError::Io(io::Error::other(found));
+    match error {
+        RestoreError::Wal(error) => RangeError::InvalidWal(error),
+        RestoreError::Checkpoint(CheckpointError::UnmatchedMark { offset }) => {
+            RangeError::UnmatchedMark { offset }
+        }
+        RestoreError::Checkpoint(CheckpointError::OpenSeal { offset }) => {
+            match decode_record(&bytes[offset as usize..], offset) {
+                Ok((WalRecord::Mark(mark), _)) => RangeError::OpenSeal {
+                    name: mark.name().to_owned(),
+                    offset,
+                },
+                found => other(format!("{found:?}")),
+            }
+        }
+        RestoreError::Checkpoint(CheckpointError::ReplacedSeal(path)) => {
+            let name = path.file_name().unwrap_or(path.as_os_str());
+            let name = name.to_string_lossy().into_owned();
+            RangeError::ReplacedSeal { name }
+        }
+        error => other(format!("{error:?}")),
+    }
 }
 
 /// Reads one segment and takes the identity of the file that was opened.
@@ -458,9 +499,9 @@ pub fn stream_range(
     if start_ns > end_ns {
         return Err(RangeError::ReversedBounds { start_ns, end_ns });
     }
-    let (segments, log) = load_store(dir)?;
+    let (mut segments, log) = load_store(dir)?;
     let head = match &log {
-        Some(bytes) => load_head(bytes, &segments)?,
+        Some(bytes) => load_head(bytes, &mut segments)?,
         None => Vec::new(),
     };
     let mut sources = Vec::new();
