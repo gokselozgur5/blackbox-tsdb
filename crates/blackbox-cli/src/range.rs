@@ -435,6 +435,26 @@ mod tests {
     }
 
     #[test]
+    fn a_name_is_gone_unless_a_link_holds_it() {
+        use io::ErrorKind::{NotFound, PermissionDenied};
+        let dir = std::env::temp_dir().join(format!("blackbox-is-gone-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let (missing, file) = (dir.join("missing.seg"), dir.join("file.seg"));
+        fs::write(&file, b"x").unwrap();
+        let gone = |path: &Path, kind: io::ErrorKind| is_gone(path, &kind.into());
+        assert!(gone(&missing, NotFound), "no such name");
+        assert!(gone(&file, NotFound), "a file that is back");
+        #[cfg(unix)]
+        {
+            let link = dir.join("link.seg");
+            std::os::unix::fs::symlink(&missing, &link).unwrap();
+            assert!(!gone(&link, NotFound), "a dangling link");
+        }
+        assert!(!gone(&file, PermissionDenied), "another error");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn a_record_that_is_still_being_written_is_left_out() {
         let header = WalHeader {
             flags: 0,
