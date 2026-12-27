@@ -40,3 +40,27 @@ jobs:
           BLACKBOX_WAL_PORTABILITY_OUTPUT="$RUNNER_TEMP/wal-i686.bin" \
             cargo +stable test --locked -p blackbox-wal --test portability --target i686-unknown-linux-gnu
           cmp "$RUNNER_TEMP/wal-x86_64.bin" "$RUNNER_TEMP/wal-i686.bin"
+
+  release-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+      - run: git rev-parse HEAD
+      - name: Require the crash summary
+        run: |
+          set -euo pipefail
+          cargo +stable test --locked -p blackbox-engine --test power ten_thousand_seeded_interruptions_lose_and_invent_nothing -- --exact --nocapture 2>&1 | tee power.log
+          grep -E 'present [0-9]+, absent [0-9]+' power.log
+      - name: Require the WAL parser corpus
+        run: |
+          set -euo pipefail
+          cargo +stable test --locked -p blackbox-wal --test walfuzz 2>&1 | tee wal.log
+          grep -F 'test seeded_logs_survive_every_frame_bit_flip_and_tail_cut ... ok' wal.log
+      - name: Require the segment parser corpus
+        run: |
+          set -euo pipefail
+          cargo +stable test --locked -p blackbox-segment --test segfuzz 2>&1 | tee seg.log
+          grep -F 'test seeded_wide_extent_values_are_rejected_after_resealing ... ok' seg.log
