@@ -117,3 +117,28 @@ impl FrameQueue {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::thread;
+    use std::time::Duration;
+
+    #[test]
+    fn close_sets_the_flag_only_under_the_frames_lock() {
+        let queue = Arc::new(FrameQueue::new(1));
+        let frames = queue.frames.lock().expect("frames");
+        let closer = {
+            let queue = Arc::clone(&queue);
+            thread::spawn(move || queue.close())
+        };
+        thread::sleep(Duration::from_millis(100));
+        let closed_early = *queue.closed.lock().expect("closed");
+        drop(frames);
+        closer.join().expect("closer");
+
+        assert!(!closed_early, "flag changed without the frames lock");
+        assert!(*queue.closed.lock().expect("closed"));
+        assert!(queue.pop().is_none());
+    }
+}
