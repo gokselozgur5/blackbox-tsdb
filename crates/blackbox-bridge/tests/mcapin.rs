@@ -1,7 +1,8 @@
 use blackbox_bridge::mcapin::{import_mcap, McapInError};
 use blackbox_engine::{engine::Engine, head::Head};
+use blackbox_segment::{blocks, directory::DirectoryEntry};
 use blackbox_wal::{
-    AppendIo, ChannelKey, RepairIo, SeriesCatalog, SeriesId, WalAppender, WalHeader,
+    crc32c, AppendIo, ChannelKey, RepairIo, Sample, SeriesCatalog, SeriesId, WalAppender, WalHeader,
 };
 use std::io;
 
@@ -368,4 +369,59 @@ fn a_channel_without_messages_takes_no_series_of_the_head() {
     let engine = Engine::new(Head::new(1, 2));
     let first = [x_and_y(), message(1, 1, 1.0), message(1, 2, 2.0)];
     assert_eq!(import_into(&mut log, &mut wal, &engine, &first), Ok(2));
+}
+
+/// Seals the samples of `SeriesId(0)` into a segment image of one block.
+fn image(samples: &[Sample]) -> Vec<u8> {
+    let block: Vec<_> = samples
+        .iter()
+        .map(|s| blocks::Sample {
+            t_ns: s.t_ns,
+            value: s.value,
+        })
+        .collect();
+    let block = blocks::encode_block(blocks::SeriesId(0), &block).unwrap();
+    let (min, max) = (samples[0].t_ns, samples[samples.len() - 1].t_ns);
+    let mut image = b"BSEG\x01\x00\x00\x00".to_vec();
+    image.extend(min.to_le_bytes());
+    image.extend(max.to_le_bytes());
+    image.extend(1u32.to_le_bytes());
+    image.extend(crc32c(&image).to_le_bytes());
+    let entry = DirectoryEntry {
+        series_id: blocks::SeriesId(0),
+        sample_count: samples.len() as u32,
+        min_t_ns: min,
+        max_t_ns: max,
+        offset: image.len() as u32,
+        len: block.len() as u32,
+    };
+    image.extend(block);
+    let index_offset = image.len() as u64;
+    let directory = entry.to_bytes();
+    image.extend(directory);
+    image.extend(index_offset.to_le_bytes());
+    image.extend(crc32c(&directory).to_le_bytes());
+    image.extend(b"GESB");
+    image
+}
+
+#[test]
+fn a_sealed_series_has_full_room_in_the_head() {
+    let (mut log, mut wal, _) = open();
+    let engine = Engine::new(Head::new(1, 2));
+    let first = [x_and_y(), message(1, 1, 1.0), message(1, 2, 2.0)];
+    assert_eq!(import_into(&mut log, &mut wal, &engine, &first), Ok(2));
+
+    let samples = engine.snapshot().unwrap().scan(SeriesId(0), 0, 9).unwrap();
+    let (_, mut wal, _) = open();
+    let engine = Engine::reopen(Head::new(1, 2), vec![image(&samples)], &wal.0).unwrap();
+    let second = [x_and_y(), message(1, 3, 3.0), message(1, 4, 4.0)];
+    assert_eq!(import_into(&mut log, &mut wal, &engine, &second), Ok(2));
+
+    let third = [x_and_y(), message(2, 5, 5.0)];
+    let full = McapInError::HeadFull {
+        channel_id: 2,
+        log_time: 5,
+    };
+    assert_eq!(import_into(&mut log, &mut wal, &engine, &third), Err(full));
 }
