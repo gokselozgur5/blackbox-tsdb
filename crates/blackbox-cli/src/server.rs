@@ -576,12 +576,18 @@ fn read_staged_client(reader: &mut TcpStream, queue: &FrameQueue, staging: &Clie
     }
 }
 
-/// Returns the next accepted value, or `None` when `stop` is set or `accept` fails.
+/// Returns the next accepted value, or `None` once `stop` is set.
+///
+/// Every error of `accept` is treated as passing: the call is made again after a
+/// short pause, so only `stop` ends the caller's loop.
 fn next_client<T>(stop: &AtomicBool, mut accept: impl FnMut() -> io::Result<T>) -> Option<T> {
-    if stop.load(Ordering::SeqCst) {
-        return None;
+    while !stop.load(Ordering::SeqCst) {
+        match accept() {
+            Ok(next) => return Some(next),
+            Err(_) => thread::sleep(Duration::from_millis(5)),
+        }
     }
-    accept().ok()
+    None
 }
 
 fn spawn_worker(
