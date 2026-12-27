@@ -377,6 +377,7 @@ fn ensure_ordered(planned: &[(u16, ChannelKey)], messages: &[Message]) -> Result
 ///
 /// The recording is fully validated before any catalog or sample write.
 /// Channel identity is the topic plus metadata tags.
+/// A chunk inside a chunk is refused with [`McapInError::Malformed`].
 ///
 /// Messages of one channel identity must not go back in `log_time`, in file
 /// order; equal times are accepted. A violation is reported as
