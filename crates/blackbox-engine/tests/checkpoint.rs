@@ -475,3 +475,34 @@ fn a_seal_missing_a_record_of_another_engine_is_refused() {
     assert_eq!(fs::read(store.file("log.wal")).unwrap(), log);
     assert!(!path.exists());
 }
+
+#[test]
+fn a_surviving_frame_of_a_failed_append_does_not_block_the_seal() {
+    let store = Store::new("survivor");
+    let mut log = RecordingIo::new(store.wal());
+    let kind = io::ErrorKind::Other;
+    log.inject(4, InjectedFault::Fail { kind });
+    let engine = Engine::new(Head::new(2, 8));
+    let mut wal = WalAppender::open(&mut log).unwrap();
+    engine.append(&mut wal, ONE, sample(100)).unwrap();
+    assert!(engine.append(&mut wal, ONE, sample(101)).is_err());
+    drop(log);
+    assert_eq!(records(&store), ["100", "101"]);
+    let mut file = store.wal();
+    let mut wal = WalAppender::open(&mut file).unwrap();
+    let path = store.file("g1.seg");
+    engine
+        .seal_file_checkpointed(&mut wal, &path, image(&[100]))
+        .unwrap();
+    drop(file);
+    let engine = recover(&store, &["g1.seg"]).unwrap();
+    assert_eq!(scan(&engine), [100]);
+    let mut file = store.wal();
+    let mut wal = WalAppender::open(&mut file).unwrap();
+    engine.append(&mut wal, ONE, sample(102)).unwrap();
+    let path = store.file("g2.seg");
+    engine
+        .seal_file_checkpointed(&mut wal, &path, image(&[102]))
+        .unwrap();
+    assert_eq!(scan(&engine), [100, 102]);
+}
