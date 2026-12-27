@@ -117,3 +117,22 @@ fn a_shorter_log_forgets_records_sealed_without_marks() {
     append(&a, &mut wal, &[103]);
     assert_refused(&store, &a, &mut wal, &[103], 2);
 }
+
+#[test]
+fn a_rotation_first_seen_by_the_checkpointed_seal_forgets_the_count() {
+    let store = Store::new("rotation");
+    let a = Engine::new(Head::new(2, 8));
+    let mut file = store.wal();
+    let mut wal = WalAppender::open(&mut file).unwrap();
+    append(&a, &mut wal, &[100]);
+    a.seal_file(&store.file("a.seg"), image(&[100])).unwrap();
+    append(&a, &mut wal, &[101, 102, 103]);
+    drop(wal);
+    drop(file);
+    store.rotate(7);
+    let mut file = store.wal();
+    let mut wal = WalAppender::open(&mut file).unwrap();
+    let b = Engine::new(Head::new(2, 8));
+    append(&b, &mut wal, &[201, 202, 203, 204]);
+    assert_refused(&store, &a, &mut wal, &[101, 102, 103], 4);
+}
