@@ -37,13 +37,16 @@ pub struct Engine {
 // `count` holds the records of the log in use that are not in the head and
 // `foreign` the samples of the head that are not records of that log; `log`
 // is its (created_ns, written_end). `failed` is the start of the last surviving
-// frame of a failed append. Changes need the writer lock.
+// frame of a failed append. `shrunk` tells that the foreign samples arose
+// because a log with the same created_ns became shorter. Changes need the writer
+// lock.
 #[derive(Clone, Copy, Default)]
 struct Outside {
     count: usize,
     foreign: usize,
     log: Option<(i64, usize)>,
     failed: Option<usize>,
+    shrunk: bool,
 }
 
 impl Outside {
@@ -60,6 +63,7 @@ impl Outside {
             Some((created, last)) if created != created_ns || end < last => {
                 self.count = 0;
                 self.foreign = held;
+                self.shrunk = created == created_ns;
             }
             _ => {}
         }
@@ -386,7 +390,7 @@ impl Engine {
     ///
     /// A repair that drops an acknowledged frame leaves the same `created_ns` and
     /// a shorter log, so it is taken for a replaced log and the seal is refused
-    /// on every retry. To continue, seal with [Self::seal_file] and rotate to a
+    /// on every retry, even when the log holds no unsealed record. To continue, seal with [Self::seal_file] and rotate to a
     /// log with a new `created_ns`; checkpointed seals then work again.
     ///
     /// Retry a failed publication as for [Self::seal_file], through a new
@@ -432,7 +436,8 @@ impl Engine {
                     let mut outside = self.outside()?;
                     let mut next = *outside;
                     next.follow(wal.created_ns(), wal.written_end(), sealed);
-                    if logged + next.foreign > sealed + next.count {
+                    let lost = next.shrunk && next.foreign > 0;
+                    if lost || logged + next.foreign > sealed + next.count {
                         return Err(EngineError::UnsealedRecords { logged, sealed });
                     }
                     *outside = next;
