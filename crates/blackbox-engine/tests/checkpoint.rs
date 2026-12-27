@@ -506,3 +506,53 @@ fn a_surviving_frame_of_a_failed_append_does_not_block_the_seal() {
         .unwrap();
     assert_eq!(scan(&engine), [100, 102]);
 }
+
+#[test]
+fn a_rotated_log_forgets_records_sealed_without_marks() {
+    let store = Store::new("rotated");
+    let first = Engine::new(Head::new(2, 8));
+    let mut file = store.wal();
+    let mut wal = WalAppender::open(&mut file).unwrap();
+    first.append(&mut wal, ONE, sample(100)).unwrap();
+    first
+        .seal_file(&store.file("a.seg"), image(&[100]))
+        .unwrap();
+    drop(file);
+    let (flags, created_ns) = (0, 7);
+    let header = WalHeader { flags, created_ns };
+    fs::write(store.file("log.wal"), header.encode()).unwrap();
+    let mut file = store.wal();
+    let mut wal = WalAppender::open(&mut file).unwrap();
+    let second = Engine::new(Head::new(2, 8));
+    second.append(&mut wal, ONE, sample(101)).unwrap();
+    first.append(&mut wal, ONE, sample(102)).unwrap();
+    let log = fs::read(store.file("log.wal")).unwrap();
+    let path = store.file("b.seg");
+    let result = first.seal_file_checkpointed(&mut wal, &path, image(&[102]));
+    let refused = matches!(
+        result,
+        Err(EngineError::UnsealedRecords {
+            logged: 2,
+            sealed: 1
+        })
+    );
+    assert!(refused, "{result:?}");
+    assert_eq!(fs::read(store.file("log.wal")).unwrap(), log);
+    assert!(!path.exists());
+}
+
+#[test]
+fn a_record_sealed_without_marks_stays_counted_on_the_same_log() {
+    let store = Store::new("same-log");
+    let engine = Engine::new(Head::new(2, 8));
+    let mut file = store.wal();
+    let mut wal = WalAppender::open(&mut file).unwrap();
+    engine.append(&mut wal, ONE, sample(100)).unwrap();
+    engine
+        .seal_file(&store.file("a.seg"), image(&[100]))
+        .unwrap();
+    engine.append(&mut wal, ONE, sample(101)).unwrap();
+    engine
+        .seal_file_checkpointed(&mut wal, &store.file("b.seg"), image(&[101]))
+        .unwrap();
+}
