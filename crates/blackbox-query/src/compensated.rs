@@ -8,6 +8,7 @@ use crate::windows::{Window, WindowError};
 /// Finite values keep a running compensation term. A NaN or infinity drops
 /// that term and continues with IEEE-754 addition, so NaN poisons the sum
 /// and infinities follow IEEE-754 rules, including `inf + -inf = NaN`.
+/// A finite addition that overflows also drops the compensation term.
 struct CompensatedSum {
     sum: f64,
     corr: f64,
@@ -28,6 +29,11 @@ impl CompensatedSum {
             return;
         }
         let next = self.sum + value;
+        if !next.is_finite() {
+            self.sum = next;
+            self.corr = 0.0;
+            return;
+        }
         if self.sum.abs() >= value.abs() {
             self.corr += (self.sum - next) + value;
         } else {
