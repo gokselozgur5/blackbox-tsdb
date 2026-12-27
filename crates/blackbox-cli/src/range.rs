@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, Read, Write};
@@ -287,7 +288,6 @@ fn has_mark_after(log: &[u8], mut offset: usize) -> bool {
     false
 }
 
-#[allow(dead_code)]
 /// Returns where to cut `log[..end]` so that no seal is open in it, or `None`
 /// if that cut would drop a sample or leave an older seal open.
 fn consistent_cut(log: &[u8], end: usize) -> Option<usize> {
@@ -311,10 +311,48 @@ fn consistent_cut(log: &[u8], end: usize) -> Option<usize> {
     }
 }
 
+/// Returns where to cut `first` and the segments sealed after that cut, or `None`
+/// if the marks do not explain every segment.
+fn earlier_store(
+    first: &[u8],
+    later: &[u8],
+    segments: &[Segment],
+) -> Option<(usize, Vec<PathBuf>)> {
+    let end = complete_len(first);
+    later.get(..end).filter(|head| *head == &first[..end])?;
+    let cut = consistent_cut(first, end)?;
+    let mut marks: HashMap<String, (bool, Vec<SealMark>)> = HashMap::new();
+    let mut offset = WAL_HEADER_LEN;
+    while let Some(rest) = later.get(offset..) {
+        let Ok((record, consumed)) = decode_record(rest, offset as u64) else {
+            break;
+        };
+        if let WalRecord::Mark(mark) = record {
+            if mark.kind() == MarkKind::Begin {
+                let after = offset >= cut;
+                let named = marks.entry(mark.name().to_owned());
+                let named = named.or_insert((after, Vec::new()));
+                (named.0 == after).then(|| named.1.push(mark))?;
+            }
+        }
+        offset += consumed;
+    }
+    let mut dropped = Vec::new();
+    for (path, image, _) in segments {
+        let (after, named) = marks.get(path.file_name()?.to_str()?)?;
+        let same = named.iter().any(|mark| mark.names_image(image));
+        same.then_some(())?;
+        if *after {
+            dropped.push(path.clone());
+        }
+    }
+    Some((cut, dropped))
+}
+
 /// Reads the segments and a log that describes exactly them.
 ///
 /// A begin mark is durable before its segment is published, so the first copy of
-/// the log stands if no mark follows its end once the segments are read.
+/// the log stands if no mark follows its end, or an `earlier_store` is found.
 fn load_store(dir: &Path) -> Result<(Vec<Segment>, Option<Vec<u8>>), RangeError> {
     let path = dir.join("ingest.wal");
     let mut segments = Vec::new();
@@ -329,7 +367,14 @@ fn load_store(dir: &Path) -> Result<(Vec<Segment>, Option<Vec<u8>>), RangeError>
         match log {
             None if !has_mark_after(&later, WAL_HEADER_LEN) => return Ok((segments, None)),
             None => {}
-            Some(first) => {
+            Some(mut first) => {
+                if has_mark_after(&later, complete_len(&first)) {
+                    if let Some((cut, dropped)) = earlier_store(&first, &later, &segments) {
+                        first.truncate(cut);
+                        segments.retain(|(path, ..)| !dropped.contains(path));
+                        return Ok((segments, Some(first)));
+                    }
+                }
                 if let Some(log) = settled_log(first, &later) {
                     return Ok((segments, Some(log)));
                 }
