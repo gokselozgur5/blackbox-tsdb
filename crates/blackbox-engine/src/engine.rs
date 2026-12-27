@@ -365,7 +365,10 @@ impl Engine {
     /// holds more than the log still counts, as after a committed mark that
     /// reached the log although its sync failed.
     /// A rotated log needs its own `created_ns`: a log with the same value and
-    /// at least the same length is taken for the old one.
+    /// at least the same length is taken for the old one. So is one that ends
+    /// where the frame of a failed append began: after an append of 100 and a
+    /// failed append of 101, a replacement log that holds only 102 of another
+    /// engine lets the seal of 100 succeed and cover 102.
     ///
     /// Retry a failed publication as for [Self::seal_file], through a new
     /// appender if writing a mark failed. The name of `path` must be 1 to 218
