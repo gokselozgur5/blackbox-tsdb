@@ -68,7 +68,9 @@ fn only_a_committed_seal_covers_the_records_its_begin_saw() {
     wal.append_batch(&[SAMPLE, SAMPLE, SAMPLE]).unwrap();
     let begin = SealMark::begin(1, 2, b"segment").unwrap();
     wal.append_mark(&begin).unwrap();
+    assert_eq!(wal.unsealed_records(), 3);
     wal.append(SAMPLE.0, SAMPLE.1).unwrap();
+    assert_eq!(wal.unsealed_records(), 4);
     wal.append_mark(&begin.committed()).unwrap();
     assert_eq!(wal.unsealed_records(), 1);
     assert_eq!(reopened_count(&mut log), 1);
