@@ -517,6 +517,50 @@ fn a_surviving_frame_of_a_failed_append_does_not_block_the_seal() {
 }
 
 #[test]
+fn a_repair_that_drops_a_failed_frame_does_not_block_the_seal() {
+    for unmarked in [false, true] {
+        let store = Store::new(&format!("repaired-{unmarked}"));
+        let mut log = RecordingIo::new(store.wal());
+        let kind = io::ErrorKind::Other;
+        log.inject(4, InjectedFault::Fail { kind });
+        let engine = Engine::new(Head::new(2, 8));
+        let mut wal = WalAppender::open(&mut log).unwrap();
+        engine.append(&mut wal, ONE, sample(100)).unwrap();
+        assert!(engine.append(&mut wal, ONE, sample(101)).is_err());
+        drop(log);
+        let mut bytes = fs::read(store.file("log.wal")).unwrap();
+        *bytes.last_mut().unwrap() ^= 1;
+        fs::write(store.file("log.wal"), bytes).unwrap();
+        let mut file = store.wal();
+        plan_repair(&mut file).unwrap().apply().unwrap();
+        let mut wal = WalAppender::open(&mut file).unwrap();
+        let mut last = 100;
+        if unmarked {
+            let path = store.file("a.seg");
+            engine.seal_file(&path, image(&[100])).unwrap();
+            engine.append(&mut wal, ONE, sample(102)).unwrap();
+            last = 102;
+        }
+        let path = store.file("g1.seg");
+        engine
+            .seal_file_checkpointed(&mut wal, &path, image(&[last]))
+            .unwrap();
+        wal.append(ONE, sample(103)).unwrap();
+        engine.append(&mut wal, ONE, sample(104)).unwrap();
+        let path = store.file("g2.seg");
+        let result = engine.seal_file_checkpointed(&mut wal, &path, image(&[104]));
+        let refused = matches!(
+            result,
+            Err(EngineError::UnsealedRecords {
+                logged: 2,
+                sealed: 1
+            })
+        );
+        assert!(refused, "{result:?}");
+    }
+}
+
+#[test]
 fn a_rotated_log_forgets_records_sealed_without_marks() {
     let store = Store::new("rotated");
     let first = Engine::new(Head::new(2, 8));
