@@ -320,3 +320,38 @@ fn a_channel_key_that_the_catalog_cannot_store_is_reported_before_any_write() {
     assert_eq!(import_fresh(with(65_523)), (refused, None, 0));
     assert_eq!(import_fresh(with(65_522)), (Ok(0), Some(SeriesId(0)), 0));
 }
+
+#[test]
+fn a_recording_beyond_the_head_limits_is_reported_before_any_write() {
+    let imu = |id| channel(id, 1, "/imu", "axis", "x");
+    let at = |id, times: std::ops::RangeInclusive<u64>| -> Vec<u8> {
+        times.flat_map(|t| message(id, t, 1.0)).collect()
+    };
+    let full = |channel_id, log_time| McapInError::HeadFull {
+        channel_id,
+        log_time,
+    };
+    let single = [schema(1, "f64"), imu(1)].concat();
+    let refused = |records, error| assert_eq!(import_fresh(records), (Err(error), None, 0));
+    refused([single.clone(), at(1, 1..=9)].concat(), full(1, 9));
+    let fits = [single.clone(), at(1, 1..=8)].concat();
+    assert_eq!(import_fresh(fits), (Ok(8), Some(SeriesId(0)), 8));
+    let pair = [single.clone(), imu(2), at(1, 1..=5), at(2, 6..=10)];
+    refused(pair.concat(), full(2, 9));
+    let mut many = schema(1, "f64");
+    for (id, axis) in (1..).zip(["x", "b", "c", "d", "e"]) {
+        many.extend(channel(id, 1, "/imu", "axis", axis));
+    }
+    many.extend((1..=5).flat_map(|id| message(id, 1, 1.0)));
+    refused(many, full(5, 1));
+
+    let (mut log, mut wal, engine) = open();
+    let first = [single.clone(), at(1, 1..=5)];
+    assert_eq!(import_into(&mut log, &mut wal, &engine, &first), Ok(5));
+    let second = [single, at(1, 6..=9)];
+    let result = import_into(&mut log, &mut wal, &engine, &second);
+    assert_eq!(result, Err(full(1, 9)));
+    let snap = engine.snapshot().unwrap();
+    let stored = snap.scan(SeriesId(0), i64::MIN, i64::MAX).unwrap();
+    assert_eq!(stored.len(), 5);
+}
