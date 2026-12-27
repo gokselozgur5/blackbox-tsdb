@@ -40,3 +40,16 @@ fn cursor_around_a_slow_change_never_reads_ahead() {
     assert_eq!(fs::read(dir.join("ingest.wal")).unwrap(), before);
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn stale_missing_and_exact_readings_are_distinct() {
+    let (dir, before) = recording("states");
+    assert_eq!(read(&dir, &[2], 29, Some(14)), "series_2 held 15 7 14\n");
+    assert_eq!(read(&dir, &[2], 29, Some(13)), "series_2 stale - - -\n");
+    assert_eq!(
+        read(&dir, &[1, 2, 3], 15, None),
+        "series_1 held 10 1 5\nseries_2 exact 15 7 0\nseries_3 missing - - -\n"
+    );
+    assert_eq!(fs::read(dir.join("ingest.wal")).unwrap(), before);
+    fs::remove_dir_all(dir).unwrap();
+}
