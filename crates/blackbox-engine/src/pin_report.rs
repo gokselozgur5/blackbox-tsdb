@@ -4,9 +4,9 @@ use crate::expire::ExpireError;
 /// Image bytes of managed segments at one instant.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PinReport {
-    /// Expired segments that a snapshot still holds.
+    /// Expired or compacted segments that a snapshot still holds.
     pub pinned_bytes: u64,
-    /// Expired segments that are released but not yet removed.
+    /// Expired or compacted segments that are released but not yet removed.
     pub eligible_bytes: u64,
     /// Published segments that are registered for retention.
     pub retained_bytes: u64,
@@ -17,6 +17,10 @@ impl Engine {
     ///
     /// A file that was removed while its directory sync is still pending counts
     /// in neither expired total. Segments published by `seal` are not counted.
+    ///
+    /// Waits for a running publication or cleanup. Do not call it from the
+    /// operation given to [`Self::retry_retired_with`] or from a storage
+    /// callback.
     pub fn pin_report(&self) -> Result<PinReport, ExpireError> {
         let pending = self.writer.lock().map_err(|_| ExpireError::Poisoned)?;
         let state = self.state.lock().map_err(|_| ExpireError::Poisoned)?;
