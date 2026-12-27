@@ -1,6 +1,7 @@
 //! Splitting one series into blocks bounded by encoded size and sample count.
 
 use crate::blocks::{encode_block, BlockError, Sample, SeriesId};
+use blackbox_codec::DeltaError;
 
 /// Encode `samples`, which must be time-ordered, into consecutive blocks.
 ///
@@ -9,6 +10,10 @@ use crate::blocks::{encode_block, BlockError, Sample, SeriesId};
 /// A sample whose own block exceeds the budget is returned alone in that
 /// oversized block, so no sample is dropped. Empty input returns no blocks;
 /// a zero limit with nonempty input returns [`BlockError::EmptyBlock`].
+///
+/// A longer prefix that cannot be encoded because of a timestamp delta
+/// overflow or a length overflow does not fit, so the series is split before
+/// it. Other encoding errors are returned.
 ///
 /// The prefix length is found by doubling and then bisecting, so a block of
 /// `n` samples costs `O(log n)` calls to [`encode_block`] over `O(n log n)`
@@ -53,11 +58,17 @@ fn next_block(
         } else {
             count + (end - count) / 2
         };
-        let candidate = encode_block(series_id, &samples[..probe])?;
-        if candidate.len() <= byte_budget {
-            (block, count) = (candidate, probe);
-        } else {
-            (end, doubling) = (probe, false);
+        match encode_block(series_id, &samples[..probe]) {
+            Ok(candidate) if candidate.len() <= byte_budget => {
+                (block, count) = (candidate, probe);
+            }
+            Ok(_)
+            | Err(
+                BlockError::PayloadLengthOverflow
+                | BlockError::SampleCountOverflow
+                | BlockError::TimestampEncode(DeltaError::ArithmeticOverflow),
+            ) => (end, doubling) = (probe, false),
+            Err(error) => return Err(error),
         }
     }
     Ok((block, count))
