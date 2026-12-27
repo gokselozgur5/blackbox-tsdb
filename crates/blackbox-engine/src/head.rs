@@ -306,6 +306,12 @@ impl Head {
         head
     }
 
+    /// The number of samples in all series.
+    pub(crate) fn sample_total(&self) -> usize {
+        let series = self.samples.values();
+        series.map(|head| head.samples.samples.len()).sum()
+    }
+
     /// Check that an image contains exactly the active samples, in series order.
     pub(crate) fn matches_segment(
         &self,
@@ -322,11 +328,7 @@ impl Head {
             .iter()
             .map(|entry| u64::from(entry.sample_count))
             .sum();
-        let active: u64 = self
-            .samples
-            .values()
-            .map(|head| head.samples.samples.len() as u64)
-            .sum();
+        let active = self.sample_total() as u64;
         if active == 0 || count != active {
             return Ok(false);
         }
