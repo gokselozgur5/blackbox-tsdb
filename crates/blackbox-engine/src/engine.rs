@@ -48,6 +48,9 @@ struct Outside {
 
 impl Outside {
     fn follow(&mut self, created_ns: i64, end: usize, held: usize) {
+        if self.log == Some((created_ns, end)) {
+            return;
+        }
         let failed = self.failed.take();
         match self.log {
             // A repair that dropped only that frame leaves the same log.
