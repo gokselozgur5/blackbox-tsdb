@@ -770,3 +770,39 @@ fn a_seal_refused_on_another_log_does_not_block_the_right_log() {
         .seal_file_checkpointed(&mut wal, &path, image(&[100]))
         .unwrap();
 }
+
+/// Builds an engine from a log holding 100, then appends 101 through it,
+/// after replacing the log when `rotated` is set.
+fn restored(store: &Store, reopen: bool, rotated: bool) -> Engine {
+    let mut file = store.wal();
+    let mut wal = WalAppender::open(&mut file).unwrap();
+    wal.append(ONE, sample(100)).unwrap();
+    drop(file);
+    let log = fs::read(store.file("log.wal")).unwrap();
+    let engine = match reopen {
+        true => Engine::reopen(Head::new(2, 8), Vec::new(), &log),
+        false => recover(store, &[]),
+    };
+    let engine = engine.unwrap();
+    if rotated {
+        store.rotate(7);
+    }
+    let mut file = store.wal();
+    let mut wal = WalAppender::open(&mut file).unwrap();
+    engine.append(&mut wal, ONE, sample(101)).unwrap();
+    engine
+}
+
+#[test]
+fn a_restored_engine_sees_a_rotation_before_its_first_append() {
+    for reopen in [false, true] {
+        let store = Store::new(&format!("restored-{reopen}"));
+        let engine = restored(&store, reopen, true);
+        let mut file = store.wal();
+        let mut wal = WalAppender::open(&mut file).unwrap();
+        let other = Engine::new(Head::new(2, 8));
+        other.append(&mut wal, ONE, sample(102)).unwrap();
+        drop(file);
+        refused_seal(&store, &engine, &[100, 101], 2);
+    }
+}
