@@ -81,3 +81,21 @@ fn matches_one_shot_when_future_reference_stays_pending() {
     rows.extend(second.push(&measured[3..], &[]));
     assert_eq!(rows, expected);
 }
+
+#[test]
+fn a_page_without_measured_samples_keeps_the_state() {
+    let (measured, carried, newer) = (sample(10, 1.0), sample(5, 2.0), sample(12, 3.0));
+    let mut resume = AsofResume::new(None);
+    resume.push(&[measured], &[carried]);
+    let before = resume.clone();
+    assert_eq!(resume.push(&[], &[]), []);
+    assert_eq!(resume, before);
+
+    let mut one_call = AsofResume::new(None);
+    one_call.push(&[measured], &[carried, newer]);
+    assert_eq!(resume.push(&[], &[newer]), []);
+    assert_eq!(resume, one_call);
+
+    let later = sample(20, 4.0);
+    assert_eq!(resume.push(&[later], &[]), [row(later, Some(newer))]);
+}
