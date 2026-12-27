@@ -80,3 +80,26 @@ fn a_refused_sample_ends_only_its_own_client() {
     drop(server);
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn a_failed_acknowledgment_ends_only_its_own_client() {
+    let dir = fixture();
+    let server = start(&dir);
+    let mut first = connect(&server);
+    send(&mut first, 1, 1);
+    assert_eq!(first.peek(&mut [0; 8]).unwrap(), 8);
+    server.pause_sync();
+    send(&mut first, 1, 2);
+    server.wait_for_accepted(2);
+    // Closing with acknowledgment 1 unread resets the connection,
+    // so the write of acknowledgment 2 fails.
+    drop(first);
+    server.resume_sync();
+    let mut second = connect(&server);
+    send(&mut second, 2, 1);
+    assert_eq!(ack(&mut second), 1);
+    assert!(!server.sync_failed());
+    drop(second);
+    drop(server);
+    fs::remove_dir_all(dir).unwrap();
+}
