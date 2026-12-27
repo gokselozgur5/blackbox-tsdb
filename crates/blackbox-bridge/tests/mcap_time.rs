@@ -2,6 +2,7 @@ use blackbox_bridge::mcap_time::{
     export_mcap_retaining_clocks, import_mcap_retaining_clocks, McapTimeError, QueryClock,
     QUERY_CLOCK,
 };
+use blackbox_bridge::mcapin::McapInError;
 use blackbox_bridge::mcapout::{McapChannel, McapOutError};
 use blackbox_engine::{engine::Engine, head::Head};
 use blackbox_wal::{
@@ -84,6 +85,17 @@ fn message(log_time: u64, publish_time: u64, value: f64) -> Vec<u8> {
     body.extend_from_slice(&publish_time.to_le_bytes());
     body.extend_from_slice(&value.to_le_bytes());
     record(0x05, &body)
+}
+
+fn chunk(records: &[u8], start: u64, end: u64) -> Vec<u8> {
+    let mut body = start.to_le_bytes().to_vec();
+    body.extend_from_slice(&end.to_le_bytes());
+    body.extend_from_slice(&(records.len() as u64).to_le_bytes());
+    body.extend_from_slice(&0u32.to_le_bytes());
+    put_str(&mut body, "");
+    body.extend_from_slice(&(records.len() as u64).to_le_bytes());
+    body.extend_from_slice(records);
+    record(0x06, &body)
 }
 
 fn reversed_clocks() -> Vec<u8> {
@@ -224,4 +236,25 @@ fn leaves_nothing_buffered_after_a_successful_export() {
     export_mcap_retaining_clocks(&mut output, &engine.snapshot().unwrap(), &[], &[]).unwrap();
     assert!(output.buffer().is_empty());
     assert!(!output.get_ref().is_empty());
+}
+
+#[test]
+fn a_chunk_inside_a_chunk_is_refused_by_the_clock_reader() {
+    let mut inner = schema();
+    inner.extend(channel());
+    inner.extend(message(100, 100, 1.25));
+    let count = |data: Vec<u8>| {
+        let (mut catalog_io, mut wal_io, engine) = open();
+        let mut catalog = SeriesCatalog::open(&mut catalog_io).unwrap();
+        let mut wal = WalAppender::open(&mut wal_io).unwrap();
+        import_mcap_retaining_clocks(finish(data).as_slice(), &mut catalog, &engine, &mut wal)
+            .map(|(count, _)| count)
+    };
+    assert_eq!(count(chunk(&inner, 100, 100)), Ok(1));
+    let mut nested = chunk(&chunk(&inner, 100, 100), 100, 100);
+    nested.extend(record(0x05, &[0u8; 3]));
+    assert_eq!(
+        count(nested),
+        Err(McapTimeError::Import(McapInError::Malformed))
+    );
 }
