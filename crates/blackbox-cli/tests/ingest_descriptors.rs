@@ -10,13 +10,16 @@ use std::{
     time::Duration,
 };
 
-fn start(dir: &Path) -> IngestServer {
-    fs::create_dir(dir).unwrap();
-    let config = IngestConfig {
+fn config() -> IngestConfig {
+    IngestConfig {
         buffer_frames: 8,
         gate: IngestGate::open(),
-    };
-    let server = IngestServer::start(dir, config).unwrap();
+    }
+}
+
+fn start(dir: &Path) -> IngestServer {
+    fs::create_dir(dir).unwrap();
+    let server = IngestServer::start(dir, config()).unwrap();
     thread::sleep(Duration::from_millis(100));
     server
 }
@@ -61,6 +64,25 @@ fn drop_returns_when_no_descriptor_is_free() {
     assert!(client.is_ok(), "the released descriptor was not usable");
     assert!(returned, "drop hung with a full table after a client");
 
+    let retry_dir = base.with_extension("retry");
+    fs::create_dir(&retry_dir).unwrap();
+    let mut files = fill_descriptor_table();
+    let mut refused = 0;
+    for _ in 0..300 {
+        // Two free descriptors: one for the log, one for the listener.
+        files.truncate(files.len() - 2);
+        let first = IngestServer::start(&retry_dir, config());
+        files.truncate(files.len() - 8);
+        if first.is_err() && IngestServer::start(&retry_dir, config()).is_err() {
+            refused += 1;
+        }
+        drop(first);
+        files.extend(fill_descriptor_table());
+    }
+    drop(files);
+    assert_eq!(refused, 0, "a failed start still held the ingest log");
+
     let _ = fs::remove_dir_all(idle_dir);
     let _ = fs::remove_dir_all(client_dir);
+    let _ = fs::remove_dir_all(retry_dir);
 }
