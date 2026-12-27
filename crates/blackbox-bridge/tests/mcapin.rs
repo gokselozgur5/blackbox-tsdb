@@ -266,3 +266,45 @@ fn a_chunk_inside_a_chunk_is_refused_before_any_write() {
     let refused = Err(McapInError::Malformed);
     assert_eq!(import_fresh(nested), (refused, None, 0));
 }
+
+fn import_into(
+    catalog_io: &mut MemoryWal,
+    wal_io: &mut MemoryWal,
+    engine: &Engine,
+    records: &[Vec<u8>],
+) -> Result<usize, McapInError> {
+    let mut catalog = SeriesCatalog::open(catalog_io).unwrap();
+    let mut wal = WalAppender::open(wal_io).unwrap();
+    let recording = finish(records.concat());
+    import_mcap(recording.as_slice(), &mut catalog, engine, &mut wal)
+}
+
+#[test]
+fn a_message_older_than_a_stored_sample_is_reported_before_any_write() {
+    let imu = |id| channel(id, 1, "/imu", "axis", "x");
+    let first = [schema(1, "f64"), imu(1), message(1, 100, 1.0)];
+    let gps = channel(1, 1, "/gps", "fix", "3d");
+    let pair = [schema(1, "f64"), gps, imu(2), message(1, 200, 1.0)].concat();
+    let older = [pair.clone(), message(2, 50, 2.0)];
+    let equal = [pair, message(2, 100, 2.0)];
+    let (channel_id, log_time) = (2, 50);
+    for hidden in [false, true] {
+        let (mut log, mut wal, engine) = open();
+        assert_eq!(import_into(&mut log, &mut wal, &engine, &first), Ok(1));
+        if hidden {
+            engine.delete_range(0, 1_000).unwrap();
+        }
+        let refused = McapInError::OutOfOrder {
+            channel_id,
+            log_time,
+        };
+        let result = import_into(&mut log, &mut wal, &engine, &older);
+        assert_eq!(result, Err(refused));
+        let key = ChannelKey::new("/gps", &[("fix", "3d")]).unwrap();
+        assert_eq!(SeriesCatalog::open(&mut log).unwrap().get(&key), None);
+        let snap = engine.snapshot().unwrap();
+        let stored = snap.scan(SeriesId(1), i64::MIN, i64::MAX).unwrap();
+        assert!(stored.is_empty());
+        assert_eq!(import_into(&mut log, &mut wal, &engine, &equal), Ok(2));
+    }
+}
