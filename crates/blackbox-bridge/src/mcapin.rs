@@ -478,5 +478,10 @@ pub(crate) fn inspect_mcap(bytes: &[u8]) -> Result<InspectedMcap, McapInError> {
     for message in &recording.messages {
         samples.push((message.channel_id, sample_from_message(message)?));
     }
+    let planned: Vec<_> = channels
+        .iter()
+        .map(|channel| (channel.channel_id, channel.key.clone()))
+        .collect();
+    ensure_ordered(&planned, &recording.messages)?;
     Ok((channels, samples))
 }
