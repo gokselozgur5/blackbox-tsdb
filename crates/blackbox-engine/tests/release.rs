@@ -73,7 +73,8 @@ fn a_version_1_log_keeps_its_samples_through_seal_and_recovery() {
         .collect();
     // The rows alone would also match a replay of every log record.
     assert_eq!(names, [Some(std::ffi::OsStr::new("g1.seg"))]);
-    // Loading the segment and replaying its records would return five rows.
+    // Replaying the sealed records into a head that lost the segment's last
+    // timestamps would return five rows.
     assert_eq!(
         scan(&engine),
         [
