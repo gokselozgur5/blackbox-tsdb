@@ -3,7 +3,7 @@ use std::{fs, io, io::Write, path::Path, path::PathBuf};
 use blackbox_engine::retention::{plan_retention, RetentionPolicy, SealedSegment};
 use blackbox_segment::footer::SegmentHeader;
 
-use crate::range::is_gone;
+use crate::range::{is_gone, list_once, Identity, RangeError};
 
 /// Path, latest timestamp and length of one segment.
 type Entry = (PathBuf, i64, u64);
@@ -17,14 +17,39 @@ fn inventory(dir: &Path) -> io::Result<Vec<Entry>> {
     }
 }
 
+/// Puts the path of the segment in front of an error.
+fn named(path: &Path, error: io::Error) -> io::Error {
+    let message = format!("{}: {error}", path.display());
+    io::Error::new(error.kind(), message)
+}
+
+/// `list_once` with the path of the segment that failed in the error.
+fn list(dir: &Path) -> io::Result<Vec<Listed>> {
+    loop {
+        let error = match list_once(dir) {
+            Ok(listed) => return Ok(listed),
+            Err(RangeError::Io(error)) => error,
+            Err(error) => return Err(io::Error::other(error.to_string())),
+        };
+        for entry in fs::read_dir(dir)? {
+            let path = entry?.path();
+            match fs::metadata(&path) {
+                _ if path.extension().is_none_or(|extension| extension != "seg") => {}
+                Err(failed) if !is_gone(&path, &failed) => return Err(named(&path, failed)),
+                _ => {}
+            }
+        }
+        // A name that was missing for a moment is listed again.
+        if error.kind() != io::ErrorKind::NotFound {
+            return Err(error);
+        }
+    }
+}
+
 /// Lists `dir` once, or returns `None` if a listed segment disappeared.
 fn scan(dir: &Path) -> io::Result<Option<Vec<Entry>>> {
     let mut found = Vec::new();
-    for entry in fs::read_dir(dir)? {
-        let path = entry?.path();
-        if path.extension().is_none_or(|extension| extension != "seg") {
-            continue;
-        }
+    for (path, _) in list(dir)? {
         let invalid = |reason: String| {
             let message = format!("{}: {reason}", path.display());
             io::Error::new(io::ErrorKind::InvalidData, message)
@@ -35,10 +60,6 @@ fn scan(dir: &Path) -> io::Result<Option<Vec<Entry>>> {
             is_gone(&path, error)
                 || error.kind() == io::ErrorKind::NotFound
                     && fs::symlink_metadata(&path).is_ok_and(|now| !now.is_symlink())
-        };
-        let named = |error: io::Error| {
-            let message = format!("{}: {error}", path.display());
-            io::Error::new(error.kind(), message)
         };
         // Reading a pipe would block, so only regular files are opened.
         let image = match fs::metadata(&path) {
@@ -51,7 +72,7 @@ fn scan(dir: &Path) -> io::Result<Option<Vec<Entry>>> {
         let image = match image {
             Ok(image) => image,
             Err(error) if vanished(&error) => return Ok(None),
-            Err(error) => return Err(named(error)),
+            Err(error) => return Err(named(&path, error)),
         };
         let header = SegmentHeader::parse(&image).map_err(|error| invalid(error.to_string()))?;
         found.push((path, header.max_t_ns, image.len() as u64));
@@ -98,8 +119,8 @@ pub fn preview_retention(
     out.flush()
 }
 
-#[cfg(test)]
-type Listed = (PathBuf, crate::range::Identity);
+type Listed = (PathBuf, Identity);
+
 #[cfg(test)]
 fn added<'a>(first: &[Listed], second: &'a [Listed]) -> Option<Vec<&'a Listed>> {
     let has = |list: &[Listed], path| list.iter().any(|(name, _)| name == path);
@@ -115,7 +136,6 @@ fn added<'a>(first: &[Listed], second: &'a [Listed]) -> Option<Vec<&'a Listed>> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::range::Identity;
 
     #[test]
     fn a_second_listing_decides_what_is_left_to_read() {
