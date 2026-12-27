@@ -189,6 +189,7 @@ fn walk_clocks(
     bytes: &[u8],
     channels: &mut HashMap<u16, ChannelKey>,
     clocks: &mut Vec<PendingClock>,
+    in_chunk: bool,
 ) -> Result<(), McapInError> {
     let mut cur = Cursor { bytes, pos: 0 };
     while cur.remaining() > 0 {
@@ -209,7 +210,8 @@ fn walk_clocks(
                 channels.insert(id, key);
             }
             0x05 => clocks.push(parse_pending_clock(body)?),
-            0x06 => walk_clocks(unpack_chunk(body)?, channels, clocks)?,
+            0x06 if in_chunk => return Err(McapInError::Malformed),
+            0x06 => walk_clocks(unpack_chunk(body)?, channels, clocks, true)?,
             _ => {}
         }
     }
@@ -259,7 +261,7 @@ fn read_pending(
     let data = &bytes[8 + data_start..8 + cur.pos];
     let mut channels = HashMap::new();
     let mut clocks = Vec::new();
-    walk_clocks(data, &mut channels, &mut clocks)?;
+    walk_clocks(data, &mut channels, &mut clocks, false)?;
     Ok((channels, clocks))
 }
 
