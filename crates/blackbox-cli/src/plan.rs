@@ -3,15 +3,27 @@ use std::{fs, io, io::Write, path::Path, path::PathBuf};
 use blackbox_engine::retention::{plan_retention, RetentionPolicy, SealedSegment};
 use blackbox_segment::footer::SegmentHeader;
 
-use crate::range::{is_gone, list_once, read_segment, Identity, RangeError};
+use crate::range::{holds_all, is_gone, list_once, read_segment, Identity, RangeError};
 
 /// Path, latest timestamp and length of one segment.
 type Entry = (PathBuf, i64, u64);
 
-/// Reads each `.seg` file, read-only, until one listing loses no segment.
+/// Reads each `.seg` file, read-only.
+///
+/// A second listing shows whether the files that were read are still in place.
+/// A segment that was merged under a new name is only in that listing.
 fn inventory(dir: &Path) -> io::Result<Vec<Entry>> {
     loop {
-        if let Some(found) = scan(dir)? {
+        let first = list(dir)?;
+        let Some(mut found) = scan(&first)? else {
+            continue;
+        };
+        let second = list(dir)?;
+        let Some(left) = added(&first, &second) else {
+            continue;
+        };
+        if let Some(more) = scan(left)? {
+            found.extend(more);
             return Ok(found);
         }
     }
@@ -46,10 +58,11 @@ fn list(dir: &Path) -> io::Result<Vec<Listed>> {
     }
 }
 
-/// Lists `dir` once, or returns `None` if a listed segment disappeared.
-fn scan(dir: &Path) -> io::Result<Option<Vec<Entry>>> {
+/// Reads the listed segments, or returns `None` if one of them changed.
+fn scan<'a>(listed: impl IntoIterator<Item = &'a Listed>) -> io::Result<Option<Vec<Entry>>> {
     let mut found = Vec::new();
-    for (path, identity) in list(dir)? {
+    for (name, identity) in listed {
+        let path = name.clone();
         let invalid = |reason: String| {
             let message = format!("{}: {reason}", path.display());
             io::Error::new(io::ErrorKind::InvalidData, message)
@@ -70,7 +83,7 @@ fn scan(dir: &Path) -> io::Result<Option<Vec<Entry>>> {
             Err(error) => Err(error),
         };
         let image = match image {
-            Ok((image, opened)) if opened == identity => image,
+            Ok((image, opened)) if opened == *identity => image,
             // Another file has the name now, so the listing is out of date.
             Ok(_) => return Ok(None),
             Err(error) if vanished(&error) => return Ok(None),
@@ -123,16 +136,10 @@ pub fn preview_retention(
 
 type Listed = (PathBuf, Identity);
 
-#[cfg(test)]
+/// Entries of `second` still to read, or `None` to start over.
 fn added<'a>(first: &[Listed], second: &'a [Listed]) -> Option<Vec<&'a Listed>> {
-    let has = |list: &[Listed], path| list.iter().any(|(name, _)| name == path);
-    let kept = first.iter().all(|(path, _)| has(second, path));
-    kept.then(|| {
-        second
-            .iter()
-            .filter(|(path, _)| !has(first, path))
-            .collect()
-    })
+    let new = |(path, _): &&Listed| first.binary_search_by(|(name, _)| name.cmp(path)).is_err();
+    holds_all(first, second).then(|| second.iter().filter(new).collect())
 }
 
 #[cfg(test)]
