@@ -248,6 +248,15 @@ fn a_message_that_goes_back_in_time_is_reported_before_any_write() {
 }
 
 #[test]
+fn channels_that_differ_only_in_metadata_are_ordered_apart() {
+    let x = channel(1, 1, "/imu", "axis", "x");
+    let y = channel(2, 1, "/imu", "axis", "y");
+    let pair = [schema(1, "f64"), x, y].concat();
+    let records = [pair, message(1, 200, 1.0), message(2, 100, 2.0)].concat();
+    assert_eq!(import_fresh(records), (Ok(2), Some(SeriesId(0)), 1));
+}
+
+#[test]
 fn a_chunk_inside_a_chunk_is_refused_before_any_write() {
     let one = channel(1, 1, "/imu", "axis", "x");
     let inner = [schema(1, "f64"), one, message(1, 100, 1.25)].concat();
