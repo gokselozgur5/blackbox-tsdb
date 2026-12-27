@@ -212,6 +212,7 @@ fn walk_records(
     schemas: &mut HashMap<u16, Schema>,
     channels: &mut HashMap<u16, Channel>,
     messages: &mut Vec<Message>,
+    in_chunk: bool,
 ) -> Result<(), McapInError> {
     let mut cur = Cursor { bytes, pos: 0 };
     while cur.remaining() > 0 {
@@ -220,7 +221,8 @@ fn walk_records(
             0x03 => insert_schema(schemas, parse_schema(body)?)?,
             0x04 => insert_channel(channels, parse_channel(body)?)?,
             0x05 => messages.push(parse_message(body)?),
-            0x06 => walk_records(unpack_chunk(body)?, schemas, channels, messages)?,
+            0x06 if in_chunk => return Err(McapInError::Malformed),
+            0x06 => walk_records(unpack_chunk(body)?, schemas, channels, messages, true)?,
             _ => {}
         }
     }
@@ -309,7 +311,7 @@ fn parse_recording(bytes: &[u8]) -> Result<Recording, McapInError> {
     let mut schemas = HashMap::new();
     let mut channels = HashMap::new();
     let mut messages = Vec::new();
-    walk_records(data, &mut schemas, &mut channels, &mut messages)?;
+    walk_records(data, &mut schemas, &mut channels, &mut messages, false)?;
     for channel in channels.values() {
         if channel.schema_id != 0 && !schemas.contains_key(&channel.schema_id) {
             return Err(McapInError::MissingSchema {
