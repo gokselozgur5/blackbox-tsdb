@@ -599,4 +599,49 @@ mod tests {
         let grown = [&bad[..], &log[42..]].concat();
         assert_eq!(settled_log(bad.clone(), &grown), Some(bad));
     }
+
+    #[test]
+    fn an_earlier_store_holds_only_segments_that_the_marks_explain() {
+        let seal =
+            |name: &str| SealMark::begin(2, blackbox_wal::crc32c(b"ok"), name.as_bytes()).unwrap();
+        let segment = |name: &str| {
+            (
+                name.into(),
+                b"ok".to_vec(),
+                listing(&[(name, 2)]).remove(0).1,
+            )
+        };
+        let push =
+            |log: &[u8], mark: SealMark| [log, &mark.encode(log.len() as u64).unwrap()].concat();
+        let sealed = |log: &[u8], name| push(&push(log, seal(name)), seal(name).committed());
+        let sample = |log: &[u8], t_ns| {
+            let (series, payload) = (SeriesId(1), &[0; 8][..]);
+            let frame = WalFrame {
+                series,
+                t_ns,
+                payload,
+            };
+            [log, &frame.encode(log.len() as u64).unwrap()].concat()
+        };
+        let (flags, created_ns) = (0, 1);
+        let header = WalHeader { flags, created_ns }.encode();
+        let first = sample(&sealed(&sample(&header, 1), "g1.seg"), 2);
+        let later = sealed(&first, "g2.seg");
+        let end = first.len();
+        let both = [segment("g1.seg"), segment("g2.seg")];
+        let found = |cut, names: &[&str]| Some((cut, names.iter().map(PathBuf::from).collect()));
+        assert_eq!(
+            earlier_store(&first, &later, &both),
+            found(end, &["g2.seg"])
+        );
+        assert_eq!(earlier_store(&first, &later, &both[..1]), found(end, &[]));
+        let unmarked = [segment("g1.seg"), segment("c.seg")];
+        assert_eq!(earlier_store(&first, &later, &unmarked), None);
+        let again = sealed(&later, "g1.seg");
+        assert_eq!(earlier_store(&first, &again, &both), None);
+        let open = push(&first, seal("g2.seg"));
+        assert_eq!(earlier_store(&open, &later, &both), found(end, &["g2.seg"]));
+        let torn = sample(&open, 3);
+        assert_eq!(earlier_store(&torn, &torn, &both), None);
+    }
 }
