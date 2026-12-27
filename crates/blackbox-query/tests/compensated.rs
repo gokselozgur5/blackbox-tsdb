@@ -63,3 +63,19 @@ fn finite_values_that_overflow_give_the_ieee_infinity() {
         assert_eq!(rows[0].sum, direct[0].sum);
     }
 }
+
+#[test]
+fn a_window_of_negative_zeros_keeps_the_sign() {
+    let negative = (-0.0f64).to_bits();
+    let cases: [(&[i64], &[f64], u64); 3] = [
+        (&[0], &[-0.0], negative),
+        (&[0, 1], &[-0.0, -0.0], negative),
+        (&[0, 1], &[-0.0, 0.0], 0.0f64.to_bits()),
+    ];
+    for (timestamps, values, expected) in cases {
+        let rows = compensated(timestamps, values, 10).expect("compensated");
+        let direct = aggregate(timestamps, values, 10).expect("aggregate");
+        assert_eq!(rows[0].sum.to_bits(), expected, "{values:?}");
+        assert_eq!(rows[0].sum.to_bits(), direct[0].sum.to_bits(), "{values:?}");
+    }
+}
