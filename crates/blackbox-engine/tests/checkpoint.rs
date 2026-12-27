@@ -820,3 +820,35 @@ fn a_restored_engine_seals_its_own_samples() {
             .unwrap();
     }
 }
+
+#[test]
+fn a_repair_that_drops_an_acknowledged_frame_needs_a_rotation() {
+    let store = Store::new("acknowledged");
+    let engine = Engine::new(Head::new(2, 8));
+    let mut file = store.wal();
+    let mut wal = WalAppender::open(&mut file).unwrap();
+    engine.append(&mut wal, ONE, sample(100)).unwrap();
+    engine.append(&mut wal, ONE, sample(101)).unwrap();
+    drop(file);
+    let mut bytes = fs::read(store.file("log.wal")).unwrap();
+    *bytes.last_mut().unwrap() ^= 1;
+    fs::write(store.file("log.wal"), bytes).unwrap();
+    plan_repair(&mut store.wal()).unwrap().apply().unwrap();
+    for _ in 0..2 {
+        refused_seal(&store, &engine, &[100, 101], 1);
+    }
+    let path = store.file("a.seg");
+    engine.seal_file(&path, image(&[100, 101])).unwrap();
+    let mut file = store.wal();
+    let mut wal = WalAppender::open(&mut file).unwrap();
+    engine.append(&mut wal, ONE, sample(102)).unwrap();
+    drop(file);
+    refused_seal(&store, &engine, &[102], 2);
+    store.rotate(7);
+    let mut file = store.wal();
+    let mut wal = WalAppender::open(&mut file).unwrap();
+    let path = store.file("g1.seg");
+    engine
+        .seal_file_checkpointed(&mut wal, &path, image(&[102]))
+        .unwrap();
+}
