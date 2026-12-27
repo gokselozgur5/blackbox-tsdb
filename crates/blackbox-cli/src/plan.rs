@@ -240,4 +240,36 @@ mod tests {
         assert!(first.is_some());
         assert_eq!(second, first);
     }
+
+    #[test]
+    fn a_shorter_listing_stands_only_if_the_next_one_has_no_new_name() {
+        let dir = std::env::temp_dir().join(format!("plan-settle-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        // The names in each listing. The last listing is repeated.
+        let reported = |listings: &[&[&str]]| -> Vec<String> {
+            for name in ["a", "b", "c"] {
+                fs::write(dir.join(name), header(1)).unwrap();
+            }
+            let mut rounds = listings.iter();
+            let mut names = rounds.next().unwrap();
+            let found = settle(|| {
+                let entry = |name: &&str| {
+                    let path = dir.join(name);
+                    let identity = Identity::of(&fs::metadata(&path).unwrap());
+                    (path, identity)
+                };
+                let listed = names.iter().map(entry).collect();
+                names = rounds.next().unwrap_or(names);
+                Ok(listed)
+            });
+            let name = |(path, ..): Entry| path.file_name().unwrap().to_str().unwrap().into();
+            found.unwrap().into_iter().map(name).collect()
+        };
+        let removed = reported(&[&["a", "b"], &["b"]]);
+        // `a` was merged into `c`, which the second listing missed.
+        let merged = reported(&[&["a", "b"], &["b"], &["b", "c"]]);
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(removed, ["b"]);
+        assert_eq!(merged, ["b", "c"]);
+    }
 }
