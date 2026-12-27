@@ -852,3 +852,30 @@ fn a_repair_that_drops_an_acknowledged_frame_needs_a_rotation() {
         .seal_file_checkpointed(&mut wal, &path, image(&[102]))
         .unwrap();
 }
+
+#[test]
+fn a_seal_after_a_repair_dropped_the_only_unsealed_frame_is_refused() {
+    let store = Store::new("only-unsealed");
+    let engine = Engine::new(Head::new(2, 8));
+    let mut file = store.wal();
+    let mut wal = WalAppender::open(&mut file).unwrap();
+    engine.append(&mut wal, ONE, sample(100)).unwrap();
+    let path = store.file("g1.seg");
+    engine
+        .seal_file_checkpointed(&mut wal, &path, image(&[100]))
+        .unwrap();
+    engine.append(&mut wal, ONE, sample(101)).unwrap();
+    drop(file);
+    let mut bytes = fs::read(store.file("log.wal")).unwrap();
+    *bytes.last_mut().unwrap() ^= 1;
+    fs::write(store.file("log.wal"), bytes).unwrap();
+    plan_repair(&mut store.wal()).unwrap().apply().unwrap();
+    for _ in 0..2 {
+        refused_seal(&store, &engine, &[101], 0);
+    }
+    engine
+        .seal_file(&store.file("a.seg"), image(&[101]))
+        .unwrap();
+    let recovered = recover(&store, &["g1.seg", "a.seg"]).unwrap();
+    assert_eq!(scan(&recovered), [100, 101]);
+}
