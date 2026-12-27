@@ -78,6 +78,20 @@ struct ApplyClient {
     staging: Arc<ClientStaging>,
     pending: Vec<u64>,
     seq: u64,
+    live: Arc<LiveQueue>,
+}
+
+impl Drop for ApplyClient {
+    fn drop(&mut self) {
+        self.queue.close();
+        self.live
+            .queues
+            .lock()
+            .expect("ingest queue")
+            .retain(|queue| !Arc::ptr_eq(queue, &self.queue));
+        *self.live.active.lock().expect("ingest client") -= 1;
+        self.live.ready.notify_all();
+    }
 }
 
 /// Loopback server that applies complete frames through a bounded queue.
@@ -260,7 +274,6 @@ impl IngestServer {
             store,
             client_rx,
             Arc::clone(&stop),
-            Arc::clone(&live),
             Arc::clone(&progress),
             config.gate.clone(),
         );
@@ -366,16 +379,6 @@ impl IngestServer {
     }
 }
 
-fn finish_client(live: &LiveQueue, client: ApplyClient) {
-    client.queue.close();
-    live.queues
-        .lock()
-        .expect("ingest queue")
-        .retain(|queue| !Arc::ptr_eq(queue, &client.queue));
-    *live.active.lock().expect("ingest client") -= 1;
-    live.ready.notify_all();
-}
-
 fn apply_client(
     session: &mut ApplySession<'_>,
     client: &mut ApplyClient,
@@ -449,7 +452,6 @@ fn spawn_apply(
     mut store: IngestStore,
     clients: mpsc::Receiver<ApplyClient>,
     _stop: Arc<AtomicBool>,
-    live: Arc<LiveQueue>,
     progress: Arc<SharedProgress>,
     gate: IngestGate,
 ) -> JoinHandle<()> {
@@ -477,14 +479,14 @@ fn spawn_apply(
                         Ok(done) => {
                             progress.publish(session);
                             if done {
-                                finish_client(&live, live_clients.swap_remove(index));
+                                drop(live_clients.swap_remove(index));
                             } else {
                                 index += 1;
                             }
                         }
                         Err(error) => {
                             progress.publish(session);
-                            finish_client(&live, live_clients.swap_remove(index));
+                            drop(live_clients.swap_remove(index));
                             failed = Some(error);
                             take_waiting_clients(&clients, &mut live_clients);
                             break;
@@ -501,9 +503,7 @@ fn spawn_apply(
                 }
             }
             take_waiting_clients(&clients, &mut live_clients);
-            for client in live_clients.drain(..) {
-                finish_client(&live, client);
-            }
+            live_clients.clear();
             match failed {
                 Some(error) => Err(error),
                 None => Ok(()),
@@ -610,6 +610,7 @@ fn spawn_worker(
                 staging: client_staging,
                 pending: Vec::new(),
                 seq: 0,
+                live: Arc::clone(&live),
             });
         }
     })
