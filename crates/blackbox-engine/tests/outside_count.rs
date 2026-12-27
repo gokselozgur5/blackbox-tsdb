@@ -136,3 +136,27 @@ fn a_rotation_first_seen_by_the_checkpointed_seal_forgets_the_count() {
     append(&b, &mut wal, &[201, 202, 203, 204]);
     assert_refused(&store, &a, &mut wal, &[101, 102, 103], 4);
 }
+
+#[test]
+fn a_log_shorter_by_an_open_mark_forgets_the_count() {
+    let store = Store::new("mark");
+    let a = Engine::new(Head::new(2, 8));
+    let mut file = store.wal();
+    let mut wal = WalAppender::open(&mut file).unwrap();
+    append(&a, &mut wal, &[100]);
+    a.seal_file(&store.file("a.seg"), image(&[100])).unwrap();
+    append(&a, &mut wal, &[101]);
+    // A directory in place of the staging file fails the seal after its mark.
+    fs::create_dir(store.file("b.seg.tmp")).unwrap();
+    let path = store.file("b.seg");
+    let failed = a.seal_file_checkpointed(&mut wal, &path, image(&[101]));
+    assert!(matches!(failed, Err(EngineError::Seal(_))), "{failed:?}");
+    fs::remove_dir(store.file("b.seg.tmp")).unwrap();
+    drop(wal);
+    drop(file);
+    store.rotate(0);
+    let mut file = store.wal();
+    let mut wal = WalAppender::open(&mut file).unwrap();
+    append(&Engine::new(Head::new(2, 8)), &mut wal, &[201, 202]);
+    assert_refused(&store, &a, &mut wal, &[101], 2);
+}
