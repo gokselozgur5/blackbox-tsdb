@@ -1,4 +1,5 @@
-//! Resume a backward ASOF join across independently paged streams.
+//! Resume a backward ASOF join across paged streams, where the reference
+//! pages must not lag behind the measured pages.
 
 use crate::asof::{backward, AsofRow};
 use blackbox_segment::blocks::Sample;
@@ -23,11 +24,26 @@ impl AsofResume {
 
     /// Join the next measured page with newly arrived reference samples.
     ///
-    /// Pages may end at different timestamps. Unread reference samples stay
-    /// pending. Earlier reference samples are not scanned again. The last
-    /// admissible reference is kept and emitted only while it is eligible.
-    /// A page without measured samples only adds its reference samples to the
-    /// pending list.
+    /// Returns one row for every sample of `left` at once. The rows of all
+    /// calls equal [`backward`] over the whole input if the caller keeps to
+    /// these rules, which are not checked:
+    ///
+    /// - Timestamps of each stream do not decrease, within a call and from one
+    ///   call to the next, as for [`backward`].
+    /// - Each call holds, in `right` or from an earlier call, every reference
+    ///   sample at or before its last measured timestamp, equal timestamps
+    ///   included.
+    ///
+    /// The reference page may end later than the measured page. Reference
+    /// samples after the last measured timestamp stay pending.
+    ///
+    /// A reference sample that arrives later is not matched to measured samples
+    /// that were already returned, so the rows can then differ from
+    /// [`backward`]. It still serves later measured samples.
+    ///
+    /// Earlier reference samples are not scanned again. The last admissible
+    /// reference is kept and emitted only while it is eligible. A page without
+    /// measured samples only adds its reference samples to the pending list.
     pub fn push(&mut self, left: &[Sample], right: &[Sample]) -> Vec<AsofRow> {
         self.pending.extend_from_slice(right);
         let carried = usize::from(self.last.is_some());
