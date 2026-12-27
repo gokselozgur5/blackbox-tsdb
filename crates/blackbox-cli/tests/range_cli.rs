@@ -316,7 +316,7 @@ fn lock_wal(dir: &Path) -> LockedWal {
 }
 
 /// Fails the committed mark of a seal into `g1.seg`, then retries it into `retry`.
-fn retried_seal(retry: &str) -> (Fixture, Output) {
+fn retried_seal(fail_at: usize, retry: &str) -> (Fixture, Output) {
     let fixture = Fixture::create();
     write_wal(&fixture.0.join("ingest.wal"), &[]);
     let engine = Engine::new(Head::new(2, 8));
@@ -324,7 +324,7 @@ fn retried_seal(retry: &str) -> (Fixture, Output) {
     let mut log = RecordingIo::new(lock_wal(&fixture.0));
     // The opening read, the sample and the begin mark come first.
     let kind = std::io::ErrorKind::Other;
-    log.inject(5, InjectedFault::Fail { kind });
+    log.inject(fail_at, InjectedFault::Fail { kind });
     let mut wal = WalAppender::open(&mut log).unwrap();
     engine
         .append(&mut wal, SeriesId(1), sample(100, 1.0))
@@ -345,7 +345,7 @@ fn retried_seal(retry: &str) -> (Fixture, Output) {
 
 #[test]
 fn refuses_a_segment_that_was_sealed_again_under_another_name() {
-    let (_fixture, output) = retried_seal("g2.seg");
+    let (_fixture, output) = retried_seal(5, "g2.seg");
     assert_eq!(output.status.code(), Some(1));
     assert!(output.stdout.is_empty());
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -354,10 +354,20 @@ fn refuses_a_segment_that_was_sealed_again_under_another_name() {
 
 #[test]
 fn reads_a_seal_retried_under_the_same_name_once() {
-    let (_fixture, output) = retried_seal("g1.seg");
+    let (_fixture, output) = retried_seal(5, "g1.seg");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(0), "{stderr}");
     assert_eq!(output.stdout, row(1, 100, 1.0));
+}
+
+#[test]
+fn refuses_a_committed_mark_that_was_not_synced_and_retried_elsewhere() {
+    // Call 6 is the sync of the committed mark, so the mark itself is written.
+    let (_fixture, output) = retried_seal(6, "g2.seg");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("g1.seg"), "{stderr}");
 }
 
 /// Appends the times 1 to 300 and seals each into its own segment.
