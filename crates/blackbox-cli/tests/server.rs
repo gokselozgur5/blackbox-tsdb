@@ -243,3 +243,33 @@ fn wait_for_queued_reports_a_refused_sample() {
     drop(server);
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn wait_for_queued_reports_a_failed_sync() {
+    let dir = fixture();
+    let gate = IngestGate::paused();
+    let server = IngestServer::start(
+        &dir,
+        IngestConfig {
+            buffer_frames: 4,
+            gate: gate.clone(),
+        },
+    )
+    .unwrap();
+    let mut client = TcpStream::connect(server.addr()).unwrap();
+    client
+        .write_all(&encode_frame(SeriesId(1), sample(1)))
+        .unwrap();
+    assert!(server.wait_for_queued(1));
+    server.fail_next_sync();
+    thread::scope(|scope| {
+        let waiter = scope.spawn(|| server.wait_for_queued(2));
+        thread::sleep(Duration::from_millis(50));
+        gate.resume();
+        assert!(!waiter.join().unwrap());
+    });
+    assert!(server.sync_failed());
+    drop(client);
+    drop(server);
+    fs::remove_dir_all(dir).unwrap();
+}
