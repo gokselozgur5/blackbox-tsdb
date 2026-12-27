@@ -21,7 +21,7 @@ type Segment = (PathBuf, Vec<u8>, Identity);
 
 /// What tells apart two files that had the same name.
 #[derive(PartialEq)]
-struct Identity {
+pub(crate) struct Identity {
     len: u64,
     modified: Option<SystemTime>,
     #[cfg(unix)]
@@ -29,7 +29,7 @@ struct Identity {
 }
 
 impl Identity {
-    fn of(metadata: &fs::Metadata) -> Self {
+    pub(crate) fn of(metadata: &fs::Metadata) -> Self {
         // Writing to a pipe changes its length and time, but not which file it is.
         let file = metadata.is_file();
         Self {
