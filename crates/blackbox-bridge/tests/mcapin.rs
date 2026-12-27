@@ -308,3 +308,15 @@ fn a_message_older_than_a_stored_sample_is_reported_before_any_write() {
         assert_eq!(import_into(&mut log, &mut wal, &engine, &equal), Ok(2));
     }
 }
+
+#[test]
+fn a_channel_key_that_the_catalog_cannot_store_is_reported_before_any_write() {
+    let one = channel(1, 1, "/imu", "axis", "x");
+    let with = |len| {
+        let long = channel(2, 1, &"t".repeat(len), "axis", "x");
+        [schema(1, "f64"), one.clone(), long].concat()
+    };
+    let refused = Err(McapInError::Catalog);
+    assert_eq!(import_fresh(with(65_523)), (refused, None, 0));
+    assert_eq!(import_fresh(with(65_522)), (Ok(0), Some(SeriesId(0)), 0));
+}
