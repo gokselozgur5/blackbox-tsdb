@@ -290,6 +290,7 @@ fn bind_clocks(
 /// Import an MCAP recording and retain both clock domains.
 ///
 /// Query samples keep `log_time`. `publish_time` is returned for later export.
+/// A chunk inside a chunk is refused with `McapInError::Malformed`.
 pub fn import_mcap_retaining_clocks<R, C, B>(
     mut input: R,
     catalog: &mut SeriesCatalog<'_, C>,
