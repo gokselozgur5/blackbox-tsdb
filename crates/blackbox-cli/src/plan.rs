@@ -19,13 +19,18 @@ type Kept = HashMap<PathBuf, (Identity, i64, u64)>;
 /// If files were only removed, the round ends and reports the ones still there.
 /// Removals that are faster than one listing still delay the preview.
 fn inventory(dir: &Path) -> io::Result<Vec<Entry>> {
+    settle(|| list(dir))
+}
+
+/// The rounds of `inventory`, with the listing passed in.
+fn settle(mut list: impl FnMut() -> io::Result<Vec<Listed>>) -> io::Result<Vec<Entry>> {
     let mut kept = Kept::new();
     loop {
-        let first = list(dir)?;
+        let first = list()?;
         let Some(mut found) = scan(&first, &mut kept)? else {
             continue;
         };
-        let second = list(dir)?;
+        let second = list()?;
         let Some(left) = added(&first, &second) else {
             // Files were only removed, so the second listing missed nothing.
             if holds_all(&second, &first) {
