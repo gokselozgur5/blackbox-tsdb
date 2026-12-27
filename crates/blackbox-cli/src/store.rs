@@ -362,9 +362,9 @@ impl ApplySession<'_> {
                     .map_err(|error| {
                         io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}"))
                     })?;
+                self.accepted.push(*record);
             }
         }
-        self.accepted.extend(records.iter().copied());
         Ok(())
     }
 
