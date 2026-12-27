@@ -15,6 +15,9 @@ use blackbox_codec::DeltaError;
 /// overflow or a length overflow does not fit, so the series is split before
 /// it. Other encoding errors are returned.
 ///
+/// For a nonzero limit, a decreasing timestamp is always returned as
+/// [`DeltaError::OutOfOrderTimestamp`], also across a block boundary.
+///
 /// The prefix length is found by doubling and then bisecting, so a block of
 /// `n` samples costs `O(log n)` calls to [`encode_block`] over `O(n log n)`
 /// samples in total.
@@ -27,6 +30,13 @@ pub fn split_by_budget(
     let mut blocks = Vec::new();
     while !samples.is_empty() {
         let (block, count) = next_block(series_id, samples, byte_budget, sample_limit)?;
+        // No probe saw the pair that straddles the boundary.
+        if let Some(next) = samples.get(count) {
+            if next.t_ns < samples[count - 1].t_ns {
+                let unordered = DeltaError::OutOfOrderTimestamp;
+                return Err(BlockError::TimestampEncode(unordered));
+            }
+        }
         blocks
             .try_reserve(1)
             .map_err(|_| BlockError::AllocationFailed)?;
