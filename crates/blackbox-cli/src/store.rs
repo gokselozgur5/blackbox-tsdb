@@ -575,4 +575,24 @@ mod tests {
         drop(reopened);
         fs::remove_dir_all(&dir).unwrap();
     }
+
+    #[test]
+    fn a_session_that_ends_without_a_barrier_keeps_its_records() {
+        let name = format!("blackbox-session-unbarred-{}", std::process::id());
+        let dir = std::env::temp_dir().join(name);
+        let _ = fs::remove_dir_all(&dir);
+        let times = |store: &IngestStore| {
+            let accepted = store.accepted().iter();
+            accepted.map(|r| r.sample.t_ns).collect::<Vec<_>>()
+        };
+        let mut store = IngestStore::open(&dir).unwrap();
+        let refused = store.with_apply_session(|session| session.append_chunks(&[at(3), at(2)], 2));
+        assert_eq!(refused.unwrap_err().kind(), io::ErrorKind::InvalidData);
+        assert_eq!(times(&store), [3]);
+        drop(store);
+        let reopened = IngestStore::open(&dir).unwrap();
+        assert_eq!(times(&reopened), [3]);
+        drop(reopened);
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }
