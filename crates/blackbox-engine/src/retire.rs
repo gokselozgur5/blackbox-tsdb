@@ -7,6 +7,8 @@ use std::{
 
 pub(crate) struct RetiredSegment {
     path: PathBuf,
+    /// Image length, kept because the image is freed with its last snapshot.
+    size_bytes: u64,
     generation: Weak<PublishedSegment>,
     /// The file is gone, but its directory may not be synced yet.
     unlinked: bool,
@@ -16,6 +18,7 @@ impl RetiredSegment {
     pub(crate) fn new(path: PathBuf, generation: &Arc<PublishedSegment>) -> Self {
         Self {
             path,
+            size_bytes: generation.image.len() as u64,
             generation: Arc::downgrade(generation),
             unlinked: false,
         }
@@ -71,6 +74,19 @@ fn sync_parent(path: &Path) -> io::Result<()> {
 }
 
 impl RetiredSegment {
+    pub(crate) fn size_bytes(&self) -> u64 {
+        self.size_bytes
+    }
+
+    /// Whether a snapshot still holds the retired generation.
+    pub(crate) fn is_pinned(&self) -> bool {
+        self.generation.upgrade().is_some()
+    }
+
+    pub(crate) fn is_unlinked(&self) -> bool {
+        self.unlinked
+    }
+
     pub(crate) fn reserves_alias(&self, path: &Path) -> bool {
         same_destination(&self.path, path) || same_file(&self.path, path)
     }

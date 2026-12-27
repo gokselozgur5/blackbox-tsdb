@@ -1,5 +1,9 @@
 #[path = "compact.rs"]
 mod compact;
+#[path = "pin_report.rs"]
+mod pin_report;
+
+pub use pin_report::PinReport;
 
 use crate::{
     budget::BudgetError,
