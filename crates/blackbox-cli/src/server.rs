@@ -326,7 +326,8 @@ impl IngestServer {
     ///
     /// Returns `true` when the target is reached and `false` when the queue
     /// is closed below it, because the client has left, sent a malformed
-    /// frame or sent a sample that the store refuses.
+    /// frame or sent a sample that the store refuses, or because a sync has
+    /// failed.
     pub fn wait_for_queued(&self, target: usize) -> bool {
         let mut queues = self.live.queues.lock().expect("ingest queue");
         while queues.is_empty() {
