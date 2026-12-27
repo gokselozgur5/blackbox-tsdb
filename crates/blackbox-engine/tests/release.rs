@@ -65,7 +65,15 @@ fn a_version_1_log_keeps_its_samples_through_seal_and_recovery() {
     let sealed = vec![(segment_path.clone(), fs::read(&segment_path).unwrap())];
     let mut file = open(&log_path);
     let engine = Engine::recover(Head::new(2, 8), sealed, &mut file).unwrap();
-    // A replay of the sealed records would return five rows.
+    let view = engine.snapshot().unwrap();
+    let levels = view.levels().unwrap();
+    let names: Vec<_> = levels
+        .iter()
+        .map(|segment| segment.sealed.path.file_name())
+        .collect();
+    // The rows alone would also match a replay of every log record.
+    assert_eq!(names, [Some(std::ffi::OsStr::new("g1.seg"))]);
+    // Loading the segment and replaying its records would return five rows.
     assert_eq!(
         scan(&engine),
         [
