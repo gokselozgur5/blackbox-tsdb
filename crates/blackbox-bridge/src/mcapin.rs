@@ -429,6 +429,12 @@ fn ensure_fits<C: AppendIo + ?Sized>(
 /// last timestamp the engine holds for its series. A channel key that the
 /// catalog cannot store is refused with [`McapInError::Catalog`]. Both are
 /// reported before any catalog or sample write.
+///
+/// A recording that needs more series, or more samples in one series, than the
+/// head has room for at the start of the import is refused with
+/// [`McapInError::HeadFull`], naming the first message that does not fit, before
+/// any catalog or sample write. The byte budget of the head, a failed
+/// allocation and a failed log write can still stop an import after writes.
 pub fn import_mcap<R, C, B>(
     mut input: R,
     catalog: &mut SeriesCatalog<'_, C>,
