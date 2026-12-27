@@ -87,7 +87,10 @@ fn finish(row: WindowAggregate, acc: CompensatedSum) -> WindowAggregate {
 /// Accumulate min, max, compensated sum and count per occupied window.
 ///
 /// Count and extrema match [`crate::aggregate::aggregate`]. Finite sums use
-/// Neumaier compensation. Nonfinite sums follow [`CompensatedSum`].
+/// Neumaier compensation. When the running sum or the next value is NaN or
+/// infinite, or a finite addition overflows, the compensation term is dropped
+/// and the sum continues with plain IEEE-754 addition, so a NaN stays and
+/// `inf + -inf` gives NaN.
 ///
 /// # Errors
 ///
