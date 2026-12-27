@@ -7,7 +7,7 @@ use crate::{
 };
 use blackbox_wal::{
     crc32c, decode_record, AppendError, AppendIo, MarkKind, Sample, SealMark, SeriesId,
-    WalAppender, WalRecord, WAL_HEADER_LEN,
+    WalAppender, WalHeader, WalRecord, WAL_HEADER_LEN,
 };
 use std::{
     collections::HashMap,
@@ -257,6 +257,32 @@ pub(crate) fn settle<B: AppendIo + ?Sized>(
         mark.committed()
     };
     appender.append_mark(&record).map_err(CheckpointError::Mark)
+}
+
+/// Returns the samples of the log that no committed seal covers, without
+/// writing to the log. `paths` and `images` are the sealed files, in parallel.
+///
+/// Committed seals are checked as [Engine::recover](crate::engine::Engine::recover)
+/// checks them. An open seal is refused, because only recovery can decide it.
+///
+/// # Panics
+///
+/// Panics if `paths` and `images` differ in length.
+pub fn unsealed_records(
+    wal: &[u8],
+    paths: &[PathBuf],
+    images: &[Vec<u8>],
+) -> Result<Vec<(SeriesId, Sample)>, RestoreError> {
+    assert_eq!(paths.len(), images.len());
+    WalHeader::decode(wal).map_err(RestoreError::Wal)?;
+    let mut log = scan(wal)?;
+    if let Some((.., offset)) = log.open {
+        let open = CheckpointError::OpenSeal { offset };
+        return Err(RestoreError::Checkpoint(open));
+    }
+    log.decide(paths, images)
+        .map_err(RestoreError::Checkpoint)?;
+    Ok(log.unsealed)
 }
 
 /// Reads the records of a log whose header has been checked.
