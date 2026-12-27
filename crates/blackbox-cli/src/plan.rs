@@ -91,13 +91,6 @@ fn scan<'a>(
             let message = format!("{}: {reason}", path.display());
             io::Error::new(io::ErrorKind::InvalidData, message)
         };
-        // A writer may put the name back before `is_gone` looks, so any entry
-        // that is not a link also counts as a segment that disappeared.
-        let vanished = |error: &io::Error| {
-            is_gone(&path, error)
-                || error.kind() == io::ErrorKind::NotFound
-                    && fs::symlink_metadata(&path).is_ok_and(|now| !now.is_symlink())
-        };
         // Reading a pipe would block, so only regular files are opened.
         let image = match fs::metadata(&path) {
             Ok(metadata) if !metadata.is_file() => {
@@ -110,7 +103,7 @@ fn scan<'a>(
             Ok((image, opened)) if opened == *identity => (image, opened),
             // Another file has the name now, so the listing is out of date.
             Ok(_) => return Ok(None),
-            Err(error) if vanished(&error) => return Ok(None),
+            Err(error) if is_gone(&path, &error) => return Ok(None),
             Err(error) => return Err(named(&path, error)),
         };
         let header = SegmentHeader::parse(&image).map_err(|error| invalid(error.to_string()))?;
