@@ -100,6 +100,10 @@ impl Drop for ApplyClient {
 }
 
 /// Loopback server that applies complete frames through a bounded queue.
+///
+/// An error that belongs to one client, such as a sample the store refuses, ends
+/// only that client, which sees the end of its stream. Only a failed sync stops
+/// the server from applying samples for every client.
 pub struct IngestServer {
     addr: SocketAddr,
     stop: Arc<AtomicBool>,
@@ -491,10 +495,15 @@ fn spawn_apply(
                         }
                         Err(error) => {
                             progress.publish(session);
-                            drop(live_clients.swap_remove(index));
-                            failed = Some(error);
-                            take_waiting_clients(&clients, &mut live_clients);
-                            break;
+                            let client = live_clients.swap_remove(index);
+                            if session.sync_failed() {
+                                drop(client);
+                                failed = Some(error);
+                                take_waiting_clients(&clients, &mut live_clients);
+                                break;
+                            }
+                            let _ = client.stream.shutdown(Shutdown::Both);
+                            drop(client);
                         }
                     }
                 }
