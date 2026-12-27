@@ -2,11 +2,29 @@ use blackbox_segment::blocks::{Sample, SeriesId};
 use std::{
     cmp::Reverse,
     collections::{BTreeSet, BinaryHeap},
-    iter,
+    error, fmt, iter,
 };
 
 /// A sample paired with its series identifier.
 pub type MergedSample = (SeriesId, Sample);
+
+/// How far a merged replay has advanced through each of its inputs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Continuation {
+    snapshot: u64,
+    taken: Vec<(SeriesId, usize)>,
+}
+
+/// Why a merged replay could not be opened.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ResumeError<E> {
+    /// The continuation belongs to another snapshot number.
+    Snapshot,
+    /// The inputs differ in number or series, or one ends before its count.
+    Inputs,
+    /// A cursor failed while it was skipped or primed.
+    Source(E),
+}
 
 /// Merge cursors whose samples have nondecreasing timestamps.
 ///
