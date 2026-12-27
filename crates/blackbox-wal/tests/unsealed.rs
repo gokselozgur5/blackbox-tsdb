@@ -1,6 +1,6 @@
 use std::io;
 
-use blackbox_wal::{AppendIo, RepairIo, Sample, SeriesId, WalAppender, WalHeader};
+use blackbox_wal::{AppendIo, RepairIo, Sample, SealMark, SeriesId, WalAppender, WalHeader};
 
 struct Memory(Vec<u8>);
 
@@ -59,4 +59,23 @@ fn unsealed_count_survives_a_reopen_and_a_batch_append() {
     wal.append_batch(&[SAMPLE, SAMPLE]).unwrap();
     assert_eq!(wal.unsealed_records(), 3);
     assert_eq!(reopened_count(&mut log), 3);
+}
+
+#[test]
+fn only_a_committed_seal_covers_the_records_its_begin_saw() {
+    let mut log = empty_log();
+    let mut wal = WalAppender::open(&mut log).unwrap();
+    wal.append_batch(&[SAMPLE, SAMPLE, SAMPLE]).unwrap();
+    let begin = SealMark::begin(1, 2, b"segment").unwrap();
+    wal.append_mark(&begin).unwrap();
+    wal.append(SAMPLE.0, SAMPLE.1).unwrap();
+    wal.append_mark(&begin.committed()).unwrap();
+    assert_eq!(wal.unsealed_records(), 1);
+    assert_eq!(reopened_count(&mut log), 1);
+
+    let mut wal = WalAppender::open(&mut log).unwrap();
+    wal.append_mark(&begin).unwrap();
+    wal.append_mark(&begin.aborted()).unwrap();
+    assert_eq!(wal.unsealed_records(), 1);
+    assert_eq!(reopened_count(&mut log), 1);
 }
