@@ -9,6 +9,8 @@ use crate::windows::{Window, WindowError};
 /// that term and continues with IEEE-754 addition, so NaN poisons the sum
 /// and infinities follow IEEE-754 rules, including `inf + -inf = NaN`.
 /// A finite addition that overflows also drops the compensation term.
+/// A sum without a correction is returned as it is, so a negative zero keeps
+/// its sign.
 struct CompensatedSum {
     sum: f64,
     corr: f64,
@@ -43,7 +45,11 @@ impl CompensatedSum {
     }
 
     fn total(&self) -> f64 {
-        self.sum + self.corr
+        if self.corr == 0.0 {
+            self.sum
+        } else {
+            self.sum + self.corr
+        }
     }
 }
 
