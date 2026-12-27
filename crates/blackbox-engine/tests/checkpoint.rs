@@ -449,3 +449,20 @@ fn a_failed_begin_mark_poisons_the_session() {
         assert!(!path.exists());
     }
 }
+
+#[test]
+fn a_seal_missing_a_record_of_another_engine_is_refused() {
+    let store = Store::new("foreign");
+    let mut file = store.wal();
+    let mut wal = WalAppender::open(&mut file).unwrap();
+    let first = Engine::new(Head::new(2, 8));
+    first.append(&mut wal, ONE, sample(100)).unwrap();
+    let second = Engine::new(Head::new(2, 8));
+    second.append(&mut wal, ONE, sample(101)).unwrap();
+    let log = fs::read(store.file("log.wal")).unwrap();
+    let path = store.file("g1.seg");
+    let result = second.seal_file_checkpointed(&mut wal, &path, image(&[101]));
+    assert!(result.is_err(), "{result:?}");
+    assert_eq!(fs::read(store.file("log.wal")).unwrap(), log);
+    assert!(!path.exists());
+}
