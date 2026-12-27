@@ -355,3 +355,17 @@ fn a_recording_beyond_the_head_limits_is_reported_before_any_write() {
     let stored = snap.scan(SeriesId(0), i64::MIN, i64::MAX).unwrap();
     assert_eq!(stored.len(), 5);
 }
+
+fn x_and_y() -> Vec<u8> {
+    let x = channel(1, 1, "/imu", "axis", "x");
+    let y = channel(2, 1, "/imu", "axis", "y");
+    [schema(1, "f64"), x, y].concat()
+}
+
+#[test]
+fn a_channel_without_messages_takes_no_series_of_the_head() {
+    let (mut log, mut wal, _) = open();
+    let engine = Engine::new(Head::new(1, 2));
+    let first = [x_and_y(), message(1, 1, 1.0), message(1, 2, 2.0)];
+    assert_eq!(import_into(&mut log, &mut wal, &engine, &first), Ok(2));
+}
