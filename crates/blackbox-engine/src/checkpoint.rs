@@ -208,6 +208,20 @@ fn held_images(images: &[Vec<u8>]) -> HeldImages {
     images.iter().enumerate().map(entry).collect()
 }
 
+/// Returns true if `records` hold the samples of every series in image order.
+/// False does not mean that a sample is missing.
+fn in_order(image: &Samples, records: &[(SeriesId, Sample)]) -> bool {
+    let mut rest: HashMap<_, _> = image.iter().map(|(&id, all)| (id, &all[..])).collect();
+    for (series, sample) in records {
+        if let Some(left) = rest.get_mut(&series.0) {
+            if left.first() == Some(&(sample.t_ns, sample.value.to_bits())) {
+                *left = &left[1..];
+            }
+        }
+    }
+    rest.values().all(|left| left.is_empty())
+}
+
 /// How often each sample of an image, by series, time and value bits, is
 /// not yet covered by a record.
 struct Missing(HashMap<(u32, i64, u64), usize>);
@@ -371,6 +385,25 @@ mod tests {
         };
         let counts = images.each_ref().map(count);
         assert_eq!(counts, [Some(1), Some(2), Some(0)]);
+    }
+
+    #[test]
+    fn in_order_needs_every_image_sample_in_image_order() {
+        let at = |t_ns| (SeriesId(1), Sample { t_ns, value: 1.0 });
+        let cases: [([i64; 2], &[i64], bool); 5] = [
+            ([100, 150], &[100, 120, 150], true),
+            ([100, 150], &[150], false),
+            ([100, 150], &[150, 100], false),
+            ([100, 100], &[100], false),
+            // A version that only compares counts accepts these records.
+            ([100, 150], &[150, 160], false),
+        ];
+        for (held, times, expected) in cases {
+            let samples = held.map(|t_ns| (t_ns, 1.0_f64.to_bits())).to_vec();
+            let records: Vec<_> = times.iter().copied().map(at).collect();
+            let image = Samples::from([(1, samples)]);
+            assert_eq!(in_order(&image, &records), expected, "{held:?} {times:?}");
+        }
     }
 
     #[test]
