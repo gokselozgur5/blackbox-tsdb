@@ -126,6 +126,7 @@ impl FrameQueue {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::mpsc;
     use std::thread;
     use std::time::Duration;
 
@@ -145,5 +146,21 @@ mod tests {
         assert!(!closed_early, "flag changed without the frames lock");
         assert!(*queue.closed.lock().expect("closed"));
         assert!(queue.pop().is_none());
+    }
+
+    #[test]
+    fn wait_for_len_ends_when_the_queue_is_closed() {
+        let queue = Arc::new(FrameQueue::new(2));
+        let (done, result) = mpsc::channel();
+        let waiter = Arc::clone(&queue);
+        thread::spawn(move || {
+            waiter.wait_for_len(1);
+            done.send(()).expect("result");
+        });
+        thread::sleep(Duration::from_millis(100));
+        queue.close();
+
+        let ended = result.recv_timeout(Duration::from_secs(5));
+        assert!(ended.is_ok(), "wait did not end after close");
     }
 }
