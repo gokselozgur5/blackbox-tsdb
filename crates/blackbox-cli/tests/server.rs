@@ -213,3 +213,33 @@ fn wait_for_queued_reports_a_malformed_frame() {
     drop(server);
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn wait_for_queued_reports_a_refused_sample() {
+    let dir = fixture();
+    let gate = IngestGate::paused();
+    let server = IngestServer::start(
+        &dir,
+        IngestConfig {
+            buffer_frames: 4,
+            gate: gate.clone(),
+        },
+    )
+    .unwrap();
+    let mut client = TcpStream::connect(server.addr()).unwrap();
+    for t_ns in [5, 3] {
+        client
+            .write_all(&encode_frame(SeriesId(1), sample(t_ns)))
+            .unwrap();
+    }
+    assert!(server.wait_for_queued(2));
+    thread::scope(|scope| {
+        let waiter = scope.spawn(|| server.wait_for_queued(3));
+        thread::sleep(Duration::from_millis(50));
+        gate.resume();
+        assert!(!waiter.join().unwrap());
+    });
+    drop(client);
+    drop(server);
+    fs::remove_dir_all(dir).unwrap();
+}
