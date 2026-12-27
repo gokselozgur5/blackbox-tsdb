@@ -715,3 +715,34 @@ fn a_head_that_spans_two_logs_is_sealed() {
             .unwrap();
     }
 }
+
+#[test]
+fn a_poisoned_retry_does_not_block_the_seal_after_a_repair() {
+    for seal in [false, true] {
+        let store = Store::new(&format!("retried-{seal}"));
+        let mut log = RecordingIo::new(store.wal());
+        let kind = io::ErrorKind::Other;
+        log.inject(4, InjectedFault::Fail { kind });
+        let engine = Engine::new(Head::new(2, 8));
+        let mut wal = WalAppender::open(&mut log).unwrap();
+        engine.append(&mut wal, ONE, sample(100)).unwrap();
+        assert!(engine.append(&mut wal, ONE, sample(101)).is_err());
+        let path = store.file("g1.seg");
+        let retried = if seal {
+            engine.seal_file_checkpointed(&mut wal, &path, image(&[100]))
+        } else {
+            engine.append(&mut wal, ONE, sample(101))
+        };
+        assert!(retried.is_err());
+        drop(log);
+        let mut bytes = fs::read(store.file("log.wal")).unwrap();
+        *bytes.last_mut().unwrap() ^= 1;
+        fs::write(store.file("log.wal"), bytes).unwrap();
+        let mut file = store.wal();
+        plan_repair(&mut file).unwrap().apply().unwrap();
+        let mut wal = WalAppender::open(&mut file).unwrap();
+        engine
+            .seal_file_checkpointed(&mut wal, &path, image(&[100]))
+            .unwrap();
+    }
+}
