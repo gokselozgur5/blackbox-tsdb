@@ -313,6 +313,9 @@ impl IngestStore {
         self.sync.clone()
     }
 
+    /// Runs `body` with log writes buffered, then writes the buffer to the log
+    /// file unless a sync has failed, even when `body` returned an error.
+    /// The write is not a sync and does not move `confirmed_seq`.
     pub(crate) fn with_apply_session<R>(
         &mut self,
         body: impl FnOnce(&mut ApplySession<'_>) -> io::Result<R>,
@@ -334,6 +337,12 @@ impl IngestStore {
             body(&mut session)
         })();
         self.wal_file.defer.store(false, Ordering::SeqCst);
+        // The state of the file is not known after a failed sync.
+        if !self.sync_failed {
+            let written = self.wal_file.flush_pending();
+            // The error of the body comes before the error of the write.
+            return result.and_then(|value| written.map(|()| value));
+        }
         result
     }
 }
