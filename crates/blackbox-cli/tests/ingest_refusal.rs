@@ -57,3 +57,26 @@ fn ack(client: &mut TcpStream) -> u64 {
     client.read_exact(&mut ack).unwrap();
     u64::from_le_bytes(ack)
 }
+
+#[test]
+fn a_refused_sample_ends_only_its_own_client() {
+    let dir = fixture();
+    let server = start(&dir);
+    let mut first = connect(&server);
+    send(&mut first, 1, 5);
+    assert_eq!(ack(&mut first), 1);
+    send(&mut first, 1, 3);
+    assert_eq!(first.read(&mut [0; 8]).unwrap(), 0);
+    let mut second = connect(&server);
+    send(&mut second, 2, 1);
+    assert_eq!(ack(&mut second), 1);
+    assert!(!server.sync_failed());
+    let expected = [(1, 5), (2, 1)].map(|(series, t_ns)| IngestSample {
+        series: SeriesId(series),
+        sample: sample(t_ns),
+    });
+    assert_eq!(server.accepted(), expected);
+    drop((first, second));
+    drop(server);
+    fs::remove_dir_all(dir).unwrap();
+}
