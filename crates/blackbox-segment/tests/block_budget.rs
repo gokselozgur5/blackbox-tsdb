@@ -80,6 +80,21 @@ fn splits_at_a_gap_that_one_block_cannot_encode() {
 }
 
 #[test]
+fn keeps_the_longest_prefix_before_a_gap() {
+    let series = |times: &[i64]| -> Vec<Sample> {
+        let sample = |&t_ns| Sample { t_ns, value: 1.0 };
+        times.iter().map(sample).collect()
+    };
+    let min = i64::MIN;
+    let short = series(&[min, min + 1, min + 2, i64::MAX]);
+    assert_eq!(counts(&short, usize::MAX, 8), [3, 1]);
+    // Here a bisecting probe also meets the gap.
+    let (low, max) = ([min, min + 1, min + 2, min + 3, min + 4], i64::MAX);
+    let long = series(&[&low[..], &[max - 2, max - 1, max]].concat());
+    assert_eq!(counts(&long, usize::MAX, 8), [5, 3]);
+}
+
+#[test]
 fn rejects_a_decrease_at_a_block_boundary() {
     let series = |times: [i64; 3]| times.map(|t_ns| Sample { t_ns, value: 1.0 });
     for limit in [1, 2, 3] {
