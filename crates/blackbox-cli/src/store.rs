@@ -604,4 +604,25 @@ mod tests {
         drop(reopened);
         fs::remove_dir_all(&dir).unwrap();
     }
+
+    #[test]
+    fn a_session_writes_nothing_after_a_failed_sync() {
+        let name = format!("blackbox-session-failed-sync-{}", std::process::id());
+        let dir = std::env::temp_dir().join(name);
+        let _ = fs::remove_dir_all(&dir);
+        let gate = SyncGate::open();
+        let mut store = IngestStore::open_with_sync(&dir, gate.clone()).unwrap();
+        let log = dir.join("ingest.wal");
+        let len = fs::metadata(&log).unwrap().len();
+        gate.fail_next();
+        let failed = store.with_apply_session(|session| {
+            session.append_chunks(&[at(1)], 1)?;
+            session.barrier()
+        });
+        failed.unwrap_err();
+        assert!(store.sync_failed());
+        assert_eq!(fs::metadata(&log).unwrap().len(), len);
+        drop(store);
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }
