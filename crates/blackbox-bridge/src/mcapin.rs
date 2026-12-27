@@ -375,6 +375,12 @@ fn ensure_ordered(planned: &[(u16, ChannelKey)], messages: &[Message]) -> Result
 ///
 /// The recording is fully validated before any catalog or sample write.
 /// Channel identity is the topic plus metadata tags.
+///
+/// Messages of one channel identity must not go back in `log_time`, in file
+/// order; equal times are accepted. A violation is reported as
+/// [`McapInError::OutOfOrder`]. Samples already stored are not consulted, so a
+/// message older than a stored sample of its series can still fail with
+/// [`McapInError::Write`] after earlier writes.
 pub fn import_mcap<R, C, B>(
     mut input: R,
     catalog: &mut SeriesCatalog<'_, C>,
