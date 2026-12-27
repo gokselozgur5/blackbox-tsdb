@@ -499,6 +499,14 @@ fn decode_accepted(bytes: &[u8]) -> io::Result<Vec<IngestSample>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use blackbox_wal::{Sample, SeriesId};
+
+    fn at(t_ns: i64) -> IngestSample {
+        IngestSample {
+            series: SeriesId(1),
+            sample: Sample { t_ns, value: 0.0 },
+        }
+    }
 
     #[test]
     fn repair_io_errors_keep_their_kind() {
@@ -535,5 +543,36 @@ mod tests {
         assert_eq!(append_error(full).kind(), io::ErrorKind::StorageFull);
         let poisoned = append_error(AppendError::Poisoned);
         assert_eq!(poisoned.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn a_refused_record_keeps_the_session_equal_to_the_log() {
+        let name = format!("blackbox-session-refused-{}", std::process::id());
+        let dir = std::env::temp_dir().join(name);
+        let _ = fs::remove_dir_all(&dir);
+        let times = |store: &IngestStore| {
+            let accepted = store.accepted().iter();
+            accepted.map(|r| r.sample.t_ns).collect::<Vec<_>>()
+        };
+        let mut store = IngestStore::open(&dir).unwrap();
+        store.append_buffered_chunks(&[at(1)], 1).unwrap();
+        store.barrier().unwrap();
+        let (refused, after_call, after_barrier) = store
+            .with_apply_session(|session| {
+                let refused = session.append_chunks(&[at(3), at(2)], 2);
+                let after_call = session.accepted_seq();
+                session.barrier()?;
+                Ok((refused, after_call, session.confirmed_seq()))
+            })
+            .unwrap();
+        assert_eq!(refused.unwrap_err().kind(), io::ErrorKind::InvalidData);
+        assert_eq!(after_call, 2);
+        assert_eq!(after_barrier, 2);
+        assert_eq!(times(&store), [1, 3]);
+        drop(store);
+        let reopened = IngestStore::open(&dir).unwrap();
+        assert_eq!(times(&reopened), [1, 3]);
+        drop(reopened);
+        fs::remove_dir_all(&dir).unwrap();
     }
 }
