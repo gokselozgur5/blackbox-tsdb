@@ -556,3 +556,33 @@ fn a_record_sealed_without_marks_stays_counted_on_the_same_log() {
         .seal_file_checkpointed(&mut wal, &store.file("b.seg"), image(&[101]))
         .unwrap();
 }
+
+#[test]
+fn a_retried_unmarked_seal_is_counted_once() {
+    for direct in [false, true] {
+        let store = Store::new(&format!("once-{direct}"));
+        let engine = Engine::new(Head::new(2, 8));
+        let mut file = store.wal();
+        let mut wal = WalAppender::open(&mut file).unwrap();
+        engine.append(&mut wal, ONE, sample(100)).unwrap();
+        let path = store.file("a.seg");
+        fs::create_dir(store.file("a.seg.tmp")).unwrap();
+        assert!(engine.seal_file(&path, image(&[100])).is_err());
+        fs::remove_dir(store.file("a.seg.tmp")).unwrap();
+        engine.seal_file(&path, image(&[100])).unwrap();
+        engine.append(&mut wal, ONE, sample(101)).unwrap();
+        if direct {
+            wal.append(ONE, sample(102)).unwrap();
+        }
+        let path = store.file("b.seg");
+        let result = engine.seal_file_checkpointed(&mut wal, &path, image(&[101]));
+        let refused = matches!(
+            result,
+            Err(EngineError::UnsealedRecords {
+                logged: 3,
+                sealed: 1
+            })
+        );
+        assert!(if direct { refused } else { result.is_ok() }, "{result:?}");
+    }
+}
