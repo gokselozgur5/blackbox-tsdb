@@ -21,10 +21,7 @@ use blackbox_wal::{
 };
 use std::{
     path::{Path, PathBuf},
-    sync::{
-        atomic::{AtomicUsize, Ordering},
-        Arc, Mutex,
-    },
+    sync::{Arc, Mutex, MutexGuard},
 };
 
 /// In-process coordination for WAL-backed ingestion and point-in-time reads.
@@ -34,7 +31,13 @@ pub struct Engine {
     /// Names of the files that [Self::recover] was given.
     reserved: Vec<PathBuf>,
     /// Records of the log that are known not to be in the head.
-    outside_head: AtomicUsize,
+    outside: Mutex<Outside>,
+}
+
+#[derive(Default)]
+struct Outside {
+    /// Records of the log that are known not to be in the head.
+    count: usize,
 }
 
 impl Engine {
@@ -48,7 +51,7 @@ impl Engine {
             }),
             writer: Mutex::default(),
             reserved: Vec::new(),
-            outside_head: AtomicUsize::new(0),
+            outside: Mutex::default(),
         }
     }
 
@@ -95,7 +98,7 @@ impl Engine {
             }),
             writer: Mutex::default(),
             reserved: Vec::new(),
-            outside_head: AtomicUsize::new(0),
+            outside: Mutex::default(),
         }
     }
 
@@ -270,7 +273,7 @@ impl Engine {
         let result = Arc::make_mut(&mut state.head).append(wal, series, sample);
         // The frame of a failed append can survive without reaching the head.
         if result.is_err() && wal.written_end() > written {
-            self.outside_head.fetch_add(1, Ordering::Relaxed);
+            self.outside()?.count += 1;
         }
         result.map_err(EngineError::Append)
     }
@@ -290,7 +293,7 @@ impl Engine {
     pub fn seal(&self, storage: &mut impl SealStorage, image: Vec<u8>) -> Result<(), EngineError> {
         let count = sample_count(&image);
         self.publish_segment(storage, image, None, 0, |_, _| Ok(()))?;
-        self.outside_head.fetch_add(count, Ordering::Relaxed);
+        self.outside()?.count += count;
         Ok(())
     }
 
@@ -317,7 +320,7 @@ impl Engine {
         let storage = &mut FileSeal::new(path.clone());
         let count = sample_count(&image);
         self.publish_segment(storage, image, Some(path), level, |_, _| Ok(()))?;
-        self.outside_head.fetch_add(count, Ordering::Relaxed);
+        self.outside()?.count += count;
         Ok(())
     }
 
@@ -372,7 +375,7 @@ impl Engine {
                     }
                     let logged = wal.unsealed_records();
                     let sealed = sample_count(image);
-                    if logged > sealed + self.outside_head.load(Ordering::Relaxed) {
+                    if logged > sealed + self.outside()?.count {
                         return Err(EngineError::UnsealedRecords { logged, sealed });
                     }
                     mark.clone()
@@ -381,10 +384,15 @@ impl Engine {
             };
             wal.append_mark(&record).map_err(EngineError::Checkpoint)?;
             if kind == MarkKind::Committed {
-                self.outside_head.store(0, Ordering::Relaxed);
+                self.outside()?.count = 0;
             }
             Ok(())
         })
+    }
+
+    // A leaf lock: take no other lock while it is held.
+    fn outside(&self) -> Result<MutexGuard<'_, Outside>, EngineError> {
+        self.outside.lock().map_err(|_| EngineError::Poisoned)
     }
 
     fn publish_segment(
