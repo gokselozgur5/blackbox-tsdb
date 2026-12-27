@@ -16,6 +16,8 @@ type Kept = HashMap<PathBuf, (Identity, i64, u64)>;
 /// A second listing shows whether the files that were read are still in place.
 /// A segment that was merged under a new name is only in that listing.
 /// A round that starts over does not open an unchanged file again.
+/// If files were only removed, the round ends and reports the ones still there.
+/// Removals that are faster than one listing still delay the preview.
 fn inventory(dir: &Path) -> io::Result<Vec<Entry>> {
     let mut kept = Kept::new();
     loop {
@@ -25,6 +27,12 @@ fn inventory(dir: &Path) -> io::Result<Vec<Entry>> {
         };
         let second = list(dir)?;
         let Some(left) = added(&first, &second) else {
+            // Files were only removed, so the second listing missed nothing.
+            if holds_all(&second, &first) {
+                let place = |path: &PathBuf| second.binary_search_by(|(name, _)| name.cmp(path));
+                found.retain(|(path, ..)| place(path).is_ok());
+                return Ok(found);
+            }
             continue;
         };
         if let Some(more) = scan(left, &mut kept)? {
