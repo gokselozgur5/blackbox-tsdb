@@ -160,7 +160,7 @@ fn load_head(bytes: &[u8], segments: &[Segment]) -> Result<Vec<(SeriesId, Sample
 }
 
 /// Reads one segment and takes the identity of the file that was opened.
-fn read_segment(path: &Path) -> io::Result<(Vec<u8>, Identity)> {
+pub(crate) fn read_segment(path: &Path) -> io::Result<(Vec<u8>, Identity)> {
     let mut file = fs::File::open(path)?;
     let identity = Identity::of(&file.metadata()?);
     let mut image = Vec::new();

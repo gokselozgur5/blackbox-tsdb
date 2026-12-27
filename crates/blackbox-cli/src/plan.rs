@@ -3,7 +3,7 @@ use std::{fs, io, io::Write, path::Path, path::PathBuf};
 use blackbox_engine::retention::{plan_retention, RetentionPolicy, SealedSegment};
 use blackbox_segment::footer::SegmentHeader;
 
-use crate::range::{is_gone, list_once, Identity, RangeError};
+use crate::range::{is_gone, list_once, read_segment, Identity, RangeError};
 
 /// Path, latest timestamp and length of one segment.
 type Entry = (PathBuf, i64, u64);
@@ -49,7 +49,7 @@ fn list(dir: &Path) -> io::Result<Vec<Listed>> {
 /// Lists `dir` once, or returns `None` if a listed segment disappeared.
 fn scan(dir: &Path) -> io::Result<Option<Vec<Entry>>> {
     let mut found = Vec::new();
-    for (path, _) in list(dir)? {
+    for (path, identity) in list(dir)? {
         let invalid = |reason: String| {
             let message = format!("{}: {reason}", path.display());
             io::Error::new(io::ErrorKind::InvalidData, message)
@@ -66,11 +66,13 @@ fn scan(dir: &Path) -> io::Result<Option<Vec<Entry>>> {
             Ok(metadata) if !metadata.is_file() => {
                 return Err(invalid("not a regular file".into()));
             }
-            Ok(_) => fs::read(&path),
+            Ok(_) => read_segment(&path),
             Err(error) => Err(error),
         };
         let image = match image {
-            Ok(image) => image,
+            Ok((image, opened)) if opened == identity => image,
+            // Another file has the name now, so the listing is out of date.
+            Ok(_) => return Ok(None),
             Err(error) if vanished(&error) => return Ok(None),
             Err(error) => return Err(named(&path, error)),
         };
