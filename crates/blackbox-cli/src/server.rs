@@ -576,6 +576,14 @@ fn read_staged_client(reader: &mut TcpStream, queue: &FrameQueue, staging: &Clie
     }
 }
 
+/// Returns the next accepted value, or `None` when `stop` is set or `accept` fails.
+fn next_client<T>(stop: &AtomicBool, mut accept: impl FnMut() -> io::Result<T>) -> Option<T> {
+    if stop.load(Ordering::SeqCst) {
+        return None;
+    }
+    accept().ok()
+}
+
 fn spawn_worker(
     listener: TcpListener,
     stop: Arc<AtomicBool>,
@@ -585,10 +593,7 @@ fn spawn_worker(
     staging: StagingBudget,
 ) -> JoinHandle<()> {
     thread::spawn(move || {
-        while !stop.load(Ordering::SeqCst) {
-            let Ok((stream, _)) = listener.accept() else {
-                break;
-            };
+        while let Some((stream, _)) = next_client(&stop, || listener.accept()) {
             let _ = stream.set_nodelay(true);
             let queue = Arc::new(FrameQueue::new(limit));
             if let Ok(client) = stream.try_clone() {
