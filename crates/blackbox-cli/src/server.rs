@@ -592,26 +592,26 @@ fn spawn_worker(
                 .push(Arc::clone(&queue));
             *live.active.lock().expect("ingest client") += 1;
             live.ready.notify_all();
-            let reader_queue = Arc::clone(&queue);
-            let client_staging = Arc::new(staging.client());
-            let reader_staging = Arc::clone(&client_staging);
-            let mut reader = match stream.try_clone() {
+            let client = ApplyClient {
+                queue,
+                stream,
+                staging: Arc::new(staging.client()),
+                live: Arc::clone(&live),
+                pending: Vec::new(),
+                seq: 0,
+            };
+            let mut reader = match client.stream.try_clone() {
                 Ok(reader) => reader,
                 Err(_) => continue,
             };
+            let reader_queue = Arc::clone(&client.queue);
+            let reader_staging = Arc::clone(&client.staging);
             thread::spawn(move || {
                 read_staged_client(&mut reader, &reader_queue, &reader_staging);
                 reader_staging.release(reader_staging.held());
                 reader_queue.close();
             });
-            let _ = clients.send(ApplyClient {
-                queue,
-                stream,
-                staging: client_staging,
-                pending: Vec::new(),
-                seq: 0,
-                live: Arc::clone(&live),
-            });
+            let _ = clients.send(client);
         }
     })
 }
