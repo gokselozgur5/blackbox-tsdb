@@ -1,6 +1,6 @@
 use std::io;
 
-use blackbox_wal::{AppendIo, RepairIo, WalAppender, WalHeader};
+use blackbox_wal::{AppendIo, RepairIo, Sample, SeriesId, WalAppender, WalHeader};
 
 struct Memory(Vec<u8>);
 
@@ -26,6 +26,14 @@ impl AppendIo for Memory {
     }
 }
 
+const SAMPLE: (SeriesId, Sample) = (
+    SeriesId(1),
+    Sample {
+        t_ns: 1,
+        value: 2.0,
+    },
+);
+
 fn empty_log() -> Memory {
     let header = WalHeader {
         flags: 0,
@@ -41,4 +49,14 @@ fn reopened_count(log: &mut Memory) -> usize {
 #[test]
 fn an_empty_log_has_no_unsealed_records() {
     assert_eq!(reopened_count(&mut empty_log()), 0);
+}
+
+#[test]
+fn unsealed_count_survives_a_reopen_and_a_batch_append() {
+    let mut log = empty_log();
+    let mut wal = WalAppender::open(&mut log).unwrap();
+    wal.append(SAMPLE.0, SAMPLE.1).unwrap();
+    wal.append_batch(&[SAMPLE, SAMPLE]).unwrap();
+    assert_eq!(wal.unsealed_records(), 3);
+    assert_eq!(reopened_count(&mut log), 3);
 }
