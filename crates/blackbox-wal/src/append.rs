@@ -1,8 +1,8 @@
 use std::{collections::HashMap, io};
 
 use crate::{
-    decode_record, decode_sample, encode_sample, Sample, SealMark, SeriesId, StorageError,
-    WalHeader, WalRecord, WAL_HEADER_LEN,
+    decode_record, decode_sample, encode_sample, MarkKind, Sample, SealMark, SeriesId,
+    StorageError, WalHeader, WalRecord, WAL_HEADER_LEN,
 };
 
 /// A failure to open or append to a sample WAL.
@@ -22,21 +22,49 @@ pub enum BatchError {
     Append(AppendError),
 }
 
-// Rebuild ordering state from checked, complete records. Marks carry none.
-fn scan_timestamps(bytes: &[u8]) -> Result<HashMap<SeriesId, i64>, AppendError> {
+// Sample records that no committed seal covers, and how many of them the
+// last begin mark saw.
+#[derive(Default)]
+struct Coverage {
+    unsealed: usize,
+    cut: usize,
+}
+
+impl Coverage {
+    fn mark(&mut self, kind: MarkKind) {
+        match kind {
+            MarkKind::Begin => self.cut = self.unsealed,
+            MarkKind::Committed => {
+                self.unsealed = self.unsealed.saturating_sub(self.cut);
+                self.cut = 0;
+            }
+            MarkKind::Aborted => self.cut = 0,
+        }
+    }
+}
+
+type Scan = (HashMap<SeriesId, i64>, Coverage);
+
+// Rebuild ordering state and coverage from checked, complete records.
+fn scan_timestamps(bytes: &[u8]) -> Result<Scan, AppendError> {
     WalHeader::decode(bytes).map_err(AppendError::Storage)?;
     let mut timestamps = HashMap::new();
+    let mut coverage = Coverage::default();
     let mut offset = WAL_HEADER_LEN;
     while offset < bytes.len() {
         let (record, consumed) =
             decode_record(&bytes[offset..], offset as u64).map_err(AppendError::Storage)?;
-        if let WalRecord::Sample(series, sample) = record {
-            check_timestamp(&timestamps, series, sample.t_ns).map_err(AppendError::Storage)?;
-            timestamps.insert(series, sample.t_ns);
+        match record {
+            WalRecord::Sample(series, sample) => {
+                check_timestamp(&timestamps, series, sample.t_ns).map_err(AppendError::Storage)?;
+                timestamps.insert(series, sample.t_ns);
+                coverage.unsealed += 1;
+            }
+            WalRecord::Mark(mark) => coverage.mark(mark.kind()),
         }
         offset += consumed;
     }
-    Ok(timestamps)
+    Ok((timestamps, coverage))
 }
 
 fn check_timestamp(
@@ -58,6 +86,7 @@ fn check_timestamp(
 pub struct WalAppender<'a, B: ?Sized> {
     backend: &'a mut B,
     timestamps: HashMap<SeriesId, i64>,
+    coverage: Coverage,
     durable_end: usize,
     written_end: usize,
     synced: bool,
@@ -72,9 +101,11 @@ impl<'a, B: crate::AppendIo + ?Sized> WalAppender<'a, B> {
         let bytes = backend
             .read_snapshot()
             .map_err(|error| AppendError::Io(error.kind()))?;
+        let (timestamps, coverage) = scan_timestamps(&bytes)?;
         Ok(Self {
             backend,
-            timestamps: scan_timestamps(&bytes)?,
+            timestamps,
+            coverage,
             durable_end: bytes.len(),
             written_end: bytes.len(),
             synced: false,
