@@ -10,6 +10,7 @@ use std::hint::black_box;
 use std::time::Instant;
 
 const ITERATIONS: u32 = 10_000;
+const BATCHES: u32 = 100;
 
 const SPARSE: [[i64; 2]; 3] = [[1, 2], [3, 4], [5, 6]];
 const OVERLAPPING: [[i64; 2]; 3] = [[1, 4], [2, 5], [3, 6]];
@@ -112,8 +113,13 @@ fn summarize(rows: &[Sample]) -> Vec<WindowAggregate> {
 }
 
 /// Minimum, median and maximum of the batch values.
-fn spread(batches: Vec<u128>) -> (u128, u128, u128) {
-    (batches[0], batches[batches.len() / 2], batches[batches.len() - 1])
+fn spread(mut batches: Vec<u128>) -> (u128, u128, u128) {
+    batches.sort_unstable();
+    (
+        batches[0],
+        batches[batches.len() / 2],
+        batches[batches.len() - 1],
+    )
 }
 
 #[test]
@@ -121,16 +127,21 @@ fn spread_reports_the_sorted_minimum_median_and_maximum() {
     assert_eq!(spread(vec![5, 1, 9, 3, 7]), (1, 5, 9));
 }
 
-/// Mean nanoseconds of one call of `phase`, after as many warm-up calls.
-fn mean_ns<T>(mut phase: impl FnMut() -> T) -> u128 {
+/// Spread of the mean nanoseconds of one call of `phase` over 100 batches,
+/// after `ITERATIONS` warm-up calls.
+fn spread_ns<T>(mut phase: impl FnMut() -> T) -> (u128, u128, u128) {
     for _ in 0..ITERATIONS {
         black_box(phase());
     }
-    let start = Instant::now();
-    for _ in 0..ITERATIONS {
-        black_box(phase());
-    }
-    start.elapsed().as_nanos() / u128::from(ITERATIONS)
+    let calls = ITERATIONS / BATCHES;
+    let batches = (0..BATCHES).map(|_| {
+        let start = Instant::now();
+        for _ in 0..calls {
+            black_box(phase());
+        }
+        start.elapsed().as_nanos() / u128::from(calls)
+    });
+    spread(batches.collect())
 }
 
 #[test]
@@ -148,13 +159,16 @@ fn phase_timings_are_reported_per_layout() {
         let rows = decode(&image, &selected);
         let summary = summarize(&rows);
         assert_eq!((summary[0].count, summary[0].sum), (2, 7.0), "{name}");
-        let pruning = mean_ns(|| prune(black_box(&view)));
-        let decoding = mean_ns(|| decode(black_box(&image), black_box(&selected)));
-        let aggregation = mean_ns(|| summarize(black_box(&rows)));
+        let pruning = spread_ns(|| prune(black_box(&view)));
+        let decoding = spread_ns(|| decode(black_box(&image), black_box(&selected)));
+        let aggregation = spread_ns(|| summarize(black_box(&rows)));
+        let [pruning, decoding, aggregation] =
+            [pruning, decoding, aggregation].map(|(min, mid, max)| format!("{min}/{mid}/{max}"));
         println!(
             "{name}: target={}-{} profile={profile} samples=6 blocks=3 visited={} \
-             bytes={} rows={} iterations={ITERATIONS} mean_ns: pruning={pruning} \
-             decoding={decoding} aggregation={aggregation}",
+             bytes={} rows={} iterations={ITERATIONS} batches={BATCHES} \
+             min/median/max_ns: pruning={pruning} decoding={decoding} \
+             aggregation={aggregation}",
             std::env::consts::ARCH,
             std::env::consts::OS,
             selected.len(),
