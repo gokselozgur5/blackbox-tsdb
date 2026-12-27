@@ -194,8 +194,8 @@ fn refuses_interior_damage_around_a_maximum_payload() {
     }
 }
 
-// The 0xff filler keeps the downstream frame search inside its work budget.
-// Fillers that look like many short frames make the scanner refuse the repair.
+// A torn or damaged frame with the largest payload is repaired, and damage
+// before the final frame is refused.
 #[test]
 fn recovers_a_torn_or_damaged_maximum_payload_tail() {
     let large = vec![0xff; usize::from(u16::MAX)];
