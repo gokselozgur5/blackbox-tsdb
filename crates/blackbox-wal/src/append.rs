@@ -122,6 +122,7 @@ impl<'a, B: crate::AppendIo + ?Sized> WalAppender<'a, B> {
         let bytes = self.prepare_sample(&[], series, sample)?;
         self.persist(&bytes)?;
         self.timestamps.insert(series, sample.t_ns);
+        self.coverage.unsealed += 1;
         Ok(())
     }
 
@@ -131,7 +132,9 @@ impl<'a, B: crate::AppendIo + ?Sized> WalAppender<'a, B> {
     pub fn append_mark(&mut self, mark: &SealMark) -> Result<(), AppendError> {
         let end = self.batch_end(&[])?;
         let bytes = mark.encode(end as u64).map_err(AppendError::Storage)?;
-        self.persist(&bytes)
+        self.persist(&bytes)?;
+        self.coverage.mark(mark.kind());
+        Ok(())
     }
 
     /// Appends samples in input order and syncs them once.
@@ -158,6 +161,7 @@ impl<'a, B: crate::AppendIo + ?Sized> WalAppender<'a, B> {
         if !bytes.is_empty() {
             self.persist(&bytes).map_err(BatchError::Append)?;
             self.timestamps.extend(latest);
+            self.coverage.unsealed += samples.len();
         }
         Ok(())
     }
@@ -171,6 +175,7 @@ impl<'a, B: crate::AppendIo + ?Sized> WalAppender<'a, B> {
         let bytes = self.prepare_sample(batch, series, sample)?;
         batch.extend_from_slice(&bytes);
         self.timestamps.insert(series, sample.t_ns);
+        self.coverage.unsealed += 1;
         Ok(())
     }
 
@@ -185,6 +190,11 @@ impl<'a, B: crate::AppendIo + ?Sized> WalAppender<'a, B> {
         let bytes = encode_sample(series, sample, end as u64).map_err(AppendError::Storage)?;
         Self::checked_end(end, bytes.len())?;
         Ok(bytes)
+    }
+
+    /// Returns the number of sample records that no committed seal mark covers.
+    pub fn unsealed_records(&self) -> usize {
+        self.coverage.unsealed
     }
 
     /// Returns the end of the last complete written frame or the verified opening length.
