@@ -641,5 +641,13 @@ mod tests {
         assert_eq!(earlier_store(&open, &later, &both), found(end, &["g2.seg"]));
         let torn = sample(&open, 3);
         assert_eq!(earlier_store(&torn, &torn, &both), None);
+        // Another image under a marked name is not the segment that was sealed.
+        let mut replaced = segment("g1.seg");
+        replaced.1 = b"no".to_vec();
+        assert_eq!(earlier_store(&first, &later, &[replaced]), None);
+        // A cut at the last open seal would leave the one before it open.
+        let retried = push(&push(&first, seal("a.seg")), seal("b.seg"));
+        let closed = push(&retried, seal("b.seg").committed());
+        assert_eq!(earlier_store(&retried, &closed, &both[..1]), None);
     }
 }
