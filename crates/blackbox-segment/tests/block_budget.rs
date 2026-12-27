@@ -78,3 +78,16 @@ fn splits_at_a_gap_that_one_block_cannot_encode() {
     let unordered = blackbox_codec::DeltaError::OutOfOrderTimestamp;
     assert_eq!(result, Err(BlockError::TimestampEncode(unordered)));
 }
+
+#[test]
+fn rejects_a_decrease_at_a_block_boundary() {
+    let series = |times: [i64; 3]| times.map(|t_ns| Sample { t_ns, value: 1.0 });
+    for limit in [1, 2, 3] {
+        let unordered = blackbox_codec::DeltaError::OutOfOrderTimestamp;
+        let result = split_by_budget(SERIES, &series([1, 5, 3]), usize::MAX, limit);
+        let expected = Err(BlockError::TimestampEncode(unordered));
+        assert_eq!(result, expected, "limit {limit}");
+    }
+    // Equal timestamps across the boundary stay valid.
+    assert_eq!(counts(&series([1, 5, 5]), usize::MAX, 2), [2, 1]);
+}
