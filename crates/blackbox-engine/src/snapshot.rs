@@ -71,6 +71,12 @@ impl Snapshot {
         self.tombstones.iter().map(|marker| marker.range).collect()
     }
 
+    /// The timestamp the head of this snapshot enforces for a series: an append
+    /// to that head refuses an older sample. `None` if the head has no entry.
+    pub fn last_timestamp(&self, series: SeriesId) -> Option<i64> {
+        self.head.last_timestamp(series)
+    }
+
     pub(crate) fn overlaps_live_data(
         &self,
         range: crate::tombstone::TimeRange,

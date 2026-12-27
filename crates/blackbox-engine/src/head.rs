@@ -149,6 +149,14 @@ impl Head {
             .map_or(&[], |head| head.samples.samples.as_slice())
     }
 
+    /// Returns the timestamp that [`Self::append`] compares the next sample of
+    /// this series with, or `None` if the head has no entry for the series.
+    ///
+    /// The value remains after a seal, when the head keeps no samples.
+    pub fn last_timestamp(&self, series: SeriesId) -> Option<i64> {
+        self.samples.get(&series).map(|head| head.last_ns)
+    }
+
     pub(crate) fn has_timestamp_in(&self, start_ns: i64, end_ns: i64) -> bool {
         self.samples.values().any(|series| {
             series
@@ -327,5 +335,33 @@ impl Head {
             }
         }
         Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::snapshot::Snapshot;
+
+    #[test]
+    fn the_last_timestamp_survives_a_seal() {
+        let sample = Sample {
+            t_ns: 5,
+            value: 0.0,
+        };
+        let head = Head::new(2, 4).replay(&[(SeriesId(7), sample)]).unwrap();
+        assert_eq!(head.last_timestamp(SeriesId(7)), Some(5));
+        assert_eq!(head.last_timestamp(SeriesId(8)), None);
+
+        let retired = head.retired();
+        assert!(retired.samples(SeriesId(7)).is_empty());
+        assert_eq!(retired.last_timestamp(SeriesId(7)), Some(5));
+
+        let snapshot = Snapshot {
+            head: Arc::new(retired),
+            sealed: Arc::default(),
+            tombstones: Arc::default(),
+        };
+        assert_eq!(snapshot.last_timestamp(SeriesId(7)), Some(5));
     }
 }
