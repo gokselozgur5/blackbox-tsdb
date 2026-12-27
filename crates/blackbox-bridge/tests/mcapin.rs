@@ -246,3 +246,14 @@ fn a_message_that_goes_back_in_time_is_reported_before_any_write() {
     let c = [single, message(1, 100, 1.0), message(1, 100, 2.0)].concat();
     assert_eq!(import_fresh(c), (Ok(2), Some(SeriesId(0)), 2));
 }
+
+#[test]
+fn a_chunk_inside_a_chunk_is_refused_before_any_write() {
+    let one = channel(1, 1, "/imu", "axis", "x");
+    let inner = [schema(1, "f64"), one, message(1, 100, 1.25)].concat();
+    let single = chunk(&inner, 100, 100);
+    let nested = chunk(&single, 100, 100);
+    assert_eq!(import_fresh(single), (Ok(1), Some(SeriesId(0)), 1));
+    let refused = Err(McapInError::Malformed);
+    assert_eq!(import_fresh(nested), (refused, None, 0));
+}
