@@ -61,6 +61,55 @@ fn downstream_is_clear(tail: &[u8], offset: usize) -> bool {
     (1..tail.len()).all(|start| WalFrame::decode(&tail[start..], (offset + start) as u64).is_err())
 }
 
+/// Raw reflected CRC-32C registers of one tail, without initial value or inversion.
+#[allow(dead_code)]
+struct TailCrc {
+    /// Register after each prefix of the tail.
+    prefix: Vec<u32>,
+    /// The polynomial 1 advanced over each count of zero bytes.
+    shift: Vec<u32>,
+}
+
+#[allow(dead_code)]
+impl TailCrc {
+    fn new(tail: &[u8]) -> Self {
+        let (mut prefix, mut shift) = (vec![0], vec![1 << 31]);
+        for (i, &byte) in tail.iter().enumerate() {
+            prefix.push(step(prefix[i], byte));
+            shift.push(step(shift[i], 0));
+        }
+        Self { prefix, shift }
+    }
+
+    /// Returns `crc32c(&tail[a..b])` in constant time.
+    fn range(&self, a: usize, b: usize) -> u32 {
+        !(multmodp(self.shift[b - a], self.prefix[a] ^ u32::MAX) ^ self.prefix[b])
+    }
+}
+
+#[allow(dead_code)]
+fn step(register: u32, byte: u8) -> u32 {
+    (0..8).fold(register ^ u32::from(byte), |r, _| times_x(r))
+}
+
+#[allow(dead_code)]
+fn times_x(value: u32) -> u32 {
+    (value >> 1) ^ (0x82f6_3b78 & 0u32.wrapping_sub(value & 1))
+}
+
+#[allow(dead_code)]
+/// Multiplies two reflected polynomials modulo the CRC-32C polynomial.
+fn multmodp(a: u32, mut b: u32) -> u32 {
+    let mut product = 0;
+    for bit in (0..32).rev() {
+        if a & (1 << bit) != 0 {
+            product ^= b;
+        }
+        b = times_x(b);
+    }
+    product
+}
+
 /// A verified snapshot bound to the backend from which it was read.
 #[derive(Debug)]
 pub struct RepairPlan<'a, B: ?Sized> {
