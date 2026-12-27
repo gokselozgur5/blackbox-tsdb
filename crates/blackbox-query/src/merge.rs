@@ -67,6 +67,34 @@ where
     merge_opened(opened).map(without_positions)
 }
 
+/// A merged replay that can report where it stopped.
+pub struct Resumable<I> {
+    merged: I,
+    position: Continuation,
+}
+
+impl<I> Resumable<I> {
+    /// The position after every sample returned so far.
+    pub fn continuation(&self) -> Continuation {
+        self.position.clone()
+    }
+}
+
+impl<I, E> Iterator for Resumable<I>
+where
+    I: Iterator<Item = Result<(usize, MergedSample), E>>,
+{
+    type Item = Result<MergedSample, E>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let item = self.merged.next()?;
+        Some(item.map(|(source, sample)| {
+            self.position.taken[source].1 += 1;
+            sample
+        }))
+    }
+}
+
 fn without_positions<E>(
     merged: impl Iterator<Item = Result<(usize, MergedSample), E>>,
 ) -> impl Iterator<Item = Result<MergedSample, E>> {
