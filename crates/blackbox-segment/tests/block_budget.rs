@@ -65,3 +65,16 @@ fn handles_empty_input_and_a_zero_limit() {
     let result = split_by_budget(SERIES, &samples(), 64, 0);
     assert_eq!(result, Err(BlockError::EmptyBlock));
 }
+
+#[test]
+fn splits_at_a_gap_that_one_block_cannot_encode() {
+    let pair =
+        |first, second| [(first, 1.0), (second, 2.0)].map(|(t_ns, value)| Sample { t_ns, value });
+    let gap = pair(i64::MIN, i64::MAX);
+    assert_eq!(counts(&gap, usize::MAX, 8), [1, 1]);
+    assert_eq!(counts(&gap, 1, 8), [1, 1]);
+    // Other probe errors still reach the caller.
+    let result = split_by_budget(SERIES, &pair(2, 1), usize::MAX, 8);
+    let unordered = blackbox_codec::DeltaError::OutOfOrderTimestamp;
+    assert_eq!(result, Err(BlockError::TimestampEncode(unordered)));
+}
