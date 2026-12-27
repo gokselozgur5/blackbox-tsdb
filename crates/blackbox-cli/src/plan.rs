@@ -97,3 +97,49 @@ pub fn preview_retention(
     writeln!(out, "total retained_bytes={}", plan.retained_bytes)?;
     out.flush()
 }
+
+#[cfg(test)]
+type Listed = (PathBuf, crate::range::Identity);
+#[cfg(test)]
+fn added<'a>(first: &[Listed], second: &'a [Listed]) -> Option<Vec<&'a Listed>> {
+    let has = |list: &[Listed], path| list.iter().any(|(name, _)| name == path);
+    let kept = first.iter().all(|(path, _)| has(second, path));
+    kept.then(|| {
+        second
+            .iter()
+            .filter(|(path, _)| !has(first, path))
+            .collect()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::range::Identity;
+
+    #[test]
+    fn a_second_listing_decides_what_is_left_to_read() {
+        let dir = std::env::temp_dir().join(format!("plan-added-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let listing = |entries: &[(&str, &str)]| -> Vec<Listed> {
+            let entry = |&(name, file): &(&str, &str)| {
+                fs::File::create_new(dir.join(file)).ok();
+                let metadata = fs::metadata(dir.join(file)).unwrap();
+                (name.into(), Identity::of(&metadata))
+            };
+            entries.iter().map(entry).collect()
+        };
+        let first = listing(&[("a", "a"), ("b", "b")]);
+        let rows = [
+            listing(&[("a", "a"), ("b", "b")]),
+            listing(&[("a", "a"), ("b", "b"), ("c", "c")]),
+            listing(&[("a", "a"), ("b", "other"), ("c", "b")]),
+            listing(&[("c", "c")]),
+        ];
+        let read = rows.each_ref().map(|second| {
+            added(&first, second).map(|left| left.iter().map(|(path, _)| path.clone()).collect())
+        });
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(read, [Some(vec![]), Some(vec!["c".into()]), None, None]);
+    }
+}
