@@ -1,13 +1,15 @@
 //! A segment whose seal was retried under another name.
 
+mod common;
+
 use blackbox_engine::{
     checkpoint::CheckpointError,
     engine::{Engine, EngineError},
     head::{Head, RestoreError},
 };
-use blackbox_segment::{blocks, directory::DirectoryEntry, footer::SegmentView};
+use blackbox_segment::footer::SegmentView;
 use blackbox_wal::{
-    crc32c, InjectedFault, LockedWal, RecordingIo, Sample, SeriesId, WalAppender, WalHeader,
+    InjectedFault, LockedWal, RecordingIo, Sample, SeriesId, WalAppender, WalHeader,
 };
 use std::{fs, io, path::PathBuf};
 
@@ -18,32 +20,8 @@ fn image() -> Vec<u8> {
 
 /// A segment image holding samples of series 1 at the given times.
 fn image_of(times: &[i64]) -> Vec<u8> {
-    let series_id = blocks::SeriesId(1);
-    let samples: Vec<_> = times
-        .iter()
-        .map(|&t_ns| blocks::Sample { t_ns, value: 1.0 })
-        .collect();
-    let (min_t_ns, max_t_ns) = (times[0], times[times.len() - 1]);
-    let block = blocks::encode_block(series_id, &samples).unwrap();
-    let mut bytes = b"BSEG\x01\0\0\0".to_vec();
-    bytes.extend([min_t_ns.to_le_bytes(), max_t_ns.to_le_bytes()].concat());
-    bytes.extend(1u32.to_le_bytes());
-    bytes.extend(crc32c(&bytes).to_le_bytes());
-    let entry = DirectoryEntry {
-        series_id,
-        sample_count: times.len() as u32,
-        min_t_ns,
-        max_t_ns,
-        offset: bytes.len() as u32,
-        len: block.len() as u32,
-    };
-    bytes.extend(block);
-    let start = bytes.len() as u64;
-    bytes.extend(entry.to_bytes());
-    bytes.extend(start.to_le_bytes());
-    bytes.extend(crc32c(&entry.to_bytes()).to_le_bytes());
-    bytes.extend(b"GESB");
-    bytes
+    let samples: Vec<_> = times.iter().map(|&t_ns| (t_ns, 1.0)).collect();
+    common::image(&[(1, &samples)])
 }
 
 /// A disposable directory with an empty log.
