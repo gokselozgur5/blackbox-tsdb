@@ -1,6 +1,7 @@
 mod common;
 
 use blackbox_engine::{
+    compaction::plan_compaction,
     engine::{Engine, PinReport},
     retention::RetentionPolicy,
 };
@@ -8,6 +9,10 @@ use blackbox_wal::{LockedWal, Sample, SeriesId, WalAppender, WalHeader};
 use std::{fs, path::Path};
 
 fn seal(engine: &Engine, wal: &Path, path: &Path, block: &[(i64, f64)]) -> u64 {
+    seal_at(engine, wal, path, block, 0)
+}
+
+fn seal_at(engine: &Engine, wal: &Path, path: &Path, block: &[(i64, f64)], level: u32) -> u64 {
     let file = fs::OpenOptions::new().read(true).write(true).open(wal);
     let mut backend = LockedWal::lock(file.unwrap()).unwrap();
     let mut appender = WalAppender::open(&mut backend).unwrap();
@@ -17,7 +22,7 @@ fn seal(engine: &Engine, wal: &Path, path: &Path, block: &[(i64, f64)]) -> u64 {
     }
     let image = common::image(&[(1, block)]);
     let len = image.len() as u64;
-    engine.seal_file(path, image).unwrap();
+    engine.seal_file_at_level(path, image, level).unwrap();
     len
 }
 
@@ -58,5 +63,37 @@ fn reports_bytes_through_pin_release_and_removal() {
     engine.retry_retired().unwrap();
     assert_eq!(engine.pin_report().unwrap(), report(0, 0, b_len));
     assert!(!a.exists());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn compaction_inputs_are_reported_until_cleanup() {
+    let dir = std::env::temp_dir().join(format!("blackbox-pin-compact-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let wal = dir.join("head.wal");
+    let header = WalHeader {
+        flags: 0,
+        created_ns: 0,
+    };
+    fs::write(&wal, header.encode()).unwrap();
+    let engine = Engine::new(Default::default());
+    let z_len = seal(&engine, &wal, &dir.join("z.seg"), &[(2, 1.0), (2, 3.0)]);
+    let a_len = seal_at(&engine, &wal, &dir.join("a.seg"), &[(2, 4.0)], 1);
+    let snapshot = engine.snapshot().unwrap();
+    let inventory = snapshot.levels().unwrap();
+    let plan = plan_compaction(&inventory, 0, u64::MAX).unwrap().unwrap();
+    let image = common::image(&[(1, &[(2, 1.0), (2, 3.0), (2, 4.0)])]);
+    let o_len = image.len() as u64;
+    engine
+        .compact_file(&snapshot, &plan, &dir.join("o.seg"), image)
+        .unwrap();
+    let inputs = z_len + a_len;
+    assert_eq!(engine.pin_report().unwrap(), report(inputs, 0, o_len));
+
+    drop(snapshot);
+    assert_eq!(engine.pin_report().unwrap(), report(0, inputs, o_len));
+
+    engine.retry_retired().unwrap();
+    assert_eq!(engine.pin_report().unwrap(), report(0, 0, o_len));
     fs::remove_dir_all(dir).unwrap();
 }
