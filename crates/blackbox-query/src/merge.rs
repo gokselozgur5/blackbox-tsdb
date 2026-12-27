@@ -26,6 +26,25 @@ pub enum ResumeError<E> {
     Source(E),
 }
 
+impl<E: fmt::Display> fmt::Display for ResumeError<E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Snapshot => f.write_str("continuation belongs to another snapshot"),
+            Self::Inputs => f.write_str("inputs do not match the continuation"),
+            Self::Source(error) => write!(f, "cursor failed: {error}"),
+        }
+    }
+}
+
+impl<E: error::Error + 'static> error::Error for ResumeError<E> {
+    fn source(&self) -> Option<&(dyn error::Error + 'static)> {
+        match self {
+            Self::Source(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
 /// Merge cursors whose samples have nondecreasing timestamps.
 ///
 /// A forward `IndexedSegmentView::scan_series` cursor can be passed directly,
