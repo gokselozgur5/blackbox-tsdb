@@ -1,6 +1,9 @@
 use std::{io::Write, path::Path};
 
-use blackbox_query::{asof::backward, lttb::downsample};
+use blackbox_query::{
+    asof::{backward, backward_report, AsofOutcome},
+    lttb::downsample,
+};
 use blackbox_segment::blocks::Sample;
 use blackbox_wal::SeriesId;
 
@@ -90,6 +93,40 @@ pub fn trace_view(
     }
     out.flush().map_err(RangeError::Output)?;
     Ok(())
+}
+
+/// Write one line per series with its reading at the cursor time `at_ns`.
+///
+/// A line is `exact` or `held` with the sample time, value and age, or `stale`
+/// or `missing` with dashes. No sample after the cursor is read. The maximum
+/// age is inclusive, `None` disables it and a negative value rejects every
+/// candidate. The recording is only read.
+pub fn trace_cursor(
+    dir: &Path,
+    series: &[SeriesId],
+    at_ns: i64,
+    max_age_ns: Option<i64>,
+    mut out: impl Write,
+) -> Result<(), RangeError> {
+    let traces = read_traces(dir, series, i64::MIN, at_ns)?;
+    let cursor = [Sample {
+        t_ns: at_ns,
+        value: 0.0,
+    }];
+    for (id, trace) in series.iter().zip(&traces) {
+        let id = id.0;
+        match backward_report(&cursor, trace, max_age_ns)[0].outcome {
+            AsofOutcome::Matched { right, age_ns } => {
+                let state = if age_ns == 0 { "exact" } else { "held" };
+                let Sample { t_ns, value } = right;
+                writeln!(out, "series_{id} {state} {t_ns} {value} {age_ns}")
+            }
+            AsofOutcome::Stale => writeln!(out, "series_{id} stale - - -"),
+            AsofOutcome::NoHistory => writeln!(out, "series_{id} missing - - -"),
+        }
+        .map_err(RangeError::Output)?;
+    }
+    out.flush().map_err(RangeError::Output)
 }
 
 /// Read every requested series from one snapshot, each in time order.
