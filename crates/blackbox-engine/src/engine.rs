@@ -390,8 +390,9 @@ impl Engine {
     ///
     /// A repair that drops an acknowledged frame leaves the same `created_ns` and
     /// a shorter log, so it is taken for a replaced log and the seal is refused
-    /// on every retry, even when the log holds no unsealed record. To continue, seal with [Self::seal_file] and rotate to a
-    /// log with a new `created_ns`; checkpointed seals then work again.
+    /// on every retry, even when the log holds no unsealed record. To continue,
+    /// seal with [Self::seal_file] and rotate to a log with a new `created_ns`;
+    /// checkpointed seals then work again.
     ///
     /// Retry a failed publication as for [Self::seal_file], through a new
     /// appender if writing a mark failed. The name of `path` must be 1 to 218
