@@ -50,3 +50,16 @@ fn keeps_count_and_extrema_identical_and_reports_nonfinite_policy() {
     assert_eq!(rows[0].count, 3);
     assert_eq!(rows[1].count, 2);
 }
+
+#[test]
+fn finite_values_that_overflow_give_the_ieee_infinity() {
+    let timestamps = [0, 1];
+    for (value, expected) in [(1e308, f64::INFINITY), (-1e308, f64::NEG_INFINITY)] {
+        let values = [value, value];
+        let rows = compensated(&timestamps, &values, 10).expect("compensated");
+        let direct = aggregate(&timestamps, &values, 10).expect("aggregate");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].sum, expected);
+        assert_eq!(rows[0].sum, direct[0].sum);
+    }
+}
