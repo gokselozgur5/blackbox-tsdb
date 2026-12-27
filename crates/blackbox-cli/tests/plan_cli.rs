@@ -181,9 +181,9 @@ fn a_segment_that_disappears_is_listed_again() {
     fs::remove_dir_all(dir).unwrap();
 }
 
-#[test]
-fn the_preview_ends_while_segments_are_still_being_removed() {
-    let dir = store("expiry");
+/// Previews a store whose oldest segments are removed, one after each `pause`.
+fn preview_ends_during_removals(name: &str, pause: Duration) {
+    let dir = store(name);
     let segments: Vec<_> = (0..6000)
         .map(|n| dir.join(format!("s{n:04}.seg")))
         .collect();
@@ -200,7 +200,7 @@ fn the_preview_ends_while_segments_are_still_being_removed() {
                 }
                 fs::remove_file(segment).unwrap();
                 removed.fetch_add(1, Ordering::Relaxed);
-                std::thread::sleep(Duration::from_millis(20));
+                std::thread::sleep(pause);
             }
         });
         // Stops the remover also when the preview fails its assertion.
@@ -212,4 +212,14 @@ fn the_preview_ends_while_segments_are_still_being_removed() {
     });
     fs::remove_dir_all(dir).unwrap();
     assert!(seen < 4000, "the preview returned after the last removal");
+}
+
+#[test]
+fn the_preview_ends_while_segments_are_still_being_removed() {
+    preview_ends_during_removals("expiry", Duration::from_millis(20));
+}
+
+#[test]
+fn the_preview_ends_while_segments_are_removed_quickly() {
+    preview_ends_during_removals("quick-expiry", Duration::from_millis(5));
 }
