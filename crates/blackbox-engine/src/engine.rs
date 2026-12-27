@@ -34,10 +34,21 @@ pub struct Engine {
     outside: Mutex<Outside>,
 }
 
+// `count` holds the records of the log in use that are not in the head; `log`
+// is (created_ns, written_end) of that log. Changes need the writer lock.
 #[derive(Default)]
 struct Outside {
-    /// Records of the log that are known not to be in the head.
     count: usize,
+    log: Option<(i64, usize)>,
+}
+
+impl Outside {
+    fn follow(&mut self, created_ns: i64, end: usize) {
+        if matches!(self.log, Some((created, last)) if created != created_ns || end < last) {
+            self.count = 0;
+        }
+        self.log = Some((created_ns, end));
+    }
 }
 
 impl Engine {
@@ -270,11 +281,14 @@ impl Engine {
         let _writer = self.writer.lock().map_err(|_| EngineError::Poisoned)?;
         let mut state = self.state.lock().map_err(|_| EngineError::Poisoned)?;
         let written = wal.written_end();
+        let created = wal.created_ns();
+        self.outside()?.follow(created, written);
         let result = Arc::make_mut(&mut state.head).append(wal, series, sample);
         // The frame of a failed append can survive without reaching the head.
-        if result.is_err() && wal.written_end() > written {
-            self.outside()?.count += 1;
-        }
+        let survived = result.is_err() && wal.written_end() > written;
+        let mut outside = self.outside()?;
+        outside.follow(created, wal.written_end());
+        outside.count += usize::from(survived);
         result.map_err(EngineError::Append)
     }
 
@@ -375,7 +389,9 @@ impl Engine {
                     }
                     let logged = wal.unsealed_records();
                     let sealed = sample_count(image);
-                    if logged > sealed + self.outside()?.count {
+                    let mut outside = self.outside()?;
+                    outside.follow(wal.created_ns(), wal.written_end());
+                    if logged > sealed + outside.count {
                         return Err(EngineError::UnsealedRecords { logged, sealed });
                     }
                     mark.clone()
@@ -383,8 +399,10 @@ impl Engine {
                 _ => mark.committed(),
             };
             wal.append_mark(&record).map_err(EngineError::Checkpoint)?;
+            let mut outside = self.outside()?;
+            outside.follow(wal.created_ns(), wal.written_end());
             if kind == MarkKind::Committed {
-                self.outside()?.count = 0;
+                outside.count = 0;
             }
             Ok(())
         })
