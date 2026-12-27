@@ -23,3 +23,24 @@ fn take(from: Option<&Continuation>, k: usize) -> (Vec<f64>, Continuation) {
     let values = rows.map(|row| row.unwrap().1.value).collect();
     (values, merged.continuation())
 }
+
+#[test]
+fn every_stop_point_in_a_timestamp_tie_resumes_the_exact_rest() {
+    let full: Vec<_> = merge(inputs())
+        .unwrap()
+        .map(|row| row.unwrap().1.value)
+        .collect();
+    assert_eq!(full, [10.0, 12.0, 11.0, 20.0]);
+    for k in 0..=full.len() {
+        let (_, position) = take(None, k);
+        assert_eq!(take(Some(&position), usize::MAX).0, full[k..], "k = {k}");
+    }
+}
+
+#[test]
+fn a_resumed_merge_keeps_counting_from_its_continuation() {
+    let (_, first) = take(None, 1);
+    let (values, second) = take(Some(&first), 1);
+    assert_eq!(values, [12.0]);
+    assert_eq!(take(Some(&second), usize::MAX).0, [11.0, 20.0]);
+}
