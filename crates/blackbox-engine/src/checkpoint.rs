@@ -410,4 +410,25 @@ mod tests {
             Err(RestoreError::Checkpoint(open))
         );
     }
+
+    #[test]
+    fn unsealed_records_refuses_a_damaged_header() {
+        let mut log = WalHeader {
+            flags: 0,
+            created_ns: 0,
+        }
+        .encode()
+        .to_vec();
+        log[0] = !log[0];
+        let sample = Sample {
+            t_ns: 0,
+            value: 1.0,
+        };
+        let offset = log.len() as u64;
+        log.extend(encode_sample(SeriesId(1), sample, offset).unwrap());
+        for damaged in [log.as_slice(), &[]] {
+            let result = unsealed_records(damaged, &[], &[]);
+            assert!(matches!(result, Err(RestoreError::Wal(_))), "{result:?}");
+        }
+    }
 }
