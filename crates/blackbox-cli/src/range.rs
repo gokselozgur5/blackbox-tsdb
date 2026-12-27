@@ -170,12 +170,14 @@ pub(crate) fn read_segment(path: &Path) -> io::Result<(Vec<u8>, Identity)> {
 
 /// Returns true if `path` was not found and no dangling link has that name now.
 ///
-/// A writer may put a name back before this looks, so a link that leads to a
-/// file, or any entry that is not a link, also counts as one that was gone.
+/// A writer may put a name back before this looks, so any entry that is not a
+/// link also counts as one that was gone. The name can come back between two
+/// lookups, so it is read once and the target of a link is checked instead.
 pub(crate) fn is_gone(path: &Path, error: &io::Error) -> bool {
     error.kind() == io::ErrorKind::NotFound
-        && (fs::metadata(path).is_ok()
-            || !fs::symlink_metadata(path).is_ok_and(|now| now.is_symlink()))
+        && fs::read_link(path).map_or(true, |target| {
+            fs::metadata(path.with_file_name(target)).is_ok()
+        })
 }
 
 /// Lists the segments of `dir` once, sorted by path, each with its file identity.
