@@ -34,18 +34,21 @@ pub struct Engine {
     outside: Mutex<Outside>,
 }
 
-// `count` holds the records of the log in use that are not in the head; `log`
-// is (created_ns, written_end) of that log. Changes need the writer lock.
+// `count` holds the records of the log in use that are not in the head and
+// `foreign` the samples of the head that are not records of that log; `log`
+// is its (created_ns, written_end). Changes need the writer lock.
 #[derive(Default)]
 struct Outside {
     count: usize,
+    foreign: usize,
     log: Option<(i64, usize)>,
 }
 
 impl Outside {
-    fn follow(&mut self, created_ns: i64, end: usize) {
+    fn follow(&mut self, created_ns: i64, end: usize, held: usize) {
         if matches!(self.log, Some((created, last)) if created != created_ns || end < last) {
             self.count = 0;
+            self.foreign = held;
         }
         self.log = Some((created_ns, end));
     }
@@ -282,12 +285,13 @@ impl Engine {
         let mut state = self.state.lock().map_err(|_| EngineError::Poisoned)?;
         let written = wal.written_end();
         let created = wal.created_ns();
-        self.outside()?.follow(created, written);
+        let held = state.head.sample_total();
+        self.outside()?.follow(created, written, held);
         let result = Arc::make_mut(&mut state.head).append(wal, series, sample);
         // The frame of a failed append can survive without reaching the head.
         let survived = result.is_err() && wal.written_end() > written;
         let mut outside = self.outside()?;
-        outside.follow(created, wal.written_end());
+        outside.follow(created, wal.written_end(), held);
         outside.count += usize::from(survived);
         result.map_err(EngineError::Append)
     }
@@ -387,8 +391,8 @@ impl Engine {
                     let logged = wal.unsealed_records();
                     let sealed = sample_count(image);
                     let mut outside = self.outside()?;
-                    outside.follow(wal.created_ns(), wal.written_end());
-                    if logged > sealed + outside.count {
+                    outside.follow(wal.created_ns(), wal.written_end(), sealed);
+                    if logged + outside.foreign > sealed + outside.count {
                         return Err(EngineError::UnsealedRecords { logged, sealed });
                     }
                     mark.clone()
@@ -397,9 +401,10 @@ impl Engine {
             };
             wal.append_mark(&record).map_err(EngineError::Checkpoint)?;
             let mut outside = self.outside()?;
-            outside.follow(wal.created_ns(), wal.written_end());
+            outside.follow(wal.created_ns(), wal.written_end(), sample_count(image));
             if kind == MarkKind::Committed {
                 outside.count = 0;
+                outside.foreign = 0;
             }
             Ok(())
         })
@@ -409,7 +414,9 @@ impl Engine {
     fn count_unmarked(&self) -> impl FnMut(MarkKind, &[u8]) -> Result<(), EngineError> + '_ {
         |kind, image| {
             if kind == MarkKind::Committed {
-                self.outside()?.count += sample_count(image);
+                let mut outside = self.outside()?;
+                let foreign = std::mem::take(&mut outside.foreign);
+                outside.count += sample_count(image).saturating_sub(foreign);
             }
             Ok(())
         }
