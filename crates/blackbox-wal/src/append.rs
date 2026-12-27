@@ -43,11 +43,11 @@ impl Coverage {
     }
 }
 
-type Scan = (HashMap<SeriesId, i64>, Coverage);
+type Scan = (i64, HashMap<SeriesId, i64>, Coverage);
 
 // Rebuild ordering state and coverage from checked, complete records.
 fn scan_timestamps(bytes: &[u8]) -> Result<Scan, AppendError> {
-    WalHeader::decode(bytes).map_err(AppendError::Storage)?;
+    let header = WalHeader::decode(bytes).map_err(AppendError::Storage)?;
     let mut timestamps = HashMap::new();
     let mut coverage = Coverage::default();
     let mut offset = WAL_HEADER_LEN;
@@ -64,7 +64,7 @@ fn scan_timestamps(bytes: &[u8]) -> Result<Scan, AppendError> {
         }
         offset += consumed;
     }
-    Ok((timestamps, coverage))
+    Ok((header.created_ns, timestamps, coverage))
 }
 
 fn check_timestamp(
@@ -85,6 +85,7 @@ fn check_timestamp(
 /// An exclusive append session for an existing sample WAL.
 pub struct WalAppender<'a, B: ?Sized> {
     backend: &'a mut B,
+    created_ns: i64,
     timestamps: HashMap<SeriesId, i64>,
     coverage: Coverage,
     durable_end: usize,
@@ -101,9 +102,10 @@ impl<'a, B: crate::AppendIo + ?Sized> WalAppender<'a, B> {
         let bytes = backend
             .read_snapshot()
             .map_err(|error| AppendError::Io(error.kind()))?;
-        let (timestamps, coverage) = scan_timestamps(&bytes)?;
+        let (created_ns, timestamps, coverage) = scan_timestamps(&bytes)?;
         Ok(Self {
             backend,
+            created_ns,
             timestamps,
             coverage,
             durable_end: bytes.len(),
@@ -195,6 +197,11 @@ impl<'a, B: crate::AppendIo + ?Sized> WalAppender<'a, B> {
     /// Returns the number of sample records that no committed seal mark covers.
     pub fn unsealed_records(&self) -> usize {
         self.coverage.unsealed
+    }
+
+    /// Returns the creation time that the header held when the session opened.
+    pub fn created_ns(&self) -> i64 {
+        self.created_ns
     }
 
     /// Returns the end of the last complete written frame or the verified opening length.
