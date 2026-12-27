@@ -115,11 +115,16 @@ impl FrameQueue {
         None
     }
 
-    pub fn wait_for_len(&self, target: usize) {
+    /// Waits until the queue holds `target` frames or is closed.
+    ///
+    /// Returns `true` when the queue holds at least `target` frames, even if it
+    /// is closed, and `false` when it is closed with fewer.
+    pub fn wait_for_len(&self, target: usize) -> bool {
         let mut frames = self.frames.lock().expect("ingest queue");
-        while frames.len() < target {
+        while frames.len() < target && !*self.closed.lock().expect("ingest queue") {
             frames = self.changed.wait(frames).expect("ingest queue");
         }
+        frames.len() >= target
     }
 }
 
@@ -154,13 +159,24 @@ mod tests {
         let (done, result) = mpsc::channel();
         let waiter = Arc::clone(&queue);
         thread::spawn(move || {
-            waiter.wait_for_len(1);
-            done.send(()).expect("result");
+            done.send(waiter.wait_for_len(1)).expect("result");
         });
         thread::sleep(Duration::from_millis(100));
         queue.close();
 
         let ended = result.recv_timeout(Duration::from_secs(5));
-        assert!(ended.is_ok(), "wait did not end after close");
+        assert_eq!(ended, Ok(false), "wait on an empty closed queue");
+
+        let queue = FrameQueue::new(2);
+        let sample = IngestSample {
+            series: blackbox_wal::SeriesId(1),
+            sample: blackbox_wal::Sample {
+                t_ns: 0,
+                value: 0.0,
+            },
+        };
+        assert!(queue.push(sample));
+        queue.close();
+        assert!(queue.wait_for_len(1), "closed queue holds the target");
     }
 }
