@@ -355,15 +355,21 @@ fn sample_from_message(message: &Message) -> Result<Sample, McapInError> {
     })
 }
 
-fn ensure_ordered(planned: &[(u16, ChannelKey)], messages: &[Message]) -> Result<(), McapInError> {
+fn ensure_ordered<'a>(
+    planned: &'a [(u16, ChannelKey)],
+    messages: &[Message],
+    mut last: HashMap<&'a ChannelKey, i64>,
+) -> Result<(), McapInError> {
     let keys: HashMap<u16, &ChannelKey> = planned.iter().map(|(id, key)| (*id, key)).collect();
-    let mut last = HashMap::new();
     for message in messages {
         let key = *keys
             .get(&message.channel_id)
             .ok_or(McapInError::Malformed)?;
-        let previous = last.insert(key, message.log_time);
-        if previous.is_some_and(|previous| message.log_time < previous) {
+        let log_time = message.log_time;
+        let t_ns =
+            i64::try_from(log_time).map_err(|_| McapInError::TimestampOverflow { log_time })?;
+        let previous = last.insert(key, t_ns);
+        if previous.is_some_and(|previous| t_ns < previous) {
             return Err(McapInError::OutOfOrder {
                 channel_id: message.channel_id,
                 log_time: message.log_time,
@@ -412,7 +418,18 @@ where
     for message in &recording.messages {
         samples.push((message.channel_id, sample_from_message(message)?));
     }
-    ensure_ordered(&planned, &recording.messages)?;
+    let mut last = HashMap::new();
+    {
+        // Dropped before the first write: a live snapshot makes `append` copy.
+        let snapshot = engine.snapshot().map_err(|_| McapInError::Write)?;
+        for (_, key) in &planned {
+            let series = catalog.get(key);
+            if let Some(t_ns) = series.and_then(|series| snapshot.last_timestamp(series)) {
+                last.insert(key, t_ns);
+            }
+        }
+    }
+    ensure_ordered(&planned, &recording.messages, last)?;
     let mut ids = HashMap::new();
     for (channel_id, key) in planned {
         let id = catalog.register(key).map_err(|_| McapInError::Catalog)?;
@@ -482,6 +499,6 @@ pub(crate) fn inspect_mcap(bytes: &[u8]) -> Result<InspectedMcap, McapInError> {
         .iter()
         .map(|channel| (channel.channel_id, channel.key.clone()))
         .collect();
-    ensure_ordered(&planned, &recording.messages)?;
+    ensure_ordered(&planned, &recording.messages, HashMap::new())?;
     Ok((channels, samples))
 }
