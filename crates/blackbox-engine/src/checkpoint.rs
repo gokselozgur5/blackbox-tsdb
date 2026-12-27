@@ -425,6 +425,11 @@ mod tests {
         assert!(!in_order(&single, &[at(1, 100, 2.0)]));
         // Records of different series may come in any order.
         assert!(in_order(&two, &[at(2, 200, 1.0), at(1, 100, 1.0)]));
+        // The signs of zero differ in their bits, though they are equal as floats.
+        let zero = Samples::from([(1, vec![(100, 0.0_f64.to_bits())])]);
+        assert!(!in_order(&zero, &[at(1, 100, -0.0)]));
+        // The time and value match a sample of another series.
+        assert!(!in_order(&single, &[at(2, 100, 1.0)]));
     }
 
     #[test]
