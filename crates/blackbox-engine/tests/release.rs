@@ -1,5 +1,8 @@
 use blackbox_engine::{engine::Engine, head::Head};
-use blackbox_wal::SeriesId;
+use blackbox_wal::{LockedWal, Sample, SeriesId, WalAppender};
+use std::{fs, path::Path};
+
+mod common;
 
 const SERIES: SeriesId = SeriesId(7);
 
@@ -30,4 +33,47 @@ fn scan(engine: &Engine) -> Vec<(i64, u64)> {
         .iter()
         .map(|sample| (sample.t_ns, sample.value.to_bits()))
         .collect()
+}
+
+fn open(path: &Path) -> LockedWal {
+    let mut options = fs::OpenOptions::new();
+    let file = options.read(true).write(true).open(path);
+    LockedWal::lock(file.unwrap()).unwrap()
+}
+
+#[test]
+fn a_version_1_log_keeps_its_samples_through_seal_and_recovery() {
+    let root = std::env::temp_dir().join(format!("blackbox-release-{}", std::process::id()));
+    let segments = root.join("segments");
+    fs::create_dir_all(&segments).unwrap();
+    let log_path = root.join("samples.wal");
+    fs::write(&log_path, LOG).unwrap();
+    let segment_path = segments.join("g1.seg");
+    let image = common::image(&[(7, &[(42, -0.0), (43, 1.5)])]);
+    {
+        let engine = Engine::new(Head::new(2, 8).replayed(&LOG).unwrap());
+        let mut file = open(&log_path);
+        let mut wal = WalAppender::open(&mut file).unwrap();
+        engine
+            .seal_file_checkpointed(&mut wal, &segment_path, image)
+            .unwrap();
+        let (t_ns, value) = (44, 2.5);
+        let later = Sample { t_ns, value };
+        engine.append(&mut wal, SERIES, later).unwrap();
+    }
+
+    let sealed = vec![(segment_path.clone(), fs::read(&segment_path).unwrap())];
+    let mut file = open(&log_path);
+    let engine = Engine::recover(Head::new(2, 8), sealed, &mut file).unwrap();
+    // A replay of the sealed records would return five rows.
+    assert_eq!(
+        scan(&engine),
+        [
+            (42, 0x8000_0000_0000_0000),
+            (43, 0x3ff8_0000_0000_0000),
+            (44, 0x4004_0000_0000_0000),
+        ]
+    );
+    drop(file);
+    fs::remove_dir_all(&root).unwrap();
 }
