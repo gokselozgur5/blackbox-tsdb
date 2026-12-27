@@ -193,3 +193,20 @@ impl<B: crate::RepairIo + ?Sized> RepairPlan<'_, B> {
         Ok(reopened)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::TailCrc;
+    use crate::crc32c;
+
+    #[test]
+    fn combined_range_crc_matches_direct_crc() {
+        let buf: Vec<u8> = (0..64u8).map(|i| i.wrapping_mul(151) ^ 0x5a).collect();
+        let crc = TailCrc::new(&buf);
+        for a in 0..=buf.len() {
+            for b in a..=buf.len() {
+                assert_eq!(crc.range(a, b), crc32c(&buf[a..b]), "range {a}..{b}");
+            }
+        }
+    }
+}
