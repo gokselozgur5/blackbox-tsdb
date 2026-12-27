@@ -196,7 +196,7 @@ pub(crate) fn list_once(dir: &Path) -> Result<Vec<(PathBuf, Identity)>, RangeErr
 
 /// Returns true if every entry of `first` is in `second` with an equal identity.
 /// Both are sorted by path. Names that are only in `second` are allowed.
-fn holds_all(first: &[(PathBuf, Identity)], second: &[(PathBuf, Identity)]) -> bool {
+pub(crate) fn holds_all(first: &[(PathBuf, Identity)], second: &[(PathBuf, Identity)]) -> bool {
     let mut rest = second.iter();
     first
         .iter()
