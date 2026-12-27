@@ -879,3 +879,35 @@ fn a_seal_after_a_repair_dropped_the_only_unsealed_frame_is_refused() {
     let recovered = recover(&store, &["g1.seg", "a.seg"]).unwrap();
     assert_eq!(scan(&recovered), [100, 101]);
 }
+
+#[test]
+fn an_unmarked_seal_of_the_lost_samples_allows_checkpointed_seals_again() {
+    let store = Store::new("lost-then-unmarked");
+    let engine = Engine::new(Head::new(2, 8));
+    let mut file = store.wal();
+    let mut wal = WalAppender::open(&mut file).unwrap();
+    engine.append(&mut wal, ONE, sample(100)).unwrap();
+    let path = store.file("g1.seg");
+    engine
+        .seal_file_checkpointed(&mut wal, &path, image(&[100]))
+        .unwrap();
+    engine.append(&mut wal, ONE, sample(101)).unwrap();
+    drop(file);
+    let mut bytes = fs::read(store.file("log.wal")).unwrap();
+    *bytes.last_mut().unwrap() ^= 1;
+    fs::write(store.file("log.wal"), bytes).unwrap();
+    plan_repair(&mut store.wal()).unwrap().apply().unwrap();
+    let mut file = store.wal();
+    let mut wal = WalAppender::open(&mut file).unwrap();
+    engine.append(&mut wal, ONE, sample(102)).unwrap();
+    let path = store.file("a.seg");
+    engine.seal_file(&path, image(&[101, 102])).unwrap();
+    engine.append(&mut wal, ONE, sample(103)).unwrap();
+    let path = store.file("g2.seg");
+    engine
+        .seal_file_checkpointed(&mut wal, &path, image(&[103]))
+        .unwrap();
+    drop(file);
+    let recovered = recover(&store, &["g1.seg", "a.seg", "g2.seg"]).unwrap();
+    assert_eq!(scan(&recovered), [100, 101, 102, 103]);
+}
