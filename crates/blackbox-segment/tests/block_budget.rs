@@ -1,5 +1,5 @@
 use blackbox_segment::block_budget::split_by_budget;
-use blackbox_segment::blocks::{decode_block, encode_block, Sample, SeriesId};
+use blackbox_segment::blocks::{decode_block, encode_block, BlockError, Sample, SeriesId};
 
 const SERIES: SeriesId = SeriesId(1);
 
@@ -39,4 +39,29 @@ fn counts(input: &[Sample], budget: usize, limit: usize) -> Vec<u32> {
     }
     assert_eq!(bits(&joined), bits(input));
     counts
+}
+
+#[test]
+fn splits_on_the_byte_budget_before_the_sample_limit() {
+    let input = samples();
+    let budget = encode_block(SERIES, &input[..5]).unwrap().len();
+    assert!(encode_block(SERIES, &input[..6]).unwrap().len() > budget);
+    assert_eq!(counts(&input, budget, 8)[0], 5);
+}
+
+#[test]
+fn splits_on_the_sample_limit() {
+    assert_eq!(counts(&samples(), usize::MAX, 3), [3, 3, 2]);
+}
+
+#[test]
+fn keeps_each_oversized_sample_in_its_own_block() {
+    assert_eq!(counts(&samples(), 1, 8), [1; 8]);
+}
+
+#[test]
+fn handles_empty_input_and_a_zero_limit() {
+    assert_eq!(split_by_budget(SERIES, &[], 64, 0), Ok(Vec::new()));
+    let result = split_by_budget(SERIES, &samples(), 64, 0);
+    assert_eq!(result, Err(BlockError::EmptyBlock));
 }
