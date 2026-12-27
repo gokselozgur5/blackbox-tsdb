@@ -36,7 +36,7 @@ pub fn scan_recovery(bytes: &[u8]) -> Result<RecoveryScan, StorageError> {
                     }
                     _ => return Err(error),
                 };
-                if downstream_is_clear(tail, offset) {
+                if downstream_is_clear(tail) {
                     return Ok(RecoveryScan {
                         valid_prefix: offset as u64,
                         action,
@@ -57,12 +57,20 @@ fn frame_len(bytes: &[u8]) -> Option<usize> {
     Some(18 + usize::from(u16::from_le_bytes([low, high])))
 }
 
-fn downstream_is_clear(tail: &[u8], offset: usize) -> bool {
-    (1..tail.len()).all(|start| WalFrame::decode(&tail[start..], (offset + start) as u64).is_err())
+fn downstream_is_clear(tail: &[u8]) -> bool {
+    let crc = TailCrc::new(tail);
+    !(1..tail.len()).any(|start| {
+        let candidate = &tail[start..];
+        frame_len(candidate)
+            .filter(|&len| len <= candidate.len())
+            .is_some_and(|len| {
+                let stored = crc.range(start + 4, start + len).to_le_bytes();
+                candidate.starts_with(&stored)
+            })
+    })
 }
 
 /// Raw reflected CRC-32C registers of one tail, without initial value or inversion.
-#[allow(dead_code)]
 struct TailCrc {
     /// Register after each prefix of the tail.
     prefix: Vec<u32>,
@@ -70,7 +78,6 @@ struct TailCrc {
     shift: Vec<u32>,
 }
 
-#[allow(dead_code)]
 impl TailCrc {
     fn new(tail: &[u8]) -> Self {
         let (mut prefix, mut shift) = (vec![0], vec![1 << 31]);
@@ -87,17 +94,14 @@ impl TailCrc {
     }
 }
 
-#[allow(dead_code)]
 fn step(register: u32, byte: u8) -> u32 {
     (0..8).fold(register ^ u32::from(byte), |r, _| times_x(r))
 }
 
-#[allow(dead_code)]
 fn times_x(value: u32) -> u32 {
     (value >> 1) ^ (0x82f6_3b78 & 0u32.wrapping_sub(value & 1))
 }
 
-#[allow(dead_code)]
 /// Multiplies two reflected polynomials modulo the CRC-32C polynomial.
 fn multmodp(a: u32, mut b: u32) -> u32 {
     let mut product = 0;
