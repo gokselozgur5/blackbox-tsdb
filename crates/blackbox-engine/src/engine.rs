@@ -36,19 +36,29 @@ pub struct Engine {
 
 // `count` holds the records of the log in use that are not in the head and
 // `foreign` the samples of the head that are not records of that log; `log`
-// is its (created_ns, written_end). Changes need the writer lock.
+// is its (created_ns, written_end). `failed` is the start of the last surviving
+// frame of a failed append. Changes need the writer lock.
 #[derive(Default)]
 struct Outside {
     count: usize,
     foreign: usize,
     log: Option<(i64, usize)>,
+    failed: Option<usize>,
 }
 
 impl Outside {
     fn follow(&mut self, created_ns: i64, end: usize, held: usize) {
-        if matches!(self.log, Some((created, last)) if created != created_ns || end < last) {
-            self.count = 0;
-            self.foreign = held;
+        let failed = self.failed.take();
+        match self.log {
+            // A repair that dropped only that frame leaves the same log.
+            Some((created, last)) if created == created_ns && end < last && failed == Some(end) => {
+                self.count = self.count.saturating_sub(1);
+            }
+            Some((created, last)) if created != created_ns || end < last => {
+                self.count = 0;
+                self.foreign = held;
+            }
+            _ => {}
         }
         self.log = Some((created_ns, end));
     }
@@ -292,7 +302,10 @@ impl Engine {
         let survived = result.is_err() && wal.written_end() > written;
         let mut outside = self.outside()?;
         outside.follow(created, wal.written_end(), held);
-        outside.count += usize::from(survived);
+        if survived {
+            outside.count += 1;
+            outside.failed = Some(written);
+        }
         result.map_err(EngineError::Append)
     }
 
