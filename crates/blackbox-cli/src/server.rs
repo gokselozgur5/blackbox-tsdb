@@ -110,6 +110,8 @@ pub struct IngestServer {
     gate: IngestGate,
     sync: SyncGate,
     staging: StagingBudget,
+    /// Descriptor held back so that drop can still open its wake-up connection.
+    spare: Option<TcpListener>,
     worker: Option<JoinHandle<()>>,
     apply: Option<JoinHandle<()>>,
 }
@@ -283,6 +285,7 @@ impl IngestServer {
             Arc::clone(&progress),
             config.gate.clone(),
         );
+        let spare = listener.try_clone()?;
         let worker = spawn_worker(
             listener,
             Arc::clone(&stop),
@@ -299,6 +302,7 @@ impl IngestServer {
             gate: config.gate,
             sync,
             staging,
+            spare: Some(spare),
             worker: Some(worker),
             apply: Some(apply),
         })
@@ -650,8 +654,14 @@ impl Drop for IngestServer {
         for (_, client) in self.live.clients.lock().expect("ingest client").iter() {
             let _ = client.shutdown(Shutdown::Both);
         }
+        drop(self.spare.take());
         let _ = TcpStream::connect(self.addr);
         if let Some(worker) = self.worker.take() {
+            // Another thread may have taken the released descriptor first.
+            while !worker.is_finished() {
+                thread::sleep(Duration::from_millis(5));
+                let _ = TcpStream::connect(self.addr);
+            }
             let _ = worker.join();
         }
         if let Some(apply) = self.apply.take() {
