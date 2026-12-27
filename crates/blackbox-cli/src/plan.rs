@@ -17,6 +17,7 @@ type Kept = HashMap<PathBuf, (Identity, i64, u64)>;
 /// A segment that was merged under a new name is only in that listing.
 /// A round that starts over does not open an unchanged file again.
 /// If files were only removed, the round ends and reports the ones still there.
+/// A third listing shows whether the shorter one missed a merged segment.
 /// Removals that are faster than one listing still delay the preview.
 fn inventory(dir: &Path) -> io::Result<Vec<Entry>> {
     settle(|| list(dir))
@@ -32,8 +33,9 @@ fn settle(mut list: impl FnMut() -> io::Result<Vec<Listed>>) -> io::Result<Vec<E
         };
         let second = list()?;
         let Some(left) = added(&first, &second) else {
-            // Files were only removed, so the second listing missed nothing.
-            if holds_all(&second, &first) {
+            // Files were only removed. A segment that was merged while the second
+            // listing was taken can be missing in it, but is in the next one.
+            if holds_all(&second, &first) && holds_all(&list()?, &second) {
                 let place = |path: &PathBuf| second.binary_search_by(|(name, _)| name.cmp(path));
                 found.retain(|(path, ..)| place(path).is_ok());
                 return Ok(found);
