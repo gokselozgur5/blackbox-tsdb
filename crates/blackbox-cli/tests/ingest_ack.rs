@@ -5,7 +5,12 @@ use std::{
     io::{Read, Write},
     net::TcpStream,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    },
+    thread,
+    time::Duration,
 };
 
 fn fixture() -> PathBuf {
@@ -88,5 +93,29 @@ fn failed_sync_keeps_the_last_confirmed_sequence() {
     assert!(client.read(&mut ack).is_err());
     drop(client);
     drop(server);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn drop_returns_when_a_client_connects_after_a_sync_failure() {
+    let dir = fixture();
+    let server = start(&dir);
+    let mut first = TcpStream::connect(server.addr()).unwrap();
+    server.fail_next_sync();
+    first
+        .write_all(&encode_frame(SeriesId(1), sample(1)))
+        .unwrap();
+    server.wait_for_sync_failure();
+    thread::sleep(Duration::from_millis(300));
+    let second = TcpStream::connect(server.addr()).unwrap();
+    thread::sleep(Duration::from_millis(300));
+    let (done_tx, done_rx) = mpsc::channel();
+    thread::spawn(move || {
+        drop(server);
+        done_tx.send(()).unwrap();
+    });
+    assert!(done_rx.recv_timeout(Duration::from_secs(5)).is_ok());
+    drop(first);
+    drop(second);
     fs::remove_dir_all(dir).unwrap();
 }
