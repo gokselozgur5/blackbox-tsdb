@@ -70,6 +70,10 @@ fn merge_bounds(left: SampleBounds, right: SampleBounds) -> SampleBounds {
 ///
 /// The catalog is only read. Conflicting schema mappings for one identity
 /// are reported before any import write.
+///
+/// A recording in which one channel identity goes back in `log_time` is
+/// refused with [`McapInError::OutOfOrder`], as `import_mcap` refuses it.
+/// This is reported before a schema conflict.
 pub fn plan_mcap<R, C>(
     mut input: R,
     catalog: &SeriesCatalog<'_, C>,
