@@ -439,7 +439,7 @@ mod tests {
     }
 
     #[test]
-    fn a_name_is_gone_unless_a_link_holds_it() {
+    fn a_name_is_gone_unless_a_dangling_link_holds_it() {
         use io::ErrorKind::{NotFound, PermissionDenied};
         let dir = std::env::temp_dir().join(format!("blackbox-is-gone-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
@@ -453,6 +453,10 @@ mod tests {
             let link = dir.join("link.seg");
             std::os::unix::fs::symlink(&missing, &link).unwrap();
             assert!(!gone(&link, NotFound), "a dangling link");
+            let live = dir.join("live.seg");
+            std::os::unix::fs::symlink(&file, &live).unwrap();
+            assert!(gone(&live, NotFound), "a link that is back");
+            assert!(!gone(&live, PermissionDenied), "another error on a link");
         }
         assert!(!gone(&file, PermissionDenied), "another error");
         fs::remove_dir_all(&dir).unwrap();
