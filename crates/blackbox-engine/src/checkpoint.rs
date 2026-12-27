@@ -124,6 +124,13 @@ impl Log {
         // An absent or unreadable image holds no samples. The decoded samples
         // are dropped as soon as they are counted.
         let samples = held.get(&key).and_then(|&i| read_samples(&images[i]).ok());
+        // An ordered match of every sample means that nothing is missing.
+        if samples
+            .as_ref()
+            .is_some_and(|image| in_order(image, &covered))
+        {
+            return (end, covered);
+        }
         let mut missing = Missing::new(samples.as_ref());
         drop(samples);
         missing.cover(&covered);
