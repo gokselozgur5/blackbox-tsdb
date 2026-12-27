@@ -58,33 +58,7 @@ fn frame_len(bytes: &[u8]) -> Option<usize> {
 }
 
 fn downstream_is_clear(tail: &[u8], offset: usize) -> bool {
-    // For torn tails through 256 bytes, cover every downstream offset.
-    // Each candidate costs at most the bytes remaining there (255 + ... + 1).
-    const MAX_SHORT_TAIL_LEN: usize = 256;
-    const MIN_CRC_BUDGET: usize = MAX_SHORT_TAIL_LEN * (MAX_SHORT_TAIL_LEN - 1) / 2;
-
-    // Candidate frames can overlap. Bound total CRC work and refuse repair
-    // if the budget runs out before every candidate has been checked.
-    let mut budget = tail.len().saturating_mul(4).max(MIN_CRC_BUDGET);
-    for start in 1..tail.len() {
-        let candidate = &tail[start..];
-        // An all-zero header never verifies (the CRC-32C of its zeroed fields is
-        // not zero), so zero runs need no CRC work and cost no budget.
-        if candidate.starts_with(&[0; 18]) {
-            continue;
-        }
-        let Some(len) = frame_len(candidate).filter(|&len| len <= candidate.len()) else {
-            continue;
-        };
-        let Some(remaining) = budget.checked_sub(len) else {
-            return false;
-        };
-        budget = remaining;
-        if WalFrame::decode(candidate, (offset + start) as u64).is_ok() {
-            return false;
-        }
-    }
-    true
+    (1..tail.len()).all(|start| WalFrame::decode(&tail[start..], (offset + start) as u64).is_err())
 }
 
 /// A verified snapshot bound to the backend from which it was read.
