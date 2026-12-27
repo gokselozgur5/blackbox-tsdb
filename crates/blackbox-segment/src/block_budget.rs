@@ -2,19 +2,26 @@
 
 use crate::blocks::{encode_block, BlockError, Sample, SeriesId};
 
-/// Encode time-ordered `samples` into consecutive blocks of at most
-/// `sample_limit` samples.
+/// Encode `samples`, which must be time-ordered, into consecutive blocks.
 ///
-/// Empty input returns no blocks; a zero limit with nonempty input returns
-/// [`BlockError::EmptyBlock`].
+/// Each block holds the longest prefix of the remaining samples that has at
+/// most `sample_limit` samples and encodes to at most `byte_budget` bytes.
+/// A sample whose own block exceeds the budget is returned alone in that
+/// oversized block, so no sample is dropped. Empty input returns no blocks;
+/// a zero limit with nonempty input returns [`BlockError::EmptyBlock`].
+///
+/// The prefix length is found by doubling and then bisecting, so a block of
+/// `n` samples costs `O(log n)` calls to [`encode_block`] over `O(n log n)`
+/// samples in total.
 pub fn split_by_budget(
     series_id: SeriesId,
     mut samples: &[Sample],
+    byte_budget: usize,
     sample_limit: usize,
 ) -> Result<Vec<Vec<u8>>, BlockError> {
     let mut blocks = Vec::new();
     while !samples.is_empty() {
-        let (block, count) = next_block(series_id, samples, sample_limit)?;
+        let (block, count) = next_block(series_id, samples, byte_budget, sample_limit)?;
         blocks
             .try_reserve(1)
             .map_err(|_| BlockError::AllocationFailed)?;
@@ -25,11 +32,33 @@ pub fn split_by_budget(
 }
 
 /// Return the first block of nonempty `samples` and the number it holds.
+///
+/// Appending a sample never shortens a block, so the fit test is monotonic.
 fn next_block(
     series_id: SeriesId,
     samples: &[Sample],
+    byte_budget: usize,
     sample_limit: usize,
 ) -> Result<(Vec<u8>, usize), BlockError> {
-    let count = sample_limit.min(samples.len());
-    Ok((encode_block(series_id, &samples[..count])?, count))
+    let limit = sample_limit.min(samples.len());
+    // This slice is empty for a zero limit, which reports `EmptyBlock`.
+    let mut block = encode_block(series_id, &samples[..limit.min(1)])?;
+    let mut count = 1;
+    // The smallest count known not to fit, or one past the limit.
+    let mut end = limit + 1;
+    let mut doubling = true;
+    while end - count > 1 {
+        let probe = if doubling {
+            count.saturating_mul(2).min(end - 1)
+        } else {
+            count + (end - count) / 2
+        };
+        let candidate = encode_block(series_id, &samples[..probe])?;
+        if candidate.len() <= byte_budget {
+            (block, count) = (candidate, probe);
+        } else {
+            (end, doubling) = (probe, false);
+        }
+    }
+    Ok((block, count))
 }
