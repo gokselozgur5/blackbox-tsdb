@@ -268,10 +268,13 @@ mod tests {
             found.unwrap().into_iter().map(name).collect()
         };
         let removed = reported(&[&["a", "b"], &["b"]]);
+        // Starting over would report the third listing.
+        let ended = reported(&[&["a", "b"], &["b"], &[]]);
         // `a` was merged into `c`, which the second listing missed.
         let merged = reported(&[&["a", "b"], &["b"], &["b", "c"]]);
         fs::remove_dir_all(&dir).unwrap();
         assert_eq!(removed, ["b"]);
+        assert_eq!(ended, ["b"]);
         assert_eq!(merged, ["b", "c"]);
     }
 }
