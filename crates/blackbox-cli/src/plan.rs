@@ -1,4 +1,4 @@
-use std::{fs, io, io::Write, path::Path, path::PathBuf};
+use std::{collections::HashMap, fs, io, io::Write, path::Path, path::PathBuf};
 
 use blackbox_engine::retention::{plan_retention, RetentionPolicy, SealedSegment};
 use blackbox_segment::footer::SegmentHeader;
@@ -8,21 +8,26 @@ use crate::range::{holds_all, is_gone, list_once, read_segment, Identity, RangeE
 /// Path, latest timestamp and length of one segment.
 type Entry = (PathBuf, i64, u64);
 
+/// What was read from each file, by path. It is kept from round to round.
+type Kept = HashMap<PathBuf, (Identity, i64, u64)>;
+
 /// Reads each `.seg` file, read-only.
 ///
 /// A second listing shows whether the files that were read are still in place.
 /// A segment that was merged under a new name is only in that listing.
+/// A round that starts over does not open an unchanged file again.
 fn inventory(dir: &Path) -> io::Result<Vec<Entry>> {
+    let mut kept = Kept::new();
     loop {
         let first = list(dir)?;
-        let Some(mut found) = scan(&first)? else {
+        let Some(mut found) = scan(&first, &mut kept)? else {
             continue;
         };
         let second = list(dir)?;
         let Some(left) = added(&first, &second) else {
             continue;
         };
-        if let Some(more) = scan(left)? {
+        if let Some(more) = scan(left, &mut kept)? {
             found.extend(more);
             return Ok(found);
         }
@@ -59,10 +64,21 @@ fn list(dir: &Path) -> io::Result<Vec<Listed>> {
 }
 
 /// Reads the listed segments, or returns `None` if one of them changed.
-fn scan<'a>(listed: impl IntoIterator<Item = &'a Listed>) -> io::Result<Option<Vec<Entry>>> {
+///
+/// A file whose path and identity are in `kept` is not opened.
+fn scan<'a>(
+    listed: impl IntoIterator<Item = &'a Listed>,
+    kept: &mut Kept,
+) -> io::Result<Option<Vec<Entry>>> {
     let mut found = Vec::new();
     for (name, identity) in listed {
         let path = name.clone();
+        if let Some((known, max_t_ns, size)) = kept.get(&path) {
+            if known == identity {
+                found.push((path, *max_t_ns, *size));
+                continue;
+            }
+        }
         let invalid = |reason: String| {
             let message = format!("{}: {reason}", path.display());
             io::Error::new(io::ErrorKind::InvalidData, message)
@@ -82,15 +98,17 @@ fn scan<'a>(listed: impl IntoIterator<Item = &'a Listed>) -> io::Result<Option<V
             Ok(_) => read_segment(&path),
             Err(error) => Err(error),
         };
-        let image = match image {
-            Ok((image, opened)) if opened == *identity => image,
+        let (image, opened) = match image {
+            Ok((image, opened)) if opened == *identity => (image, opened),
             // Another file has the name now, so the listing is out of date.
             Ok(_) => return Ok(None),
             Err(error) if vanished(&error) => return Ok(None),
             Err(error) => return Err(named(&path, error)),
         };
         let header = SegmentHeader::parse(&image).map_err(|error| invalid(error.to_string()))?;
-        found.push((path, header.max_t_ns, image.len() as u64));
+        let size = image.len() as u64;
+        kept.insert(path.clone(), (opened, header.max_t_ns, size));
+        found.push((path, header.max_t_ns, size));
     }
     Ok(Some(found))
 }
