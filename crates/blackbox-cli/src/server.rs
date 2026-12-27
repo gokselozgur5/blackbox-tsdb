@@ -37,7 +37,7 @@ const EMPTY_QUEUE_BARRIER_WAIT: Duration = Duration::from_micros(2_000);
 
 struct LiveQueue {
     queues: Mutex<Vec<Arc<FrameQueue>>>,
-    clients: Mutex<Vec<TcpStream>>,
+    clients: Mutex<Vec<(Arc<FrameQueue>, TcpStream)>>,
     active: Mutex<usize>,
     ready: Condvar,
 }
@@ -576,16 +576,17 @@ fn spawn_worker(
                 break;
             };
             let _ = stream.set_nodelay(true);
+            let queue = Arc::new(FrameQueue::new(limit));
             if let Ok(client) = stream.try_clone() {
-                live.clients.lock().expect("ingest client").push(client);
+                let entry = (Arc::clone(&queue), client);
+                live.clients.lock().expect("ingest client").push(entry);
             }
             if stop.load(Ordering::SeqCst) {
-                for client in live.clients.lock().expect("ingest client").drain(..) {
+                for (_, client) in live.clients.lock().expect("ingest client").drain(..) {
                     let _ = client.shutdown(Shutdown::Both);
                 }
                 break;
             }
-            let queue = Arc::new(FrameQueue::new(limit));
             live.queues
                 .lock()
                 .expect("ingest queue")
@@ -625,7 +626,7 @@ impl Drop for IngestServer {
         for queue in self.live.queues.lock().expect("ingest queue").iter() {
             queue.close();
         }
-        for client in self.live.clients.lock().expect("ingest client").iter() {
+        for (_, client) in self.live.clients.lock().expect("ingest client").iter() {
             let _ = client.shutdown(Shutdown::Both);
         }
         let _ = TcpStream::connect(self.addr);
