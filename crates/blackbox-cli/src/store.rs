@@ -625,4 +625,28 @@ mod tests {
         drop(store);
         fs::remove_dir_all(&dir).unwrap();
     }
+
+    #[test]
+    fn a_session_reports_a_failed_write_after_the_error_of_its_body() {
+        let name = format!("blackbox-session-failed-write-{}", std::process::id());
+        let dir = std::env::temp_dir().join(name);
+        let _ = fs::remove_dir_all(&dir);
+        let read_only_store = || {
+            let mut store = IngestStore::open(&dir).unwrap();
+            let copy = dir.join("read-only.wal");
+            fs::copy(dir.join("ingest.wal"), &copy).unwrap();
+            let file = OpenOptions::new().read(true).open(&copy).unwrap();
+            store.wal_file.inner = Mutex::new(LockedWal::try_lock(file).unwrap());
+            store
+        };
+        let written =
+            read_only_store().with_apply_session(|session| session.append_chunks(&[at(1)], 1));
+        assert!(written.is_err());
+        let refused: io::Result<()> = read_only_store().with_apply_session(|session| {
+            session.append_chunks(&[at(1)], 1)?;
+            Err(io::ErrorKind::BrokenPipe.into())
+        });
+        assert_eq!(refused.unwrap_err().kind(), io::ErrorKind::BrokenPipe);
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }
