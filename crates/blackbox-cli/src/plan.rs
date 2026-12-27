@@ -189,4 +189,28 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
         assert_eq!(read, [Some(vec![]), Some(vec!["c".into()]), None, None]);
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_kept_segment_is_not_opened_again() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("plan-kept-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("a.seg");
+        // The preview reads only the header: magic, version, two times, count, CRC.
+        let mut image = b"BSEG\x01\x00\x00\x00".to_vec();
+        image.extend([1i64.to_le_bytes(), 1i64.to_le_bytes()].concat());
+        image.extend(0u32.to_le_bytes());
+        image.extend(blackbox_wal::crc32c(&image).to_le_bytes());
+        fs::write(&path, image).unwrap();
+        let listed = list(&dir).unwrap();
+        let mut kept = Kept::new();
+        let first = scan(&listed, &mut kept).unwrap();
+        // Opening the file again would now fail, unless the test runs as root.
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+        let second = scan(&listed, &mut kept).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+        assert!(first.is_some());
+        assert_eq!(second, first);
+    }
 }
