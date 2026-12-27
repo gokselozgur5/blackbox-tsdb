@@ -414,6 +414,20 @@ mod tests {
     }
 
     #[test]
+    fn in_order_matches_each_series_and_value_on_its_own() {
+        let at = |id, t_ns, value| (SeriesId(id), Sample { t_ns, value });
+        let one = vec![(100, 1.0_f64.to_bits())];
+        let two = Samples::from([(1, one.clone()), (2, vec![(200, 1.0_f64.to_bits())])]);
+        let single = Samples::from([(1, one)]);
+        // Series 2 has no record.
+        assert!(!in_order(&two, &[at(1, 100, 1.0)]));
+        // The time matches but the value does not.
+        assert!(!in_order(&single, &[at(1, 100, 2.0)]));
+        // Records of different series may come in any order.
+        assert!(in_order(&two, &[at(2, 200, 1.0), at(1, 100, 1.0)]));
+    }
+
+    #[test]
     fn unsealed_records_decides_seal_marks_as_recovery_does() {
         let image = image_of(1);
         let mut log = WalHeader {
