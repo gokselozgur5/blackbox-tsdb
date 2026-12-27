@@ -661,3 +661,44 @@ impl Drop for IngestServer {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_accept_is_tried_again_until_stop() {
+        let stop = AtomicBool::new(false);
+        let mut calls = 0;
+        let started = std::time::Instant::now();
+        let next = next_client(&stop, || {
+            calls += 1;
+            match calls {
+                1 | 2 => Err(io::Error::other("accept")),
+                _ => Ok(7),
+            }
+        });
+        assert_eq!((next, calls), (Some(7), 3));
+        assert!(started.elapsed() >= Duration::from_millis(10));
+
+        stop.store(true, Ordering::SeqCst);
+        let mut calls = 0;
+        let next = next_client(&stop, || {
+            calls += 1;
+            Ok(7)
+        });
+        assert_eq!((next, calls), (None, 0));
+
+        stop.store(false, Ordering::SeqCst);
+        let mut calls = 0;
+        let next: Option<u32> = next_client(&stop, || {
+            calls += 1;
+            assert!(calls < 5, "stop was not read again");
+            if calls == 2 {
+                stop.store(true, Ordering::SeqCst);
+            }
+            Err(io::Error::other("accept"))
+        });
+        assert_eq!((next, calls), (None, 2));
+    }
+}
