@@ -133,7 +133,7 @@ mod tests {
     use super::*;
     use std::sync::mpsc;
     use std::thread;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     #[test]
     fn close_sets_the_flag_only_under_the_frames_lock() {
@@ -178,5 +178,30 @@ mod tests {
         assert!(queue.push(sample));
         queue.close();
         assert!(queue.wait_for_len(1), "closed queue holds the target");
+    }
+
+    #[test]
+    fn close_keeps_the_frames_lock_until_the_flag_is_set() {
+        let queue = Arc::new(FrameQueue::new(1));
+        let closed = queue.closed.lock().expect("closed");
+        let closer = {
+            let queue = Arc::clone(&queue);
+            thread::spawn(move || queue.close())
+        };
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut held = false;
+        while !held && Instant::now() < deadline {
+            if queue.frames.try_lock().is_err() {
+                // A second failure tells a kept lock from a passing one.
+                thread::sleep(Duration::from_millis(50));
+                held = queue.frames.try_lock().is_err();
+            }
+            thread::sleep(Duration::from_millis(1));
+        }
+        drop(closed);
+        closer.join().expect("closer");
+
+        assert!(held, "close let go of the frames lock before the flag");
+        assert!(*queue.closed.lock().expect("closed"));
     }
 }
