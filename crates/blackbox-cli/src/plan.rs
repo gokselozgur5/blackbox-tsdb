@@ -191,6 +191,32 @@ mod tests {
         assert_eq!(read, [Some(vec![]), Some(vec!["c".into()]), None, None]);
     }
 
+    /// The header is all the preview reads: magic, version, two times, count, CRC.
+    fn header(t_ns: i64) -> Vec<u8> {
+        let mut image = b"BSEG\x01\x00\x00\x00".to_vec();
+        image.extend([t_ns.to_le_bytes(), t_ns.to_le_bytes()].concat());
+        image.extend(0u32.to_le_bytes());
+        image.extend(blackbox_wal::crc32c(&image).to_le_bytes());
+        image
+    }
+
+    #[test]
+    fn a_kept_segment_is_read_again_if_another_file_has_its_name() {
+        let dir = std::env::temp_dir().join(format!("plan-reused-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let (staged, path) = (dir.join("a.tmp"), dir.join("a.seg"));
+        let mut kept = Kept::new();
+        let latest = [1, 9].map(|t_ns| {
+            // The second file has the same name and length, but is another file.
+            fs::write(&staged, header(t_ns)).unwrap();
+            fs::rename(&staged, &path).unwrap();
+            let found = scan(&list(&dir).unwrap(), &mut kept).unwrap().unwrap();
+            found[0].1
+        });
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(latest, [1, 9]);
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_kept_segment_is_not_opened_again() {
@@ -198,12 +224,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("plan-kept-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("a.seg");
-        // The preview reads only the header: magic, version, two times, count, CRC.
-        let mut image = b"BSEG\x01\x00\x00\x00".to_vec();
-        image.extend([1i64.to_le_bytes(), 1i64.to_le_bytes()].concat());
-        image.extend(0u32.to_le_bytes());
-        image.extend(blackbox_wal::crc32c(&image).to_le_bytes());
-        fs::write(&path, image).unwrap();
+        fs::write(&path, header(1)).unwrap();
         let listed = list(&dir).unwrap();
         let mut kept = Kept::new();
         let first = scan(&listed, &mut kept).unwrap();
