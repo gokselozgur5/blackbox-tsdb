@@ -25,7 +25,7 @@ pub fn merge<I, E>(
 where
     I: Iterator<Item = Result<Sample, E>>,
 {
-    merge_opened(inputs.into_iter().map(Ok))
+    merge_opened(inputs.into_iter().map(Ok)).map(without_positions)
 }
 
 /// Merge only cursors for the selected series, opening them in input order.
@@ -46,12 +46,18 @@ where
         .into_iter()
         .filter(move |(series, _)| selection.contains(series))
         .map(|(series, open)| open().map(|cursor| (series, cursor)));
-    merge_opened(opened)
+    merge_opened(opened).map(without_positions)
+}
+
+fn without_positions<E>(
+    merged: impl Iterator<Item = Result<(usize, MergedSample), E>>,
+) -> impl Iterator<Item = Result<MergedSample, E>> {
+    merged.map(|item| item.map(|(_, sample)| sample))
 }
 
 fn merge_opened<I, E>(
     inputs: impl IntoIterator<Item = Result<(SeriesId, I), E>>,
-) -> Result<impl Iterator<Item = Result<MergedSample, E>>, E>
+) -> Result<impl Iterator<Item = Result<(usize, MergedSample), E>>, E>
 where
     I: Iterator<Item = Result<Sample, E>>,
 {
@@ -84,6 +90,6 @@ where
         let Reverse((t_ns, series, source, bits)) = heap.pop()?;
         refill = Some((series, source));
         let value = f64::from_bits(bits);
-        Some(Ok((series, Sample { t_ns, value })))
+        Some(Ok((source, (series, Sample { t_ns, value }))))
     }))
 }
