@@ -329,6 +329,7 @@ pub(crate) fn scan(wal: &[u8]) -> Result<Log, RestoreError> {
 mod tests {
     use super::*;
     use blackbox_segment::{blocks, directory::DirectoryEntry};
+    use blackbox_wal::encode_sample;
 
     /// A segment image of `count` samples of series 1.
     fn image_of(count: u32) -> Vec<u8> {
@@ -370,5 +371,43 @@ mod tests {
         };
         let counts = images.each_ref().map(count);
         assert_eq!(counts, [Some(1), Some(2), Some(0)]);
+    }
+
+    #[test]
+    fn unsealed_records_decides_seal_marks_as_recovery_does() {
+        let image = image_of(1);
+        let mut log = WalHeader {
+            flags: 0,
+            created_ns: 0,
+        }
+        .encode()
+        .to_vec();
+        let sample = Sample {
+            t_ns: 0,
+            value: 1.0,
+        };
+        log.extend(encode_sample(SeriesId(1), sample, log.len() as u64).unwrap());
+        let (mut begin, mut end) = (0, 0);
+        for name in [b"g1.seg", b"g2.seg"] {
+            let mark = SealMark::begin(image.len() as u64, crc32c(&image), name).unwrap();
+            begin = log.len() as u64;
+            log.extend(mark.encode(begin).unwrap());
+            end = log.len();
+            log.extend(mark.committed().encode(end as u64).unwrap());
+        }
+        let paths = [PathBuf::from("g1.seg"), PathBuf::from("g2.seg")];
+        let images = [image.clone(), image];
+        let replaced = CheckpointError::ReplacedSeal(paths[0].clone());
+        assert_eq!(
+            unsealed_records(&log, &paths, &images),
+            Err(RestoreError::Checkpoint(replaced))
+        );
+        let later = unsealed_records(&log, &paths[1..], &images[1..]);
+        assert_eq!(later, Ok(Vec::new()));
+        let open = CheckpointError::OpenSeal { offset: begin };
+        assert_eq!(
+            unsealed_records(&log[..end], &paths[1..], &images[1..]),
+            Err(RestoreError::Checkpoint(open))
+        );
     }
 }
