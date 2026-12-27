@@ -387,9 +387,10 @@ fn ensure_ordered<'a>(
 ///
 /// Messages of one channel identity must not go back in `log_time`, in file
 /// order; equal times are accepted. A violation is reported as
-/// [`McapInError::OutOfOrder`]. Samples already stored are not consulted, so a
-/// message older than a stored sample of its series can still fail with
-/// [`McapInError::Write`] after earlier writes.
+/// [`McapInError::OutOfOrder`]. The same applies to a message older than the
+/// last timestamp the engine holds for its series. A channel key that the
+/// catalog cannot store is refused with [`McapInError::Catalog`]. Both are
+/// reported before any catalog or sample write.
 pub fn import_mcap<R, C, B>(
     mut input: R,
     catalog: &mut SeriesCatalog<'_, C>,
@@ -430,6 +431,9 @@ where
         }
     }
     ensure_ordered(&planned, &recording.messages, last)?;
+    for (_, key) in &planned {
+        catalog.check(key).map_err(|_| McapInError::Catalog)?;
+    }
     let mut ids = HashMap::new();
     for (channel_id, key) in planned {
         let id = catalog.register(key).map_err(|_| McapInError::Catalog)?;
