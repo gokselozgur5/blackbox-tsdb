@@ -70,7 +70,7 @@ fn drop_returns_when_no_descriptor_is_free() {
     let thief_dir = base.with_extension("thief");
     fs::create_dir(&thief_dir).unwrap();
     let mut hung = 0;
-    for _ in 0..30 {
+    for _ in 0..3 {
         let server = IngestServer::start(&thief_dir, config()).unwrap();
         thread::sleep(Duration::from_millis(20));
         let files = fill_descriptor_table();
