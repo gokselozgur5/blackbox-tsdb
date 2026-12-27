@@ -229,7 +229,7 @@ impl Engine {
         Ok(count)
     }
 
-    /// Remove expired files whose last pinned snapshot has been released.
+    /// Remove expired files and compaction inputs whose last pinned snapshot has been released.
     pub fn retry_retired(&self) -> Result<(), ExpireError> {
         self.retry_retired_with(retire::unlink_file)
     }
