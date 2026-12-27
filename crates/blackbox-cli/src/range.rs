@@ -168,9 +168,13 @@ pub(crate) fn read_segment(path: &Path) -> io::Result<(Vec<u8>, Identity)> {
     Ok((image, identity))
 }
 
-/// Returns true if `path` failed because nothing, not even a link, has that name.
+/// Returns true if `path` was not found and no link has that name now.
+///
+/// A writer may put a name back before this looks, so any entry that is not a
+/// link also counts as one that was gone.
 pub(crate) fn is_gone(path: &Path, error: &io::Error) -> bool {
-    error.kind() == io::ErrorKind::NotFound && fs::symlink_metadata(path).is_err()
+    error.kind() == io::ErrorKind::NotFound
+        && !fs::symlink_metadata(path).is_ok_and(|now| now.is_symlink())
 }
 
 /// Lists the segments of `dir` once, sorted by path, each with its file identity.
