@@ -305,10 +305,7 @@ impl Engine {
     /// headroom for the image capacity and the remaining live buffers to fit
     /// together, including any buffers pinned by readers.
     pub fn seal(&self, storage: &mut impl SealStorage, image: Vec<u8>) -> Result<(), EngineError> {
-        let count = sample_count(&image);
-        self.publish_segment(storage, image, None, 0, |_, _| Ok(()))?;
-        self.outside()?.count += count;
-        Ok(())
+        self.publish_segment(storage, image, None, 0, self.count_unmarked())
     }
 
     /// Seal into a private directory and register the file for retention.
@@ -332,10 +329,7 @@ impl Engine {
     ) -> Result<(), EngineError> {
         let path = canonical_destination(path).map_err(inspect_destination)?;
         let storage = &mut FileSeal::new(path.clone());
-        let count = sample_count(&image);
-        self.publish_segment(storage, image, Some(path), level, |_, _| Ok(()))?;
-        self.outside()?.count += count;
-        Ok(())
+        self.publish_segment(storage, image, Some(path), level, self.count_unmarked())
     }
 
     /// [Self::seal_file] with seal marks in `wal`, so that reopening can tell
@@ -406,6 +400,16 @@ impl Engine {
             }
             Ok(())
         })
+    }
+
+    // Counts an unmarked seal while `publish_segment` holds the writer lock.
+    fn count_unmarked(&self) -> impl FnMut(MarkKind, &[u8]) -> Result<(), EngineError> + '_ {
+        |kind, image| {
+            if kind == MarkKind::Committed {
+                self.outside()?.count += sample_count(image);
+            }
+            Ok(())
+        }
     }
 
     // A leaf lock: take no other lock while it is held.
