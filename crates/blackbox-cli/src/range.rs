@@ -458,9 +458,38 @@ mod tests {
             std::os::unix::fs::symlink(&file, &live).unwrap();
             assert!(gone(&live, NotFound), "a link that is back");
             assert!(!gone(&live, PermissionDenied), "another error on a link");
+            let rel = dir.join("rel.seg");
+            std::os::unix::fs::symlink("file.seg", &rel).unwrap();
+            assert!(gone(&rel, NotFound), "a relative link that is back");
         }
         assert!(!gone(&file, PermissionDenied), "another error");
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_put_back_at_any_moment_counts_as_gone() {
+        let dir = std::env::temp_dir().join(format!("blackbox-link-back-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let (file, link, aside) = (dir.join("file"), dir.join("b.seg"), dir.join("b.x"));
+        fs::write(&file, b"").unwrap();
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        let mut refused = 0;
+        std::thread::scope(|scope| {
+            let writer = scope.spawn(|| {
+                for _ in 0..2_000 {
+                    fs::rename(&link, &aside).unwrap();
+                    fs::rename(&aside, &link).unwrap();
+                }
+            });
+            while !writer.is_finished() {
+                if let Err(error) = fs::metadata(&link) {
+                    refused += u32::from(!is_gone(&link, &error));
+                }
+            }
+        });
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(refused, 0, "the link always leads to a file");
     }
 
     #[test]
