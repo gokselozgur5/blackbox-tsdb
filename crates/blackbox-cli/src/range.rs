@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, Read, Write};
 #[cfg(unix)]
@@ -15,8 +14,8 @@ use blackbox_segment::footer::SegmentError;
 use blackbox_segment::prune::PruneError;
 use blackbox_segment::views::IndexedSegmentView;
 use blackbox_wal::{
-    decode_record, MarkKind, Sample, SealMark, SeriesId, StorageError, WalFrame, WalHeader,
-    WalRecord, WAL_HEADER_LEN,
+    decode_record, MarkKind, Sample, SealMark, SeriesId, StorageError, WalFrame, WalRecord,
+    WAL_HEADER_LEN,
 };
 
 /// The path, the image and the file identity of one segment.
@@ -114,7 +113,9 @@ pub(crate) fn write_row(
     out.write_all(&bytes).map_err(RangeError::Output)
 }
 
-/// Refuses what the engine refuses, lending it the images for that check.
+/// Returns the samples of the log that no committed seal covers.
+///
+/// The images are lent to the engine and are back in `segments` on return.
 fn load_head(
     bytes: &[u8],
     segments: &mut [Segment],
@@ -124,56 +125,11 @@ fn load_head(
         .iter_mut()
         .map(|(_, image, _)| std::mem::take(image))
         .collect();
-    let checked = unsealed_records(bytes, &paths, &images);
+    let samples = unsealed_records(bytes, &paths, &images);
     for ((_, image, _), taken) in segments.iter_mut().zip(images) {
         *image = taken;
     }
-    checked.map_err(|error| head_error(bytes, error))?;
-    WalHeader::decode(bytes).map_err(RangeError::InvalidWal)?;
-    let mut samples = Vec::new();
-    // The last unresolved begin mark, the samples before it and its offset.
-    let mut open: Option<(SealMark, usize, u64)> = None;
-    // Begin marks that a later begin mark follows, and those of committed seals.
-    let mut followed = Vec::new();
-    let mut committed = Vec::new();
-    let mut offset = WAL_HEADER_LEN;
-    while offset < bytes.len() {
-        let at = offset as u64;
-        let (record, consumed) =
-            decode_record(&bytes[offset..], at).map_err(RangeError::InvalidWal)?;
-        match record {
-            WalRecord::Sample(series, sample) => samples.push((series, sample)),
-            WalRecord::Mark(mark) if mark.kind() == MarkKind::Begin => {
-                let next = (mark, samples.len(), at);
-                followed.extend(open.replace(next).map(|(earlier, ..)| earlier));
-            }
-            WalRecord::Mark(mark) => {
-                let (begin, cut, _) = open
-                    .take()
-                    .filter(|(begin, ..)| mark == begin.committed() || mark == begin.aborted())
-                    .ok_or(RangeError::UnmatchedMark { offset: at })?;
-                if mark.kind() == MarkKind::Committed {
-                    samples.drain(..cut);
-                    committed.push(begin);
-                }
-            }
-        }
-        offset += consumed;
-    }
-    if let Some((mark, _, offset)) = open {
-        let name = mark.name().to_owned();
-        return Err(RangeError::OpenSeal { name, offset });
-    }
-    for mark in followed.iter().filter(|mark| !committed.contains(mark)) {
-        let holds = |(path, image, _): &Segment| {
-            path.file_name() == Some(OsStr::new(mark.name())) && mark.names_image(image)
-        };
-        if segments.iter().any(holds) {
-            let name = mark.name().to_owned();
-            return Err(RangeError::ReplacedSeal { name });
-        }
-    }
-    Ok(samples)
+    samples.map_err(|error| head_error(bytes, error))
 }
 
 fn head_error(bytes: &[u8], error: RestoreError) -> RangeError {
@@ -525,6 +481,7 @@ pub fn stream_range(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use blackbox_wal::WalHeader;
 
     fn listing(entries: &[(&str, u64)]) -> Vec<(PathBuf, Identity)> {
         let entry = |&(name, len): &(&str, u64)| {
