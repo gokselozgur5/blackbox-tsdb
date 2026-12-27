@@ -809,7 +809,7 @@ fn a_restored_engine_sees_a_rotation_before_its_first_append() {
 
 #[test]
 fn a_restored_engine_seals_its_own_samples() {
-    for (reopen, rotated) in [(false, true), (true, true), (false, false)] {
+    for (reopen, rotated) in [(false, true), (true, true), (false, false), (true, false)] {
         let store = Store::new(&format!("own-{reopen}-{rotated}"));
         let engine = restored(&store, reopen, rotated);
         let mut file = store.wal();
