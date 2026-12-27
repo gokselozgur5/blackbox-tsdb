@@ -18,6 +18,7 @@ pub enum McapInError {
     InvalidPayload,
     TimestampOverflow { log_time: u64 },
     DuplicateMetadata,
+    OutOfOrder { channel_id: u16, log_time: u64 },
     Catalog,
     Write,
 }
@@ -352,6 +353,24 @@ fn sample_from_message(message: &Message) -> Result<Sample, McapInError> {
     })
 }
 
+fn ensure_ordered(planned: &[(u16, ChannelKey)], messages: &[Message]) -> Result<(), McapInError> {
+    let keys: HashMap<u16, &ChannelKey> = planned.iter().map(|(id, key)| (*id, key)).collect();
+    let mut last = HashMap::new();
+    for message in messages {
+        let key = *keys
+            .get(&message.channel_id)
+            .ok_or(McapInError::Malformed)?;
+        let previous = last.insert(key, message.log_time);
+        if previous.is_some_and(|previous| message.log_time < previous) {
+            return Err(McapInError::OutOfOrder {
+                channel_id: message.channel_id,
+                log_time: message.log_time,
+            });
+        }
+    }
+    Ok(())
+}
+
 /// Import an MCAP recording through catalog registration and engine writes.
 ///
 /// The recording is fully validated before any catalog or sample write.
@@ -384,6 +403,7 @@ where
     for message in &recording.messages {
         samples.push((message.channel_id, sample_from_message(message)?));
     }
+    ensure_ordered(&planned, &recording.messages)?;
     let mut ids = HashMap::new();
     for (channel_id, key) in planned {
         let id = catalog.register(key).map_err(|_| McapInError::Catalog)?;
