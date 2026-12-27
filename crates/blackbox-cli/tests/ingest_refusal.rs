@@ -38,3 +38,22 @@ fn start(dir: &Path) -> IngestServer {
     .unwrap()
 }
 
+fn connect(server: &IngestServer) -> TcpStream {
+    let client = TcpStream::connect(server.addr()).unwrap();
+    client
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    client
+}
+
+fn send(client: &mut TcpStream, series: u32, t_ns: i64) {
+    client
+        .write_all(&encode_frame(SeriesId(series), sample(t_ns)))
+        .unwrap();
+}
+
+fn ack(client: &mut TcpStream) -> u64 {
+    let mut ack = [0; 8];
+    client.read_exact(&mut ack).unwrap();
+    u64::from_le_bytes(ack)
+}
