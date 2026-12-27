@@ -325,6 +325,13 @@ impl Engine {
     /// which of its records the segment covers.
     ///
     /// `wal` must be the log that holds the unsealed samples of this engine.
+    /// A log with more unsealed records than the image and this engine account
+    /// for is refused with `UnsealedRecords` before anything is written.
+    /// The surviving frame of a failed append through this engine is covered by
+    /// the seal and not read back: that append was never acknowledged. The check
+    /// compares counts, so it can miss records of another writer when the head
+    /// holds more than the log still counts, as after a committed mark that
+    /// reached the log although its sync failed.
     /// Retry a failed publication as for [Self::seal_file], through a new
     /// appender if writing a mark failed. The name of `path` must be 1 to 218
     /// bytes of UTF-8.
@@ -362,6 +369,11 @@ impl Engine {
                         .map_err(SealError::Inspect);
                     if found.map_err(EngineError::Seal)? == Destination::Different {
                         return Err(EngineError::Seal(SealError::Collision));
+                    }
+                    let logged = wal.unsealed_records();
+                    let sealed = sample_count(image);
+                    if logged > sealed + self.outside_head.load(Ordering::Relaxed) {
+                        return Err(EngineError::UnsealedRecords { logged, sealed });
                     }
                     mark.clone()
                 }
@@ -474,6 +486,11 @@ pub enum EngineError {
     HeadMismatch,
     /// A seal mark could not be made durable.
     Checkpoint(AppendError),
+    /// The log holds unsealed records that the image does not cover.
+    UnsealedRecords {
+        logged: usize,
+        sealed: usize,
+    },
 }
 
 impl std::fmt::Display for EngineError {
@@ -485,6 +502,10 @@ impl std::fmt::Display for EngineError {
             Self::Poisoned => f.write_str("engine lock poisoned"),
             Self::Append(error) => write!(f, "head append failed: {error:?}"),
             Self::Checkpoint(error) => write!(f, "seal mark write failed: {error:?}"),
+            Self::UnsealedRecords { logged, sealed } => write!(
+                f,
+                "log holds {logged} unsealed records but the image holds {sealed}"
+            ),
         }
     }
 }

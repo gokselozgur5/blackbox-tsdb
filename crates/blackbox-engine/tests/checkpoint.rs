@@ -462,7 +462,16 @@ fn a_seal_missing_a_record_of_another_engine_is_refused() {
     let log = fs::read(store.file("log.wal")).unwrap();
     let path = store.file("g1.seg");
     let result = second.seal_file_checkpointed(&mut wal, &path, image(&[101]));
-    assert!(result.is_err(), "{result:?}");
+    assert!(
+        matches!(
+            result,
+            Err(EngineError::UnsealedRecords {
+                logged: 2,
+                sealed: 1
+            })
+        ),
+        "{result:?}"
+    );
     assert_eq!(fs::read(store.file("log.wal")).unwrap(), log);
     assert!(!path.exists());
 }
