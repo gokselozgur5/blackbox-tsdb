@@ -287,6 +287,30 @@ fn has_mark_after(log: &[u8], mut offset: usize) -> bool {
     false
 }
 
+#[allow(dead_code)]
+/// Returns where to cut `log[..end]` so that no seal is open in it, or `None`
+/// if that cut would drop a sample or leave an older seal open.
+fn consistent_cut(log: &[u8], end: usize) -> Option<usize> {
+    let (mut offset, mut open) = (WAL_HEADER_LEN, None);
+    while offset < end {
+        let (record, consumed) = decode_record(&log[offset..end], offset as u64).ok()?;
+        match record {
+            // The flags tell of an older open seal and of a sample after the mark.
+            WalRecord::Mark(mark) if mark.kind() == MarkKind::Begin => {
+                open = Some((offset, open.is_some(), false));
+            }
+            WalRecord::Mark(_) => open = None,
+            WalRecord::Sample(..) => open = open.map(|(at, older, _)| (at, older, true)),
+        }
+        offset += consumed;
+    }
+    match open {
+        Some((at, false, false)) => Some(at),
+        Some(_) => None,
+        None => Some(end),
+    }
+}
+
 /// Reads the segments and a log that describes exactly them.
 ///
 /// A begin mark is durable before its segment is published, so the first copy of
