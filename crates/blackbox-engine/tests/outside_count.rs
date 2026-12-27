@@ -1,6 +1,10 @@
 //! The records that an engine still counts for the log in use.
 
-use blackbox_engine::{engine::Engine, head::Head, seal::FileSeal};
+use blackbox_engine::{
+    engine::{Engine, EngineError},
+    head::Head,
+    seal::FileSeal,
+};
 use blackbox_wal::{LockedWal, Sample, SeriesId, WalAppender, WalHeader};
 use std::{fs, path::PathBuf};
 
@@ -59,6 +63,26 @@ impl Drop for Store {
     }
 }
 
+/// Seals `times` with marks and expects the log to be refused untouched.
+fn assert_refused(
+    store: &Store,
+    engine: &Engine,
+    wal: &mut WalAppender<'_, LockedWal>,
+    times: &[i64],
+    logged: usize,
+) {
+    let before = fs::read(store.file("log.wal")).unwrap();
+    let path = store.file("b.seg");
+    let result = engine.seal_file_checkpointed(wal, &path, image(times));
+    let sealed = times.len();
+    assert!(
+        matches!(result, Err(EngineError::UnsealedRecords { logged: l, sealed: s }) if (l, s) == (logged, sealed)),
+        "{result:?}"
+    );
+    assert_eq!(fs::read(store.file("log.wal")).unwrap(), before);
+    assert!(!path.exists());
+}
+
 #[test]
 fn an_unmarked_seal_through_a_caller_storage_stays_counted() {
     let store = Store::new("storage");
@@ -73,4 +97,23 @@ fn an_unmarked_seal_through_a_caller_storage_stays_counted() {
     engine
         .seal_file_checkpointed(&mut wal, &path, image(&[101]))
         .unwrap();
+}
+
+#[test]
+fn a_shorter_log_forgets_records_sealed_without_marks() {
+    let store = Store::new("shorter");
+    let a = Engine::new(Head::new(2, 8));
+    let mut file = store.wal();
+    let mut wal = WalAppender::open(&mut file).unwrap();
+    append(&a, &mut wal, &[100, 101]);
+    a.seal_file(&store.file("a.seg"), image(&[100, 101]))
+        .unwrap();
+    drop(wal);
+    drop(file);
+    store.rotate(0);
+    let mut file = store.wal();
+    let mut wal = WalAppender::open(&mut file).unwrap();
+    append(&Engine::new(Head::new(2, 8)), &mut wal, &[102]);
+    append(&a, &mut wal, &[103]);
+    assert_refused(&store, &a, &mut wal, &[103], 2);
 }
