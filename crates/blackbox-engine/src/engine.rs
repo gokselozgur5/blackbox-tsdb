@@ -102,10 +102,18 @@ impl Engine {
         checkpoint::scan(wal)?
             .refuse_replaced(&sealed)
             .map_err(RestoreError::Checkpoint)?;
-        Ok(Self::with_images(
-            head,
-            sealed.into_iter().map(|image| (None, image)),
-        ))
+        let created_ns = WalHeader::decode(wal)
+            .map_err(RestoreError::Wal)?
+            .created_ns;
+        let outside = Outside {
+            log: Some((created_ns, wal.len())),
+            ..Outside::default()
+        };
+        let sealed = sealed.into_iter().map(|image| (None, image));
+        Ok(Self {
+            outside: Mutex::new(outside),
+            ..Self::with_images(head, sealed)
+        })
     }
 
     fn with_images(head: Head, sealed: impl Iterator<Item = (Option<PathBuf>, Vec<u8>)>) -> Self {
@@ -155,7 +163,9 @@ impl Engine {
             .read_snapshot()
             .map_err(|error| HeadError::Wal(AppendError::Io(error.kind())))
             .map_err(RestoreError::Head)?;
-        WalHeader::decode(&bytes).map_err(RestoreError::Wal)?;
+        let created_ns = WalHeader::decode(&bytes)
+            .map_err(RestoreError::Wal)?
+            .created_ns;
         let (paths, images): (Vec<_>, Vec<_>) = sealed.into_iter().unzip();
         let mut log = checkpoint::scan(&bytes)?;
         let decided = log
@@ -174,6 +184,10 @@ impl Engine {
         let registered = paths.iter().cloned().map(Some).zip(images);
         Ok(Self {
             reserved: paths.clone(),
+            outside: Mutex::new(Outside {
+                log: Some((created_ns, bytes.len())),
+                ..Outside::default()
+            }),
             ..Self::with_images(head, registered)
         })
     }
