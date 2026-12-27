@@ -111,6 +111,16 @@ fn summarize(rows: &[Sample]) -> Vec<WindowAggregate> {
     aggregate(&times, &values, 10).expect("aggregate")
 }
 
+/// Minimum, median and maximum of the batch values.
+fn spread(batches: Vec<u128>) -> (u128, u128, u128) {
+    (batches[0], batches[batches.len() / 2], batches[batches.len() - 1])
+}
+
+#[test]
+fn spread_reports_the_sorted_minimum_median_and_maximum() {
+    assert_eq!(spread(vec![5, 1, 9, 3, 7]), (1, 5, 9));
+}
+
 /// Mean nanoseconds of one call of `phase`, after as many warm-up calls.
 fn mean_ns<T>(mut phase: impl FnMut() -> T) -> u128 {
     for _ in 0..ITERATIONS {
