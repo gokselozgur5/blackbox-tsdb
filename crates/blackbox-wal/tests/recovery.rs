@@ -118,11 +118,28 @@ fn refuses_checksum_damage_with_unexplained_trailing_bytes() {
     ));
 }
 
-#[test]
-fn refuses_repair_when_overlapping_candidates_exhaust_the_search_budget() {
+/// A torn final frame whose payload parses as many overlapping frames.
+fn torn_overlapping_candidates() -> Vec<u8> {
     let mut bytes = HEADER.to_vec();
     bytes.extend_from_slice(&[1; 1024]);
     bytes[20..22].copy_from_slice(&u16::MAX.to_le_bytes());
+    bytes
+}
+
+#[test]
+fn truncates_a_torn_tail_of_overlapping_candidates() {
+    assert_eq!(
+        scan_recovery(&torn_overlapping_candidates()),
+        Ok(RecoveryScan {
+            valid_prefix: 16,
+            action: RecoveryAction::TruncateIncompleteFrame,
+        })
+    );
+}
+
+#[test]
+fn refuses_overlapping_candidates_before_a_verified_frame() {
+    let bytes = [torn_overlapping_candidates().as_slice(), &B].concat();
     assert_eq!(
         scan_recovery(&bytes),
         Err(StorageError::BoundsViolation {
