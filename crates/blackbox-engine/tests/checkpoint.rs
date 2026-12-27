@@ -636,3 +636,38 @@ fn samples_of_a_rotated_log_do_not_hide_another_engine() {
     drop(file);
     refused_seal(&store, &engine, &[100, 101], 2);
 }
+
+#[test]
+fn an_unmarked_seal_over_two_logs_does_not_hide_another_engine() {
+    let store = Store::new("unmarked-foreign");
+    let engine = spanning_two_logs(&store);
+    engine
+        .seal_file(&store.file("a.seg"), image(&[100, 101]))
+        .unwrap();
+    let mut file = store.wal();
+    let mut wal = WalAppender::open(&mut file).unwrap();
+    let other = Engine::new(Head::new(2, 8));
+    other.append(&mut wal, ONE, sample(102)).unwrap();
+    engine.append(&mut wal, ONE, sample(103)).unwrap();
+    drop(file);
+    refused_seal(&store, &engine, &[103], 3);
+}
+
+#[test]
+fn a_head_that_spans_two_logs_is_sealed() {
+    for unmarked in [false, true] {
+        let store = Store::new(&format!("spanning-{unmarked}"));
+        let engine = spanning_two_logs(&store);
+        let mut file = store.wal();
+        let mut wal = WalAppender::open(&mut file).unwrap();
+        let (mut times, path) = (vec![100, 101], store.file("g1.seg"));
+        if unmarked {
+            engine.seal_file(&path, image(&times)).unwrap();
+            engine.append(&mut wal, ONE, sample(102)).unwrap();
+            times = vec![102];
+        }
+        engine
+            .seal_file_checkpointed(&mut wal, &store.file("g2.seg"), image(&times))
+            .unwrap();
+    }
+}
