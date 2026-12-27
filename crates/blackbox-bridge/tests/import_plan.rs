@@ -1,4 +1,5 @@
 use blackbox_bridge::import_plan::{plan_mcap, ImportPlanError};
+use blackbox_bridge::mcapin::McapInError;
 use blackbox_wal::{AppendIo, ChannelKey, RepairIo, SeriesCatalog, SeriesId, WalHeader};
 use std::io;
 
@@ -152,4 +153,29 @@ fn conflicting_schema_mappings_leave_catalog_and_wal_unchanged() {
     assert_eq!(err, ImportPlanError::SchemaConflict { key: axis_x });
     assert_eq!(catalog_io.0, catalog_before);
     assert_eq!(wal_io.0, wal_before);
+}
+
+#[test]
+fn a_recording_that_goes_back_in_time_is_refused_by_the_preview() {
+    let (mut catalog_io, _) = open();
+    let catalog = SeriesCatalog::open(&mut catalog_io).unwrap();
+    let plan = |channels: &[(u16, &str)], second: u16, late: u64| {
+        let mut data = schema(1, "f64");
+        for &(id, topic) in channels {
+            data.extend(channel(id, 1, topic, "axis", "x"));
+        }
+        data.extend(message(1, 200, 1.0));
+        data.extend(message(second, late, 2.0));
+        plan_mcap(finish(data).as_slice(), &catalog)
+    };
+    let refused = |channel_id| {
+        Err(ImportPlanError::Recording(McapInError::OutOfOrder {
+            channel_id,
+            log_time: 100,
+        }))
+    };
+    assert_eq!(plan(&[(1, "/imu")], 1, 100), refused(1));
+    assert_eq!(plan(&[(1, "/imu"), (2, "/imu")], 2, 100), refused(2));
+    let apart = plan(&[(1, "/gps"), (2, "/imu")], 2, 150).unwrap();
+    assert_eq!(apart.channels.len(), 2);
 }
