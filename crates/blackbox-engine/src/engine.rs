@@ -343,7 +343,8 @@ impl Engine {
     /// A log with more unsealed records than the image and this engine account
     /// for is refused with `UnsealedRecords` before anything is written.
     /// The surviving frame of a failed append through this engine is covered by
-    /// the seal and not read back: that append was never acknowledged. The check
+    /// the seal and not read back: that append was never acknowledged. Samples
+    /// appended before a log rotation do not count for the new log. The check
     /// compares counts, so it can miss records of another writer when the head
     /// holds more than the log still counts, as after a committed mark that
     /// reached the log although its sync failed.
