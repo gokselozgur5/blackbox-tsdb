@@ -5,7 +5,10 @@ use std::{
     fs::{self, File},
     net::TcpStream,
     path::Path,
-    sync::mpsc,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc,
+    },
     thread,
     time::Duration,
 };
@@ -64,6 +67,37 @@ fn drop_returns_when_no_descriptor_is_free() {
     assert!(client.is_ok(), "the released descriptor was not usable");
     assert!(returned, "drop hung with a full table after a client");
 
+    let thief_dir = base.with_extension("thief");
+    fs::create_dir(&thief_dir).unwrap();
+    let mut hung = 0;
+    for _ in 0..30 {
+        let server = IngestServer::start(&thief_dir, config()).unwrap();
+        thread::sleep(Duration::from_millis(20));
+        let files = fill_descriptor_table();
+        // Takes the first released descriptor and gives it back 50 ms later.
+        let stop = Arc::new(AtomicBool::new(false));
+        let thief_stop = Arc::clone(&stop);
+        let thief = thread::spawn(move || {
+            while !thief_stop.load(Ordering::SeqCst) {
+                if let Ok(taken) = File::open("/dev/null") {
+                    thread::sleep(Duration::from_millis(50));
+                    drop(taken);
+                    return;
+                }
+            }
+        });
+        thread::sleep(Duration::from_millis(5));
+        let returned = drop_in_thread(server);
+        stop.store(true, Ordering::SeqCst);
+        let _ = thief.join();
+        drop(files);
+        if !returned {
+            hung += 1;
+            break;
+        }
+    }
+    assert_eq!(hung, 0, "drop hung while another thread took descriptors");
+
     let retry_dir = base.with_extension("retry");
     fs::create_dir(&retry_dir).unwrap();
     let mut files = fill_descriptor_table();
@@ -84,5 +118,6 @@ fn drop_returns_when_no_descriptor_is_free() {
 
     let _ = fs::remove_dir_all(idle_dir);
     let _ = fs::remove_dir_all(client_dir);
+    let _ = fs::remove_dir_all(thief_dir);
     let _ = fs::remove_dir_all(retry_dir);
 }
