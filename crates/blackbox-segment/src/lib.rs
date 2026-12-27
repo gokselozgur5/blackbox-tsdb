@@ -1,6 +1,7 @@
 //! In-memory serialization for immutable segment blocks.
 #![forbid(unsafe_code)]
 
+pub mod block_budget;
 pub mod blocks;
 mod cursor;
 pub mod directory;
