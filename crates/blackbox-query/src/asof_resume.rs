@@ -26,14 +26,17 @@ impl AsofResume {
     /// Pages may end at different timestamps. Unread reference samples stay
     /// pending. Earlier reference samples are not scanned again. The last
     /// admissible reference is kept and emitted only while it is eligible.
+    /// A page without measured samples only adds its reference samples to the
+    /// pending list.
     pub fn push(&mut self, left: &[Sample], right: &[Sample]) -> Vec<AsofRow> {
         self.pending.extend_from_slice(right);
+        let carried = usize::from(self.last.is_some());
         let mut window = Vec::with_capacity(self.pending.len() + 1);
         window.extend(self.last);
         window.append(&mut self.pending);
         let rows = backward(left, &window, self.max_age_ns);
         let limit = left.last().map(|sample| sample.t_ns);
-        let mut index = 0;
+        let mut index = carried;
         while index < window.len() && limit.is_some_and(|t_ns| window[index].t_ns <= t_ns) {
             self.last = Some(window[index]);
             index += 1;
