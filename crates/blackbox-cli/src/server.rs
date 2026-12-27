@@ -269,6 +269,7 @@ impl IngestServer {
             sync_failed: AtomicBool::new(false),
         });
         let listener = TcpListener::bind("127.0.0.1:0")?;
+        let spare = listener.try_clone()?;
         let addr = listener.local_addr()?;
         let stop = Arc::new(AtomicBool::new(false));
         let live = Arc::new(LiveQueue {
@@ -285,7 +286,6 @@ impl IngestServer {
             Arc::clone(&progress),
             config.gate.clone(),
         );
-        let spare = listener.try_clone()?;
         let worker = spawn_worker(
             listener,
             Arc::clone(&stop),
