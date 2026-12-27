@@ -77,6 +77,21 @@ impl Snapshot {
         self.head.last_timestamp(series)
     }
 
+    /// Returns [`Head::free_series`] of this snapshot's head.
+    pub fn free_series(&self) -> usize {
+        self.head.free_series()
+    }
+
+    /// Returns [`Head::samples_per_series`] of this snapshot's head.
+    pub fn samples_per_series(&self) -> usize {
+        self.head.samples_per_series()
+    }
+
+    /// Returns [`Head::held`] of this snapshot's head.
+    pub fn held(&self, series: SeriesId) -> Option<usize> {
+        self.head.held(series)
+    }
+
     pub(crate) fn overlaps_live_data(
         &self,
         range: crate::tombstone::TimeRange,
