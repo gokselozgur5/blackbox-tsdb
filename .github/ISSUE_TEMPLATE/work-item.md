@@ -1,7 +1,6 @@
 ---
 name: Work item
 about: One change that a new session can start from this text alone
-labels: ready
 ---
 
 ## Goal
