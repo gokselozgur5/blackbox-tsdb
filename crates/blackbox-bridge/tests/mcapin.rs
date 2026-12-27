@@ -226,13 +226,21 @@ fn a_message_that_goes_back_in_time_is_reported_before_any_write() {
 
     let a = [single.clone(), message(1, 200, 1.0), message(1, 100, 2.0)].concat();
     let (result, entry, stored) = import_fresh(a);
-    assert!(result.is_err());
+    let back = McapInError::OutOfOrder {
+        channel_id: 1,
+        log_time: 100,
+    };
+    assert_eq!(result, Err(back));
     assert_eq!((entry, stored), (None, 0));
 
     let pair = [schema(1, "f64"), one, two].concat();
     let b = [pair, message(1, 200, 1.0), message(2, 100, 2.0)].concat();
     let (result, entry, stored) = import_fresh(b);
-    assert!(result.is_err());
+    let back = McapInError::OutOfOrder {
+        channel_id: 2,
+        log_time: 100,
+    };
+    assert_eq!(result, Err(back));
     assert_eq!((entry, stored), (None, 0));
 
     let c = [single, message(1, 100, 1.0), message(1, 100, 2.0)].concat();
