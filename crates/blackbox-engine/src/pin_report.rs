@@ -16,11 +16,12 @@ impl Engine {
     /// Report how many retention bytes reader snapshots keep from cleanup.
     ///
     /// A file that was removed while its directory sync is still pending counts
-    /// in neither expired total. Segments published by `seal` are not counted.
+    /// in neither `pinned_bytes` nor `eligible_bytes`. Segments published by
+    /// `seal` are not counted.
     ///
-    /// Waits for a running publication or cleanup. Do not call it from the
-    /// operation given to [`Self::retry_retired_with`] or from a storage
-    /// callback.
+    /// Waits for a running seal or cleanup, but not while a compaction writes
+    /// its output file. Do not call it from the operation given to
+    /// [`Self::retry_retired_with`] or from a storage callback.
     pub fn pin_report(&self) -> Result<PinReport, ExpireError> {
         let pending = self.writer.lock().map_err(|_| ExpireError::Poisoned)?;
         let state = self.state.lock().map_err(|_| ExpireError::Poisoned)?;
