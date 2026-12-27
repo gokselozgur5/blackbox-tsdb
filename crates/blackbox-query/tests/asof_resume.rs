@@ -99,3 +99,16 @@ fn a_page_without_measured_samples_keeps_the_state() {
     let later = sample(20, 4.0);
     assert_eq!(resume.push(&[later], &[]), [row(later, Some(newer))]);
 }
+
+#[test]
+fn a_reference_sample_that_arrives_late_serves_only_later_measured_samples() {
+    let (measured, reference, later) = (sample(12, 4.0), sample(10, 20.0), sample(20, 5.0));
+    let mut resume = AsofResume::new(None);
+    assert_eq!(resume.push(&[measured], &[]), [row(measured, None)]);
+    assert_eq!(resume.push(&[], &[reference]), []);
+    assert_eq!(resume.push(&[later], &[]), [row(later, Some(reference))]);
+    assert_eq!(
+        backward(&[measured], &[reference], None),
+        [row(measured, Some(reference))]
+    );
+}
