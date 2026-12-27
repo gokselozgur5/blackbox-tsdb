@@ -806,3 +806,17 @@ fn a_restored_engine_sees_a_rotation_before_its_first_append() {
         refused_seal(&store, &engine, &[100, 101], 2);
     }
 }
+
+#[test]
+fn a_restored_engine_seals_its_own_samples() {
+    for (reopen, rotated) in [(false, true), (true, true), (false, false)] {
+        let store = Store::new(&format!("own-{reopen}-{rotated}"));
+        let engine = restored(&store, reopen, rotated);
+        let mut file = store.wal();
+        let mut wal = WalAppender::open(&mut file).unwrap();
+        let path = store.file("g1.seg");
+        engine
+            .seal_file_checkpointed(&mut wal, &path, image(&[100, 101]))
+            .unwrap();
+    }
+}
