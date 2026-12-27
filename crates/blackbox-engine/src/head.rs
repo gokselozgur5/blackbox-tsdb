@@ -157,6 +157,23 @@ impl Head {
         self.samples.get(&series).map(|head| head.last_ns)
     }
 
+    /// Returns how many more series this head can create an entry for.
+    pub fn free_series(&self) -> usize {
+        self.max_series.saturating_sub(self.samples.len())
+    }
+
+    /// Returns the number of samples at which a series is full.
+    pub fn samples_per_series(&self) -> usize {
+        self.samples_per_series
+    }
+
+    /// Returns the sample count of a series, or `None` if it has no entry.
+    pub fn held(&self, series: SeriesId) -> Option<usize> {
+        self.samples
+            .get(&series)
+            .map(|head| head.samples.samples.len())
+    }
+
     pub(crate) fn has_timestamp_in(&self, start_ns: i64, end_ns: i64) -> bool {
         self.samples.values().any(|series| {
             series
@@ -363,5 +380,31 @@ mod tests {
             tombstones: Arc::default(),
         };
         assert_eq!(snapshot.last_timestamp(SeriesId(7)), Some(5));
+    }
+
+    #[test]
+    fn head_limits_count_entries_without_samples() {
+        let sample = Sample {
+            t_ns: 5,
+            value: 0.0,
+        };
+        let head = Head::new(2, 4).replay(&[(SeriesId(7), sample)]).unwrap();
+        let retired = head.retired();
+        for (head, held) in [(&head, 1), (&retired, 0)] {
+            assert_eq!(head.free_series(), 1);
+            assert_eq!(head.samples_per_series(), 4);
+            assert_eq!(head.held(SeriesId(7)), Some(held));
+            assert_eq!(head.held(SeriesId(8)), None);
+        }
+
+        let snapshot = Snapshot {
+            head: Arc::new(retired),
+            sealed: Arc::default(),
+            tombstones: Arc::default(),
+        };
+        assert_eq!(snapshot.free_series(), 1);
+        assert_eq!(snapshot.samples_per_series(), 4);
+        assert_eq!(snapshot.held(SeriesId(7)), Some(0));
+        assert_eq!(snapshot.held(SeriesId(8)), None);
     }
 }
