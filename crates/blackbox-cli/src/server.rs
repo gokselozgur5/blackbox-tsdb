@@ -322,14 +322,18 @@ impl IngestServer {
             .sum()
     }
 
-    pub fn wait_for_queued(&self, target: usize) {
+    /// Waits for a client queue, then for `target` frames in it.
+    ///
+    /// Returns `true` when the target is reached and `false` when the queue
+    /// is closed below it because the client has left.
+    pub fn wait_for_queued(&self, target: usize) -> bool {
         let mut queues = self.live.queues.lock().expect("ingest queue");
         while queues.is_empty() {
             queues = self.live.ready.wait(queues).expect("ingest queue");
         }
         let queue = Arc::clone(queues.first().expect("live queue"));
         drop(queues);
-        queue.wait_for_len(target);
+        queue.wait_for_len(target)
     }
 
     pub fn accepted(&self) -> Vec<IngestSample> {
