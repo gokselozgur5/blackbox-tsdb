@@ -13,6 +13,7 @@ name = "blackbox-bridge"
 version = "0.1.0"
 dependencies = [
  "blackbox-engine",
+ "blackbox-segment",
  "blackbox-wal",
 ]
 
