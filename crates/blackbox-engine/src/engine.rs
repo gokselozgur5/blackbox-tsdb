@@ -15,12 +15,16 @@ use crate::{
     seal::{seal, Destination, FileSeal, SealError, SealStorage},
     snapshot::{PublishedSegment, Snapshot},
 };
+use blackbox_segment::footer::SegmentView;
 use blackbox_wal::{
     crc32c, AppendError, AppendIo, MarkKind, Sample, SealMark, SeriesId, WalAppender, WalHeader,
 };
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc, Mutex,
+    },
 };
 
 /// In-process coordination for WAL-backed ingestion and point-in-time reads.
@@ -29,6 +33,8 @@ pub struct Engine {
     writer: Mutex<Vec<RetiredSegment>>,
     /// Names of the files that [Self::recover] was given.
     reserved: Vec<PathBuf>,
+    /// Records of the log that are known not to be in the head.
+    outside_head: AtomicUsize,
 }
 
 impl Engine {
@@ -42,6 +48,7 @@ impl Engine {
             }),
             writer: Mutex::default(),
             reserved: Vec::new(),
+            outside_head: AtomicUsize::new(0),
         }
     }
 
@@ -88,6 +95,7 @@ impl Engine {
             }),
             writer: Mutex::default(),
             reserved: Vec::new(),
+            outside_head: AtomicUsize::new(0),
         }
     }
 
@@ -258,9 +266,13 @@ impl Engine {
     ) -> Result<(), EngineError> {
         let _writer = self.writer.lock().map_err(|_| EngineError::Poisoned)?;
         let mut state = self.state.lock().map_err(|_| EngineError::Poisoned)?;
-        Arc::make_mut(&mut state.head)
-            .append(wal, series, sample)
-            .map_err(EngineError::Append)
+        let written = wal.written_end();
+        let result = Arc::make_mut(&mut state.head).append(wal, series, sample);
+        // The frame of a failed append can survive without reaching the head.
+        if result.is_err() && wal.written_end() > written {
+            self.outside_head.fetch_add(1, Ordering::Relaxed);
+        }
+        result.map_err(EngineError::Append)
     }
 
     /// Publish the active generation to its own stable segment destination.
@@ -276,7 +288,10 @@ impl Engine {
     /// headroom for the image capacity and the remaining live buffers to fit
     /// together, including any buffers pinned by readers.
     pub fn seal(&self, storage: &mut impl SealStorage, image: Vec<u8>) -> Result<(), EngineError> {
-        self.publish_segment(storage, image, None, 0, |_, _| Ok(()))
+        let count = sample_count(&image);
+        self.publish_segment(storage, image, None, 0, |_, _| Ok(()))?;
+        self.outside_head.fetch_add(count, Ordering::Relaxed);
+        Ok(())
     }
 
     /// Seal into a private directory and register the file for retention.
@@ -300,7 +315,10 @@ impl Engine {
     ) -> Result<(), EngineError> {
         let path = canonical_destination(path).map_err(inspect_destination)?;
         let storage = &mut FileSeal::new(path.clone());
-        self.publish_segment(storage, image, Some(path), level, |_, _| Ok(()))
+        let count = sample_count(&image);
+        self.publish_segment(storage, image, Some(path), level, |_, _| Ok(()))?;
+        self.outside_head.fetch_add(count, Ordering::Relaxed);
+        Ok(())
     }
 
     /// [Self::seal_file] with seal marks in `wal`, so that reopening can tell
@@ -349,7 +367,11 @@ impl Engine {
                 }
                 _ => mark.committed(),
             };
-            wal.append_mark(&record).map_err(EngineError::Checkpoint)
+            wal.append_mark(&record).map_err(EngineError::Checkpoint)?;
+            if kind == MarkKind::Committed {
+                self.outside_head.store(0, Ordering::Relaxed);
+            }
+            Ok(())
         })
     }
 
@@ -417,6 +439,14 @@ impl Engine {
         })
         .map_err(EngineError::Seal)?
     }
+}
+
+/// The samples an image holds, or none if it cannot be opened.
+fn sample_count(image: &[u8]) -> usize {
+    SegmentView::open(image).map_or(0, |view| {
+        let entries = view.directory().entries().iter();
+        entries.map(|entry| entry.sample_count as usize).sum()
+    })
 }
 
 fn inspect_destination(error: std::io::Error) -> EngineError {
