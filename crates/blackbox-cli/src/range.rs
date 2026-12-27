@@ -174,7 +174,7 @@ pub(crate) fn is_gone(path: &Path, error: &io::Error) -> bool {
 }
 
 /// Lists the segments of `dir` once, sorted by path, each with its file identity.
-fn list_once(dir: &Path) -> Result<Vec<(PathBuf, Identity)>, RangeError> {
+pub(crate) fn list_once(dir: &Path) -> Result<Vec<(PathBuf, Identity)>, RangeError> {
     'list: loop {
         let mut listed = Vec::new();
         for entry in fs::read_dir(dir).map_err(RangeError::Io)? {
