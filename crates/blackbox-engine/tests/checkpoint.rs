@@ -55,6 +55,15 @@ impl Store {
         let file = options.read(true).write(true).open(self.file("log.wal"));
         LockedWal::lock(file.unwrap()).unwrap()
     }
+
+    /// Replaces the log by an empty one.
+    fn rotate(&self, created_ns: i64) {
+        let header = WalHeader {
+            flags: 0,
+            created_ns,
+        };
+        fs::write(self.file("log.wal"), header.encode()).unwrap();
+    }
 }
 
 impl Drop for Store {
@@ -585,4 +594,45 @@ fn a_retried_unmarked_seal_is_counted_once() {
         );
         assert!(if direct { refused } else { result.is_ok() }, "{result:?}");
     }
+}
+
+/// Appends 100 through a new engine, rotates the log and appends 101.
+fn spanning_two_logs(store: &Store) -> Engine {
+    let engine = Engine::new(Head::new(2, 8));
+    for (created_ns, t_ns) in [(0, 100), (7, 101)] {
+        store.rotate(created_ns);
+        let mut file = store.wal();
+        let mut wal = WalAppender::open(&mut file).unwrap();
+        engine.append(&mut wal, ONE, sample(t_ns)).unwrap();
+    }
+    engine
+}
+
+/// Asserts that the seal is refused and leaves the log and the directory alone.
+fn refused_seal(store: &Store, engine: &Engine, times: &[i64], logged_records: usize) {
+    let log = fs::read(store.file("log.wal")).unwrap();
+    let path = store.file("g2.seg");
+    let mut file = store.wal();
+    let mut wal = WalAppender::open(&mut file).unwrap();
+    let result = engine.seal_file_checkpointed(&mut wal, &path, image(times));
+    let refused = matches!(
+        result,
+        Err(EngineError::UnsealedRecords { logged, sealed })
+            if logged == logged_records && sealed == times.len()
+    );
+    assert!(refused, "{result:?}");
+    assert_eq!(fs::read(store.file("log.wal")).unwrap(), log);
+    assert!(!path.exists());
+}
+
+#[test]
+fn samples_of_a_rotated_log_do_not_hide_another_engine() {
+    let store = Store::new("spanning-foreign");
+    let engine = spanning_two_logs(&store);
+    let mut file = store.wal();
+    let mut wal = WalAppender::open(&mut file).unwrap();
+    let other = Engine::new(Head::new(2, 8));
+    other.append(&mut wal, ONE, sample(102)).unwrap();
+    drop(file);
+    refused_seal(&store, &engine, &[100, 101], 2);
 }
