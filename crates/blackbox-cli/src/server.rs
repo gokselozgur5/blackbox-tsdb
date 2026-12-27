@@ -89,6 +89,11 @@ impl Drop for ApplyClient {
             .lock()
             .expect("ingest queue")
             .retain(|queue| !Arc::ptr_eq(queue, &self.queue));
+        self.live
+            .clients
+            .lock()
+            .expect("ingest client")
+            .retain(|(queue, _)| !Arc::ptr_eq(queue, &self.queue));
         *self.live.active.lock().expect("ingest client") -= 1;
         self.live.ready.notify_all();
     }
