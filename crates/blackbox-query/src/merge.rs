@@ -67,6 +67,9 @@ where
     merge_opened(opened).map(without_positions)
 }
 
+/// A merged sample tagged with the input position it came from.
+type Positioned<E> = Result<(usize, MergedSample), E>;
+
 /// A merged replay that can report where it stopped.
 pub struct Resumable<I> {
     merged: I,
@@ -82,7 +85,7 @@ impl<I> Resumable<I> {
 
 impl<I, E> Iterator for Resumable<I>
 where
-    I: Iterator<Item = Result<(usize, MergedSample), E>>,
+    I: Iterator<Item = Positioned<E>>,
 {
     type Item = Result<MergedSample, E>;
 
@@ -93,6 +96,44 @@ where
             sample
         }))
     }
+}
+
+/// [`merge`] that can stop and later continue with fresh cursors.
+///
+/// Pass `None` to start, or a [`Continuation`] to return only what follows it.
+/// Fresh cursors must be given in the same input order as before.
+/// The library cannot verify that two replays read the same data: an equal
+/// `snapshot` number is the caller's promise that they do.
+///
+/// The snapshot number is checked before any cursor is read, and the number
+/// and series of the inputs before any sample is skipped.
+pub fn merge_resumable<I, E>(
+    snapshot: u64,
+    from: Option<&Continuation>,
+    mut inputs: Vec<(SeriesId, I)>,
+) -> Result<Resumable<impl Iterator<Item = Positioned<E>>>, ResumeError<E>>
+where
+    I: Iterator<Item = Result<Sample, E>>,
+{
+    if from.is_some_and(|from| from.snapshot != snapshot) {
+        return Err(ResumeError::Snapshot);
+    }
+    let taken = match from {
+        Some(from) => from.taken.clone(),
+        None => inputs.iter().map(|&(series, _)| (series, 0)).collect(),
+    };
+    if !taken.iter().map(|t| t.0).eq(inputs.iter().map(|i| i.0)) {
+        return Err(ResumeError::Inputs);
+    }
+    for ((_, cursor), &(_, count)) in inputs.iter_mut().zip(&taken) {
+        for _ in 0..count {
+            let skipped = cursor.next().ok_or(ResumeError::Inputs)?;
+            skipped.map_err(ResumeError::Source)?;
+        }
+    }
+    let merged = merge_opened(inputs.into_iter().map(Ok)).map_err(ResumeError::Source)?;
+    let position = Continuation { snapshot, taken };
+    Ok(Resumable { merged, position })
 }
 
 fn without_positions<E>(
