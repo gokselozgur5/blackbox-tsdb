@@ -3,7 +3,7 @@ use blackbox_wal::{Sample, SeriesId};
 use std::{
     fs,
     io::{Read, Write},
-    net::TcpStream,
+    net::{Shutdown, TcpStream},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicUsize, Ordering},
@@ -117,6 +117,27 @@ fn drop_returns_when_a_client_connects_after_a_sync_failure() {
     assert!(done_rx.recv_timeout(Duration::from_secs(5)).is_ok());
     drop(first);
     drop(second);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_client_after_a_sync_failure_is_released_when_it_stops_sending() {
+    let dir = fixture();
+    let server = start(&dir);
+    let mut first = TcpStream::connect(server.addr()).unwrap();
+    server.fail_next_sync();
+    first
+        .write_all(&encode_frame(SeriesId(1), sample(1)))
+        .unwrap();
+    server.wait_for_sync_failure();
+    let mut late = TcpStream::connect(server.addr()).unwrap();
+    late.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    late.shutdown(Shutdown::Write).unwrap();
+    let read = late.read(&mut [0; 1]);
+    assert!(matches!(read, Ok(0)), "{read:?}");
+    drop(first);
+    drop(late);
+    drop(server);
     fs::remove_dir_all(dir).unwrap();
 }
 
