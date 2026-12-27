@@ -119,3 +119,31 @@ fn drop_returns_when_a_client_connects_after_a_sync_failure() {
     drop(second);
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[cfg(unix)]
+fn open_descriptors() -> usize {
+    fs::read_dir("/dev/fd").unwrap().count()
+}
+
+#[cfg(unix)]
+#[test]
+fn finished_clients_release_their_descriptors() {
+    let dir = fixture();
+    let server = start(&dir);
+    let limit = open_descriptors() + 20;
+    for t_ns in 0..50 {
+        let mut client = TcpStream::connect(server.addr()).unwrap();
+        client
+            .write_all(&encode_frame(SeriesId(1), sample(t_ns)))
+            .unwrap();
+        client.read_exact(&mut [0; 8]).unwrap();
+    }
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while open_descriptors() > limit && std::time::Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+    }
+    let open = open_descriptors();
+    assert!(open <= limit, "{open} descriptors open, limit {limit}");
+    drop(server);
+    fs::remove_dir_all(dir).unwrap();
+}
