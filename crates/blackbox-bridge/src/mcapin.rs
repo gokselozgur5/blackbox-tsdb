@@ -1,8 +1,8 @@
 //! MCAP import into catalog registrations and engine writes.
 
-use blackbox_engine::engine::Engine;
+use blackbox_engine::{engine::Engine, snapshot::Snapshot};
 use blackbox_wal::{AppendIo, ChannelKey, Sample, SeriesCatalog, WalAppender};
-use std::collections::HashMap;
+use std::collections::hash_map::{Entry, HashMap};
 use std::io::Read;
 
 /// An MCAP import could not finish.
@@ -19,6 +19,7 @@ pub enum McapInError {
     TimestampOverflow { log_time: u64 },
     DuplicateMetadata,
     OutOfOrder { channel_id: u16, log_time: u64 },
+    HeadFull { channel_id: u16, log_time: u64 },
     Catalog,
     Write,
 }
@@ -379,6 +380,43 @@ fn ensure_ordered<'a>(
     Ok(())
 }
 
+/// Replays the series and sample admission of `Head::append` in file order.
+fn ensure_fits<C: AppendIo + ?Sized>(
+    planned: &[(u16, ChannelKey)],
+    messages: &[Message],
+    catalog: &SeriesCatalog<'_, C>,
+    snapshot: &Snapshot,
+) -> Result<(), McapInError> {
+    let keys: HashMap<u16, &ChannelKey> = planned.iter().map(|(id, key)| (*id, key)).collect();
+    let per = snapshot.samples_per_series();
+    let mut free = snapshot.free_series();
+    let mut rooms: HashMap<&ChannelKey, usize> = HashMap::new();
+    for message in messages {
+        let channel_id = message.channel_id;
+        let key = *keys.get(&channel_id).ok_or(McapInError::Malformed)?;
+        let full = McapInError::HeadFull {
+            channel_id,
+            log_time: message.log_time,
+        };
+        let room = match rooms.entry(key) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => {
+                let held = catalog.get(key).and_then(|series| snapshot.held(series));
+                let room = match held {
+                    Some(n) => per.saturating_sub(n),
+                    None => {
+                        free = free.checked_sub(1).ok_or_else(|| full.clone())?;
+                        per
+                    }
+                };
+                entry.insert(room)
+            }
+        };
+        *room = room.checked_sub(1).ok_or(full)?;
+    }
+    Ok(())
+}
+
 /// Import an MCAP recording through catalog registration and engine writes.
 ///
 /// The recording is fully validated before any catalog or sample write.
@@ -420,8 +458,8 @@ where
         samples.push((message.channel_id, sample_from_message(message)?));
     }
     let mut last = HashMap::new();
+    // Dropped before the first write: a live snapshot makes `append` copy.
     {
-        // Dropped before the first write: a live snapshot makes `append` copy.
         let snapshot = engine.snapshot().map_err(|_| McapInError::Write)?;
         for (_, key) in &planned {
             let series = catalog.get(key);
@@ -429,8 +467,9 @@ where
                 last.insert(key, t_ns);
             }
         }
+        ensure_ordered(&planned, &recording.messages, last)?;
+        ensure_fits(&planned, &recording.messages, catalog, &snapshot)?;
     }
-    ensure_ordered(&planned, &recording.messages, last)?;
     for (_, key) in &planned {
         catalog.check(key).map_err(|_| McapInError::Catalog)?;
     }
