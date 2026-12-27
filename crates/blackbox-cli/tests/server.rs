@@ -56,7 +56,7 @@ fn slow_engine_keeps_buffer_bounded_and_acks_in_order() {
             }
         }
     });
-    server.wait_for_queued(2);
+    assert!(server.wait_for_queued(2));
     assert!(server.queued_frames() <= 2);
     client.set_nonblocking(true).unwrap();
     let mut ack = [0; 8];
@@ -126,7 +126,7 @@ fn dropping_server_while_client_connected_returns() {
     )
     .unwrap();
     let client = TcpStream::connect(server.addr()).unwrap();
-    server.wait_for_queued(0);
+    assert!(server.wait_for_queued(0));
     let (done, finished) = mpsc::channel();
     thread::spawn(move || {
         drop(server);

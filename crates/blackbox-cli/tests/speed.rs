@@ -160,7 +160,7 @@ fn dropping_server_after_paused_clients_disconnect_returns() {
     first
         .write_all(&encode_frame(first_record.series, first_record.sample))
         .unwrap();
-    server.wait_for_queued(1);
+    assert!(server.wait_for_queued(1));
     thread::sleep(Duration::from_millis(50));
     let mut second = TcpStream::connect(server.addr()).unwrap();
     let second_record = records(1, 2, 1).remove(0);
