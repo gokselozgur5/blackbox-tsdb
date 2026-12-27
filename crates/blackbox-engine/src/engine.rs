@@ -38,7 +38,7 @@ pub struct Engine {
 // `foreign` the samples of the head that are not records of that log; `log`
 // is its (created_ns, written_end). `failed` is the start of the last surviving
 // frame of a failed append. Changes need the writer lock.
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 struct Outside {
     count: usize,
     foreign: usize,
@@ -408,10 +408,12 @@ impl Engine {
                     let logged = wal.unsealed_records();
                     let sealed = sample_count(image);
                     let mut outside = self.outside()?;
-                    outside.follow(wal.created_ns(), wal.written_end(), sealed);
-                    if logged + outside.foreign > sealed + outside.count {
+                    let mut next = *outside;
+                    next.follow(wal.created_ns(), wal.written_end(), sealed);
+                    if logged + next.foreign > sealed + next.count {
                         return Err(EngineError::UnsealedRecords { logged, sealed });
                     }
+                    *outside = next;
                     mark.clone()
                 }
                 _ => mark.committed(),
