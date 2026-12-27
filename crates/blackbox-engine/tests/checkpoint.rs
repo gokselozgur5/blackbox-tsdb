@@ -746,3 +746,27 @@ fn a_poisoned_retry_does_not_block_the_seal_after_a_repair() {
             .unwrap();
     }
 }
+
+#[test]
+fn a_seal_refused_on_another_log_does_not_block_the_right_log() {
+    let (store, other) = (Store::new("right-log"), Store::new("wrong-log"));
+    other.rotate(7);
+    let mut other_file = other.wal();
+    let mut other_wal = WalAppender::open(&mut other_file).unwrap();
+    for t_ns in [1, 2] {
+        other_wal.append(ONE, sample(t_ns)).unwrap();
+    }
+    let engine = Engine::new(Head::new(2, 8));
+    let mut file = store.wal();
+    let mut wal = WalAppender::open(&mut file).unwrap();
+    engine.append(&mut wal, ONE, sample(100)).unwrap();
+    let path = store.file("g1.seg");
+    let refused = engine.seal_file_checkpointed(&mut other_wal, &path, image(&[100]));
+    assert!(
+        matches!(refused, Err(EngineError::UnsealedRecords { .. })),
+        "{refused:?}"
+    );
+    engine
+        .seal_file_checkpointed(&mut wal, &path, image(&[100]))
+        .unwrap();
+}
