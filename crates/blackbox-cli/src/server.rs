@@ -38,7 +38,6 @@ const EMPTY_QUEUE_BARRIER_WAIT: Duration = Duration::from_micros(2_000);
 struct LiveQueue {
     queues: Mutex<Vec<Arc<FrameQueue>>>,
     clients: Mutex<Vec<(Arc<FrameQueue>, TcpStream)>>,
-    active: Mutex<usize>,
     ready: Condvar,
 }
 
@@ -94,7 +93,6 @@ impl Drop for ApplyClient {
             .lock()
             .expect("ingest client")
             .retain(|(queue, _)| !Arc::ptr_eq(queue, &self.queue));
-        *self.live.active.lock().expect("ingest client") -= 1;
         self.live.ready.notify_all();
     }
 }
@@ -274,7 +272,6 @@ impl IngestServer {
         let live = Arc::new(LiveQueue {
             queues: Mutex::new(Vec::new()),
             clients: Mutex::new(Vec::new()),
-            active: Mutex::new(0),
             ready: Condvar::new(),
         });
         let staging = StagingBudget::new(limit.total_bytes, limit.client_bytes);
@@ -616,7 +613,6 @@ fn spawn_worker(
                 .lock()
                 .expect("ingest queue")
                 .push(Arc::clone(&queue));
-            *live.active.lock().expect("ingest client") += 1;
             live.ready.notify_all();
             let client = ApplyClient {
                 queue,
@@ -660,10 +656,6 @@ impl Drop for IngestServer {
         }
         if let Some(apply) = self.apply.take() {
             let _ = apply.join();
-        }
-        let mut active = self.live.active.lock().expect("ingest client");
-        while *active > 0 {
-            active = self.live.ready.wait(active).expect("ingest client");
         }
     }
 }
