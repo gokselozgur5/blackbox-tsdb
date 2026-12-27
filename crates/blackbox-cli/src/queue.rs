@@ -58,7 +58,12 @@ impl FrameQueue {
         }
     }
 
+    /// Marks the queue closed and wakes every waiter.
+    ///
+    /// The flag changes only while the `frames` lock is held, so a `push` or
+    /// `pop` between its test of the flag and its wait cannot miss the change.
     pub fn close(&self) {
+        let _frames = self.frames.lock().expect("ingest queue");
         *self.closed.lock().expect("ingest queue") = true;
         self.changed.notify_all();
     }
