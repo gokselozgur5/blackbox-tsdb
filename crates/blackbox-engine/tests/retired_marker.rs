@@ -45,3 +45,15 @@ impl Store {
         engine.seal_file(&self.0.join(name), image).unwrap();
     }
 }
+
+#[test]
+fn cleanup_removes_the_marker_after_the_file() {
+    let store = Store::new("cleanup");
+    let engine = Engine::new(Head::new(1, 4));
+    store.seal(&engine, "a.seg", 1);
+    assert_eq!(engine.expire(ALL, 1).unwrap(), 1);
+    assert!(store.0.join("a.seg.retired").exists());
+    engine.retry_retired().unwrap();
+    assert!(!store.0.join("a.seg").exists());
+    assert!(!store.0.join("a.seg.retired").exists());
+}
