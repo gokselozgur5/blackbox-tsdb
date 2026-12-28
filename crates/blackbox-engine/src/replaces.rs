@@ -119,3 +119,39 @@ fn decode(bytes: &[u8], output: &[u8]) -> Option<Vec<Replaced>> {
     }
     Some(if ours { entries } else { Vec::new() })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("bbx-replaces-{tag}-{}", std::process::id()));
+        fs::create_dir(&dir).expect("create test dir");
+        dir
+    }
+
+    #[test]
+    fn long_segment_name_has_no_list() {
+        let dir = test_dir("long");
+        let segment = dir.join(format!("{}.seg", "a".repeat(243)));
+        let listed = read(&segment, b"x");
+        let removed = remove_orphan(&segment);
+        fs::remove_dir(&dir).expect("remove test dir");
+        assert_eq!(listed.expect("read"), Vec::new());
+        removed.expect("remove orphan");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn missing_list_needs_no_directory_sync() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = test_dir("nosync");
+        let mode = |bits| fs::set_permissions(&dir, fs::Permissions::from_mode(bits));
+        mode(0o333).expect("deny directory reads");
+        let removed = remove_orphan(&dir.join("a.seg"));
+        mode(0o755).expect("restore mode");
+        fs::remove_dir(&dir).expect("remove test dir");
+        removed.expect("remove orphan");
+    }
+}
