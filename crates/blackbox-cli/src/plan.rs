@@ -1,16 +1,18 @@
 use std::{collections::HashMap, fs, io, io::Write, path::Path, path::PathBuf};
 
+use blackbox_engine::replaces::{self, Replaced};
 use blackbox_engine::retention::{plan_retention, RetentionPolicy, SealedSegment};
 use blackbox_engine::retired;
 use blackbox_segment::footer::SegmentHeader;
 
 use crate::range::{holds_all, is_gone, list_once, read_segment, Identity, RangeError};
 
-/// Path, latest timestamp and length of one segment.
-type Entry = (PathBuf, i64, u64);
+/// Path, latest timestamp and length of one segment, then its own image as a
+/// list names it and the images that it stands for.
+type Entry = (PathBuf, i64, u64, Replaced, Vec<Replaced>);
 
 /// What was read from each file, by path. It is kept from round to round.
-type Kept = HashMap<PathBuf, (Identity, i64, u64)>;
+type Kept = HashMap<PathBuf, (Identity, i64, u64, Replaced, Vec<Replaced>)>;
 
 /// Reads each `.seg` file, read-only.
 ///
@@ -20,8 +22,14 @@ type Kept = HashMap<PathBuf, (Identity, i64, u64)>;
 /// If files were only removed, the round ends and reports the ones still there.
 /// A third listing shows whether the shorter one missed a merged segment.
 /// Removals that are faster than one listing still delay the preview.
+///
+/// A file that the list of a found output names is left out, as in `range`.
 fn inventory(dir: &Path) -> io::Result<Vec<Entry>> {
-    settle(|| list(dir))
+    let mut found = settle(|| list(dir))?;
+    let lists = found.iter().flat_map(|(.., list)| list);
+    let replaced: Vec<_> = lists.cloned().collect();
+    found.retain(|(_, _, _, own, _)| !replaced.contains(own));
+    Ok(found)
 }
 
 /// The rounds of `inventory`, with the listing passed in.
@@ -89,9 +97,9 @@ fn scan<'a>(
     let mut found = Vec::new();
     for (name, identity) in listed {
         let path = name.clone();
-        if let Some((known, max_t_ns, size)) = kept.get(&path) {
+        if let Some((known, max_t_ns, size, own, list)) = kept.get(&path) {
             if known == identity {
-                found.push((path, *max_t_ns, *size));
+                found.push((path, *max_t_ns, *size, own.clone(), list.clone()));
                 continue;
             }
         }
@@ -120,8 +128,12 @@ fn scan<'a>(
         }
         let header = SegmentHeader::parse(&image).map_err(|error| invalid(error.to_string()))?;
         let size = image.len() as u64;
-        kept.insert(path.clone(), (opened, header.max_t_ns, size));
-        found.push((path, header.max_t_ns, size));
+        // A damaged list is an error that names the segment.
+        let list = replaces::read(&path, &image)?;
+        let own = Replaced::new(&path, &image);
+        let entry = (opened, header.max_t_ns, size, own.clone(), list.clone());
+        kept.insert(path.clone(), entry);
+        found.push((path, header.max_t_ns, size, own, list));
     }
     Ok(Some(found))
 }
@@ -139,7 +151,7 @@ pub fn preview_retention(
     let found = inventory(dir)?;
     let segments: Vec<_> = found
         .iter()
-        .map(|(path, max_t_ns, size_bytes)| SealedSegment {
+        .map(|(path, max_t_ns, size_bytes, ..)| SealedSegment {
             path,
             max_t_ns: *max_t_ns,
             size_bytes: *size_bytes,
