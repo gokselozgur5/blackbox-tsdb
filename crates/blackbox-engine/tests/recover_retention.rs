@@ -1,7 +1,11 @@
 use blackbox_engine::{
-    compaction::plan_compaction, engine::Engine, head::Head, retention::RetentionPolicy,
+    compaction::plan_compaction,
+    engine::Engine,
+    head::Head,
+    replaces::{list_path, read, Replaced},
+    retention::RetentionPolicy,
 };
-use blackbox_wal::{LockedWal, Sample, SeriesId, WalAppender, WalHeader};
+use blackbox_wal::{crc32c, LockedWal, Sample, SeriesId, WalAppender, WalHeader};
 use std::{fs, path::PathBuf};
 
 mod common;
@@ -102,12 +106,48 @@ fn recover_leaves_out_the_inputs_that_an_output_lists() {
     engine.compact_file(&pinned, &plan, &c, output).unwrap();
     drop((engine, pinned));
 
-    let read = |path: &PathBuf| (path.clone(), fs::read(path).unwrap());
-    let sealed = vec![read(&z), read(&a), read(&c)];
+    let file = |path: &PathBuf| (path.clone(), fs::read(path).unwrap());
+    let sealed = vec![file(&z), file(&a), file(&c)];
     let engine = Engine::recover(Head::new(1, 4), sealed, &mut open("second.wal")).unwrap();
     let snapshot = engine.snapshot().unwrap();
     assert_eq!(snapshot.scan(SeriesId(1), 0, 9).unwrap(), [sample, sample]);
     engine.retry_retired().unwrap();
     assert!(!z.exists() && !a.exists() && c.exists());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn recover_keeps_an_output_that_its_own_list_names() {
+    let dir = scratch("own-list");
+    let segment = dir.join("a.seg");
+    fs::write(&segment, image(2)).unwrap();
+    // The list format of `replaces`, with the output as its only entry.
+    let described = [
+        (image(2).len() as u64).to_le_bytes().as_slice(),
+        &crc32c(&image(2)).to_le_bytes(),
+    ]
+    .concat();
+    let mut list = [b"BRP1".as_slice(), &described, &described].concat();
+    list.extend(5u16.to_le_bytes());
+    list.extend(b"a.seg");
+    list.extend(crc32c(&list).to_le_bytes());
+    fs::write(list_path(&segment), list).unwrap();
+    let entry = Replaced::new(&segment, &image(2));
+    assert_eq!(read(&segment, &image(2)).unwrap(), [entry]);
+
+    let log = dir.join("head.wal");
+    let header = WalHeader {
+        flags: 0,
+        created_ns: 0,
+    };
+    fs::write(&log, header.encode()).unwrap();
+    let file = fs::OpenOptions::new().read(true).write(true).open(log);
+    let mut log = LockedWal::lock(file.unwrap()).unwrap();
+    let sealed = vec![(segment.clone(), image(2))];
+    let engine = Engine::recover(Head::new(1, 4), sealed, &mut log).unwrap();
+    let snapshot = engine.snapshot().unwrap();
+    assert_eq!(snapshot.scan(SeriesId(1), 0, 9).unwrap().len(), 1);
+    engine.retry_retired().unwrap();
+    assert!(segment.exists());
     fs::remove_dir_all(dir).unwrap();
 }
