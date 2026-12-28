@@ -20,8 +20,9 @@ use blackbox_wal::{
     WAL_HEADER_LEN,
 };
 
-/// The path, the image, the file identity and the replaced images of one segment.
-type Segment = (PathBuf, Vec<u8>, Identity, Vec<Replaced>);
+/// The path, the image, the file identity, the replaced images and the retired
+/// flag of one segment.
+type Segment = (PathBuf, Vec<u8>, Identity, Vec<Replaced>, bool);
 
 /// What tells apart two files that had the same name.
 #[derive(PartialEq)]
@@ -222,7 +223,8 @@ pub(crate) fn holds_all(first: &[(PathBuf, Identity)], second: &[(PathBuf, Ident
 /// entry of the one before it, which for the first pass is `listed`. New names
 /// alone cause no new round. A segment that is published, merged and removed
 /// between or during two listings is in neither of them and is not detected.
-/// The replaces list of an image is read with the image and kept with it.
+/// The replaces list and the retired marker of an image are read with the image
+/// and kept with it.
 fn load_segments(
     dir: &Path,
     mut known: Vec<Segment>,
@@ -245,13 +247,14 @@ fn load_segments(
             match read_segment(path) {
                 Ok((image, found)) if found == *identity => {
                     let replaced = replaces::read(path, &image).map_err(RangeError::Io)?;
-                    // A list is removed only after its output, so an output that is
-                    // still in place here proves that its list was seen.
+                    let retired = retired::is_retired(path, &image).map_err(RangeError::Io)?;
+                    // A list and a marker are removed only after their segment, so a
+                    // segment that is still in place here proves that both were seen.
                     if !still_in_place(path, identity)? {
                         changed = true;
                         break;
                     }
-                    fresh.push((path.clone(), image, found, replaced));
+                    fresh.push((path.clone(), image, found, replaced, retired));
                 }
                 // Another file now has the name, so the listing is out of date.
                 Ok(_) => {
@@ -296,12 +299,16 @@ fn drop_replaced(segments: &mut Vec<Segment>) {
 /// seal marks of the log, so call this after the log was matched with them.
 fn drop_retired(segments: &mut Vec<Segment>) -> Result<(), RangeError> {
     let mut failure = None;
-    segments.retain(|(path, image, ..)| match retired::is_retired(path, image) {
-        Ok(retired) => !retired,
-        Err(error) => {
-            failure.get_or_insert(error);
-            true
-        }
+    // The flag covers a marker that is gone now, the lookup one that is new.
+    segments.retain(|(path, image, _, _, flagged)| {
+        !flagged
+            && match retired::is_retired(path, image) {
+                Ok(retired) => !retired,
+                Err(error) => {
+                    failure.get_or_insert(error);
+                    true
+                }
+            }
     });
     failure.map_or(Ok(()), |error| Err(RangeError::Io(error)))
 }
@@ -651,6 +658,7 @@ mod tests {
                 b"ok".to_vec(),
                 listing(&[(name, 2)]).remove(0).1,
                 Vec::new(),
+                false,
             )
         };
         let push =
