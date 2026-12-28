@@ -694,3 +694,25 @@ fn a_read_returns_each_sample_once_when_an_output_is_removed() {
     assert_eq!(output.status.code(), Some(0), "{stderr}");
     assert_eq!(output.stdout.len(), 40);
 }
+
+#[test]
+fn a_read_finishes_while_old_segments_are_slowly_removed() {
+    let fixture = Fixture::create();
+    for t in 1..=6000 {
+        let path = fixture.0.join(format!("g{t}.seg"));
+        write_segment(&path, &[(SeriesId(1), sample(t, 1.0))]);
+    }
+    let dir = fixture.0.clone();
+    let remover = std::thread::spawn(move || {
+        for t in 1..=500 {
+            fs::remove_file(dir.join(format!("g{t}.seg"))).unwrap();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    });
+    let output = run_range(&fixture.0, "4001", "6000", &["1"]);
+    let waited = remover.is_finished();
+    remover.join().unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stdout.len(), 2000 * 20);
+    assert!(!waited, "the read waited for the removals");
+}
