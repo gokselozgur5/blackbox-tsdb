@@ -194,4 +194,18 @@ mod tests {
         let error = listed.expect_err("the list exists");
         assert_eq!(error.kind(), io::ErrorKind::InvalidFilename);
     }
+
+    // APFS counts 255 UTF-16 units, so this list name of 259 bytes exists.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_non_ascii_list_behind_a_too_long_path_is_not_absent() {
+        let dir = test_dir("accent");
+        let name = format!("{}.seg", "\u{e9}".repeat(123));
+        let entries = [Replaced::new(Path::new("b.seg"), b"y")];
+        write(&dir.join(&name), b"x", &entries).expect("write list");
+        let listed = read(&dir.join("./".repeat(2500)).join(&name), b"x");
+        fs::remove_dir_all(&dir).expect("remove test dir");
+        let error = listed.expect_err("the list exists");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidFilename);
+    }
 }
