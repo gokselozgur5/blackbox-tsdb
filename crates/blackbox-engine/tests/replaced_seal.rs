@@ -558,3 +558,27 @@ fn a_failed_append_frame_does_not_hide_a_retried_seal() {
     assert_eq!(read, replaced(&store, "g1.seg"));
     assert_eq!(recover(&store, &["g2.seg"]), Ok(vec![100, 101]));
 }
+
+/// The log of a failed append that repeats a sample of an unsynced commit has
+/// the records that a committed seal of both samples would leave.
+#[test]
+fn a_failed_append_of_an_equal_sample_does_not_hide_a_retried_seal() {
+    let store = Store::new("failed-append-equal");
+    let engine = interrupted_at(&store, 6);
+    let mut log = RecordingIo::new(store.wal());
+    // Call 2 syncs the sample, after its frame is written.
+    let kind = io::ErrorKind::Other;
+    log.inject(2, InjectedFault::Fail { kind });
+    let mut wal = WalAppender::open(&mut log).unwrap();
+    let sample = Sample {
+        t_ns: 100,
+        value: 1.0,
+    };
+    assert!(engine.append(&mut wal, ONE, sample).is_err());
+    drop(log);
+    seal_into(&store, &engine, "g2.seg", Some(100), &[100, 100], false);
+    assert_eq!(times(&engine), [100, 100]);
+    let read = recover(&store, &["g1.seg", "g2.seg"]);
+    assert_eq!(read, replaced(&store, "g1.seg"));
+    assert_eq!(recover(&store, &["g2.seg"]), Ok(vec![100, 100]));
+}
