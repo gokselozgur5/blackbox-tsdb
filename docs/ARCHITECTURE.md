@@ -45,6 +45,7 @@ flowchart TD
 | `.seg` Header | `32 B` | `magic: *b"BSEG" (0..4)`, `ver: u16`, `flags: u16`, `min_t_ns: i64`, `max_t_ns: i64`, `blocks: u32`, `hdr_crc32c: u32` |
 | `.seg` Block | `16+M B` | `block_crc32c: u32 (0..4)`, `series_id: u32 (4..8)`, `samples: u32 (8..12)`, `bit_len: u32 (12..16)`, `bitstream (16..16+M)` |
 | `.seg` Index & Footer | `32*K+16 B` | `K` entries of `(series_id, count, min_t_ns, max_t_ns, offset, len)` followed by `(index_offset: u64, idx_crc32c: u32, *b"GESB")` |
+| `<name>.seg.replaces` | `20+` B | `*b"BRP1"`, `output_len: u64`, `output_crc32c: u32`, one `(len: u64, crc32c: u32, name_len: u16, name)` per replaced image, then `crc32c: u32` of all bytes before it |
 
 ## 4. Locked Core Rust Types & Trait Contracts
 
