@@ -29,6 +29,23 @@ impl Replaced {
             crc: crc32c(image),
         }
     }
+
+    /// The file in `directory` that still holds this image, with its bytes.
+    pub(crate) fn locate(&self, directory: &Path) -> io::Result<Option<(PathBuf, Vec<u8>)>> {
+        #[cfg(unix)]
+        let name = <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(&self.name);
+        #[cfg(not(unix))]
+        let name = String::from_utf8_lossy(&self.name).into_owned();
+        let path = directory.join(name);
+        match fs::read(&path) {
+            Ok(image) => {
+                let ours = image.len() as u64 == self.len && crc32c(&image) == self.crc;
+                Ok(ours.then_some((path, image)))
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
 }
 
 /// The name of the list that belongs to `segment`.

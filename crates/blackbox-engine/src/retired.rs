@@ -56,3 +56,20 @@ pub fn is_retired(segment: &Path, image: &[u8]) -> io::Result<bool> {
 pub(crate) fn mark(segment: &Path, image: &[u8]) -> io::Result<()> {
     crate::retire::write_durably(&marker_path(segment), &encode(image))
 }
+
+/// Mark `segment` and every file still holding an image that it stands for,
+/// and add each marked path to `written`.
+pub(crate) fn mark_all(segment: &Path, image: &[u8], written: &mut Vec<PathBuf>) -> io::Result<()> {
+    let directory = segment.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    let mut files = vec![(segment.to_path_buf(), image.to_vec())];
+    for replaced in crate::replaces::read(segment, image)? {
+        files.extend(replaced.locate(directory)?);
+    }
+    for (path, image) in files {
+        if !is_retired(&path, &image)? {
+            written.push(path.clone());
+            mark(&path, &image)?;
+        }
+    }
+    Ok(())
+}
