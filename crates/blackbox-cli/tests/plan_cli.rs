@@ -11,8 +11,17 @@ use std::{
 
 /// A sealed image that holds one sample at `t_ns`.
 fn image(t_ns: i64) -> Vec<u8> {
-    let (series_id, value) = (blocks::SeriesId(1), 1.0);
-    let block = blocks::encode_block(series_id, &[blocks::Sample { t_ns, value }]).unwrap();
+    image_of(t_ns, &[1.0])
+}
+
+/// A sealed image that holds one sample at `t_ns` for each of `values`.
+fn image_of(t_ns: i64, values: &[f64]) -> Vec<u8> {
+    let series_id = blocks::SeriesId(1);
+    let samples: Vec<_> = values
+        .iter()
+        .map(|&value| blocks::Sample { t_ns, value })
+        .collect();
+    let block = blocks::encode_block(series_id, &samples).unwrap();
     let mut image = b"BSEG\x01\x00\x00\x00".to_vec();
     image.extend([t_ns.to_le_bytes(), t_ns.to_le_bytes()].concat());
     image.extend(1u32.to_le_bytes());
@@ -21,7 +30,7 @@ fn image(t_ns: i64) -> Vec<u8> {
     image.extend(block);
     let entry = DirectoryEntry {
         series_id,
-        sample_count: 1,
+        sample_count: values.len() as u32,
         min_t_ns: t_ns,
         max_t_ns: t_ns,
         offset,
