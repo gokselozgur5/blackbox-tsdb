@@ -171,4 +171,17 @@ mod tests {
         fs::remove_dir(&dir).expect("remove test dir");
         removed.expect("remove orphan");
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_list_behind_a_too_long_path_is_not_absent() {
+        let dir = test_dir("path");
+        let segment = dir.join("a.seg");
+        write(&segment, b"x", &[Replaced::new(Path::new("b.seg"), b"y")]).expect("write list");
+        // The same file through a path of more than 4096 bytes.
+        let listed = read(&dir.join("./".repeat(2500)).join("a.seg"), b"x");
+        fs::remove_dir_all(&dir).expect("remove test dir");
+        let error = listed.expect_err("the list exists");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidFilename);
+    }
 }
