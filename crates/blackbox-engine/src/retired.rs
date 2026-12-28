@@ -2,7 +2,7 @@
 
 use blackbox_wal::crc32c;
 use std::{
-    io,
+    fs, io,
     path::{Path, PathBuf},
 };
 
@@ -23,6 +23,33 @@ fn encode(image: &[u8]) -> Vec<u8> {
     bytes.extend(crc32c(image).to_le_bytes());
     bytes.extend(crc32c(&bytes).to_le_bytes());
     bytes
+}
+
+/// Returns true if retention retired `image`, held by `segment`.
+///
+/// A marker that was written for another image of the same name says nothing.
+pub fn is_retired(segment: &Path, image: &[u8]) -> io::Result<bool> {
+    let bytes = match fs::read(marker_path(segment)) {
+        Ok(bytes) => bytes,
+        // A name too long for a marker cannot have one.
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::InvalidFilename
+            ) =>
+        {
+            return Ok(false)
+        }
+        Err(error) => return Err(error),
+    };
+    let sound = bytes.len() == 20
+        && bytes.starts_with(MAGIC)
+        && bytes[16..] == crc32c(&bytes[..16]).to_le_bytes();
+    if !sound {
+        let message = format!("{}: damaged retired marker", segment.display());
+        return Err(io::Error::new(io::ErrorKind::InvalidData, message));
+    }
+    Ok(bytes == encode(image))
 }
 
 /// Durably record that `image`, held by `segment`, left the inventory.
