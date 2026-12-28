@@ -1,6 +1,6 @@
 use crate::{expire::ExpireError, snapshot::PublishedSegment};
 use std::{
-    io,
+    io::{self, Write},
     path::{Path, PathBuf},
     sync::{Arc, Weak},
 };
@@ -58,6 +58,18 @@ pub(crate) fn retry(
         }
     });
     failure.map_or(Ok(()), Err)
+}
+
+/// Replace `destination` with `bytes` through a synced `.tmp` file.
+pub(crate) fn write_durably(destination: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut staging = destination.as_os_str().to_owned();
+    staging.push(".tmp");
+    unlink_file(Path::new(&staging))?;
+    let mut file = std::fs::File::create_new(&staging)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    std::fs::rename(&staging, destination)?;
+    sync_parent(destination)
 }
 
 pub(crate) fn unlink_file(path: &Path) -> io::Result<()> {
