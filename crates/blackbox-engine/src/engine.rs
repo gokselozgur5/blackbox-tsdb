@@ -160,6 +160,10 @@ impl Engine {
     /// published file. A file that retention removed counts as left out. If a
     /// later seal reused its file name for an identical image, that seal is
     /// recorded as never published.
+    ///
+    /// A supplied file that [Self::expire] marked as retired counts as
+    /// published for the log, stays out of the inventory and is queued for
+    /// [Self::retry_retired].
     pub fn recover<B: AppendIo + ?Sized>(
         head: Head,
         sealed: Vec<(PathBuf, Vec<u8>)>,
@@ -178,6 +182,17 @@ impl Engine {
             .decide(&paths, &images)
             .map_err(RestoreError::Checkpoint)?;
         let head = head.restored(&images)?.replay(&log.unsealed)?;
+        // Read before the log is written, so that a damaged marker changes nothing.
+        let retired = paths
+            .iter()
+            .zip(&images)
+            .map(|(path, image)| {
+                crate::retired::is_retired(path, image).map_err(|error| RestoreError::Marker {
+                    path: path.clone(),
+                    kind: error.kind(),
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         if let Some((mark, found)) = decided {
             let file = |i: usize| (paths[i].as_path(), images[i].as_slice());
             let files: Vec<_> = found.into_iter().map(file).collect();
@@ -187,14 +202,25 @@ impl Engine {
             .into_iter()
             .map(|path| canonical_destination(&path).unwrap_or(path))
             .collect();
-        let registered = paths.iter().cloned().map(Some).zip(images);
+        // Retired files are not published again, only queued for removal.
+        let mut pending = Vec::new();
+        let files = paths.iter().cloned().zip(images).zip(retired);
+        let live = files.filter_map(|((path, image), retired)| {
+            if retired {
+                pending.push(RetiredSegment::released(path, image.len() as u64));
+                return None;
+            }
+            Some((Some(path), image))
+        });
+        let engine = Self::with_images(head, live);
         Ok(Self {
-            reserved: paths.clone(),
+            writer: Mutex::new(pending),
+            reserved: paths,
             outside: Mutex::new(Outside {
                 log: Some((created_ns, bytes.len())),
                 ..Outside::default()
             }),
-            ..Self::with_images(head, registered)
+            ..engine
         })
     }
 

@@ -23,6 +23,11 @@ pub enum RestoreError {
     Wal(StorageError),
     Head(HeadError),
     Checkpoint(CheckpointError),
+    /// The retired marker of a supplied file could not be read.
+    Marker {
+        path: std::path::PathBuf,
+        kind: std::io::ErrorKind,
+    },
 }
 
 /// Bounded per-series buffers for samples acknowledged during ingestion.

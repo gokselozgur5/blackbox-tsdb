@@ -23,6 +23,16 @@ impl RetiredSegment {
             unlinked: false,
         }
     }
+
+    /// A file that was retired before a restart, so that no snapshot holds it.
+    pub(crate) fn released(path: PathBuf, size_bytes: u64) -> Self {
+        Self {
+            path,
+            size_bytes,
+            generation: Weak::new(),
+            unlinked: false,
+        }
+    }
 }
 
 /// Remove the files whose last snapshot is released.
