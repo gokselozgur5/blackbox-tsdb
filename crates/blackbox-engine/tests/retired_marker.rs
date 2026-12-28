@@ -1,5 +1,6 @@
 use blackbox_engine::{
     engine::{Engine, EngineError},
+    expire::ExpireError,
     head::Head,
     retention::RetentionPolicy,
     seal::SealError,
@@ -99,4 +100,26 @@ fn a_retired_image_is_not_published_into_its_own_file_again() {
         matches!(refused, Err(EngineError::Seal(SealError::Collision))),
         "{refused:?}"
     );
+}
+
+#[test]
+fn a_marker_that_cannot_be_written_retires_nothing() {
+    let store = Store::new("unwritable");
+    let engine = Engine::new(Head::new(1, 4));
+    store.seal(&engine, "a.seg", 1);
+    store.seal(&engine, "b.seg", 2);
+    // A directory in the staging place of the second marker.
+    fs::create_dir(store.0.join("b.seg.retired.tmp")).unwrap();
+
+    let failed = engine.expire(ALL, 2);
+
+    assert!(
+        matches!(failed, Err(ExpireError::Mark { .. })),
+        "{failed:?}"
+    );
+    assert!(!store.0.join("a.seg.retired").exists());
+    let snapshot = engine.snapshot().unwrap();
+    assert_eq!(snapshot.levels().unwrap().len(), 2);
+    fs::remove_dir(store.0.join("b.seg.retired.tmp")).unwrap();
+    assert_eq!(engine.expire(ALL, 2).unwrap(), 2);
 }
