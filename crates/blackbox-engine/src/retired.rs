@@ -15,6 +15,12 @@ pub fn marker_path(segment: &Path) -> PathBuf {
     name.into()
 }
 
+/// A name that is too long for a marker cannot have one.
+fn absent(error: &io::Error) -> bool {
+    use io::ErrorKind::{InvalidFilename, NotFound};
+    matches!(error.kind(), NotFound | InvalidFilename)
+}
+
 // magic, image length and crc, then the crc of all bytes before it.
 // Integers are little-endian.
 fn encode(image: &[u8]) -> Vec<u8> {
@@ -31,15 +37,7 @@ fn encode(image: &[u8]) -> Vec<u8> {
 pub fn is_retired(segment: &Path, image: &[u8]) -> io::Result<bool> {
     let bytes = match fs::read(marker_path(segment)) {
         Ok(bytes) => bytes,
-        // A name too long for a marker cannot have one.
-        Err(error)
-            if matches!(
-                error.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::InvalidFilename
-            ) =>
-        {
-            return Ok(false)
-        }
+        Err(error) if absent(&error) => return Ok(false),
         Err(error) => return Err(error),
     };
     let sound = bytes.len() == 20
@@ -61,10 +59,13 @@ pub(crate) fn mark(segment: &Path, image: &[u8]) -> io::Result<()> {
 /// and add each marked path to `written`.
 pub(crate) fn mark_all(segment: &Path, image: &[u8], written: &mut Vec<PathBuf>) -> io::Result<()> {
     let directory = segment.parent().ok_or(io::ErrorKind::InvalidInput)?;
-    let mut files = vec![(segment.to_path_buf(), image.to_vec())];
+    // The segment goes last: after a stop in between it still stands for the
+    // files that have no marker yet.
+    let mut files = Vec::new();
     for replaced in crate::replaces::read(segment, image)? {
         files.extend(replaced.locate(directory)?);
     }
+    files.push((segment.to_path_buf(), image.to_vec()));
     for (path, image) in files {
         if !is_retired(&path, &image)? {
             written.push(path.clone());
@@ -77,8 +78,10 @@ pub(crate) fn mark_all(segment: &Path, image: &[u8], written: &mut Vec<PathBuf>)
 /// Remove the marker of `segment`, but only once the segment itself is gone.
 pub(crate) fn remove_orphan(segment: &Path) -> io::Result<()> {
     let marker = marker_path(segment);
-    if fs::symlink_metadata(&marker).is_err() {
-        return Ok(());
+    match fs::symlink_metadata(&marker) {
+        Ok(_) => {}
+        Err(error) if absent(&error) => return Ok(()),
+        Err(error) => return Err(error),
     }
     match fs::symlink_metadata(segment) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
