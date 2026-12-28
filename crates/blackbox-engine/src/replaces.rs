@@ -67,3 +67,44 @@ pub(crate) fn write(segment: &Path, output: &[u8], entries: &[Replaced]) -> io::
     let parent = destination.parent().ok_or(io::ErrorKind::InvalidInput)?;
     fs::File::open(parent)?.sync_all()
 }
+
+/// Returns the images that `segment`, holding `output`, stands for.
+///
+/// A segment without a list, or with a list that was written for another
+/// output of the same name, replaces nothing.
+pub fn read(segment: &Path, output: &[u8]) -> io::Result<Vec<Replaced>> {
+    let bytes = match fs::read(list_path(segment)) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
+    decode(&bytes, output).ok_or_else(|| {
+        let message = format!("{}: damaged replaces list", segment.display());
+        io::Error::new(io::ErrorKind::InvalidData, message)
+    })
+}
+
+fn take<'a, const N: usize>(rest: &mut &'a [u8]) -> Option<&'a [u8; N]> {
+    let (head, tail) = rest.split_first_chunk::<N>()?;
+    *rest = tail;
+    Some(head)
+}
+
+fn decode(bytes: &[u8], output: &[u8]) -> Option<Vec<Replaced>> {
+    let (body, check) = bytes.split_last_chunk::<4>()?;
+    let mut rest = body.strip_prefix(MAGIC)?;
+    (u32::from_le_bytes(*check) == crc32c(body)).then_some(())?;
+    let len = u64::from_le_bytes(*take(&mut rest)?);
+    let crc = u32::from_le_bytes(*take(&mut rest)?);
+    let ours = len == output.len() as u64 && crc == crc32c(output);
+    let mut entries = Vec::new();
+    while !rest.is_empty() {
+        let len = u64::from_le_bytes(*take(&mut rest)?);
+        let crc = u32::from_le_bytes(*take(&mut rest)?);
+        let size = usize::from(u16::from_le_bytes(*take(&mut rest)?));
+        let name = rest.get(..size)?.to_vec();
+        rest = &rest[size..];
+        entries.push(Replaced { name, len, crc });
+    }
+    Some(if ours { entries } else { Vec::new() })
+}
