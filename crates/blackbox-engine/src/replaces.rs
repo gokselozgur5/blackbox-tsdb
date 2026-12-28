@@ -35,3 +35,35 @@ pub fn list_path(segment: &Path) -> PathBuf {
     name.push(".replaces");
     name.into()
 }
+
+// magic, output length and crc, then per entry length, crc, name length and
+// name, then the crc of all bytes before it. Integers are little-endian.
+fn encode(output: &[u8], entries: &[Replaced]) -> io::Result<Vec<u8>> {
+    let mut bytes = MAGIC.to_vec();
+    bytes.extend((output.len() as u64).to_le_bytes());
+    bytes.extend(crc32c(output).to_le_bytes());
+    for entry in entries {
+        let size = u16::try_from(entry.name.len()).map_err(|_| io::ErrorKind::InvalidInput)?;
+        bytes.extend(entry.len.to_le_bytes());
+        bytes.extend(entry.crc.to_le_bytes());
+        bytes.extend(size.to_le_bytes());
+        bytes.extend(&entry.name);
+    }
+    bytes.extend(crc32c(&bytes).to_le_bytes());
+    Ok(bytes)
+}
+
+/// Durably write the list of `segment` before the `output` image is published.
+pub(crate) fn write(segment: &Path, output: &[u8], entries: &[Replaced]) -> io::Result<()> {
+    let bytes = encode(output, entries)?;
+    let destination = list_path(segment);
+    let mut staging = destination.clone().into_os_string();
+    staging.push(".tmp");
+    crate::retire::unlink_file(Path::new(&staging))?;
+    let mut file = fs::File::create_new(&staging)?;
+    file.write_all(&bytes)?;
+    file.sync_all()?;
+    fs::rename(&staging, &destination)?;
+    let parent = destination.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    fs::File::open(parent)?.sync_all()
+}
