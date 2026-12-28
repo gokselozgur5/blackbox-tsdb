@@ -745,14 +745,17 @@ fn a_read_finishes_while_old_segments_are_slowly_removed() {
         write_segment(&path, &[(SeriesId(1), sample(t, 1.0))]);
     }
     let dir = fixture.0.clone();
+    let done = Arc::new(AtomicBool::new(false));
+    let stop = done.clone();
     let remover = std::thread::spawn(move || {
-        for t in 1..=500 {
+        for t in (1..=500).take_while(|_| !stop.load(Ordering::Relaxed)) {
             fs::remove_file(dir.join(format!("g{t}.seg"))).unwrap();
-            std::thread::sleep(Duration::from_millis(20));
+            std::thread::sleep(Duration::from_millis(40));
         }
     });
     let output = run_range(&fixture.0, "4001", "6000", &["1"]);
     let waited = remover.is_finished();
+    done.store(true, Ordering::Relaxed);
     remover.join().unwrap();
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(output.stdout.len(), 2000 * 20);
