@@ -579,3 +579,34 @@ fn a_read_does_not_miss_a_merge_when_an_unread_name_is_reused() {
     assert_eq!(output.status.code(), Some(0), "{stderr}");
     assert_eq!(output.stdout, [1, 2, 4].map(|t| row(1, t, 1.0)).concat());
 }
+
+#[test]
+fn a_read_after_compaction_returns_each_sample_once() {
+    use blackbox_engine::compaction::plan_compaction;
+    let fixture = Fixture::create();
+    let at = |name: &str| fixture.0.join(name);
+    let engine = Engine::new(Head::new(2, 8));
+    write_wal(&at("ingest.wal"), &[]);
+    let mut file = lock_wal(&fixture.0);
+    let mut wal = WalAppender::open(&mut file).unwrap();
+    for (name, level, value) in [("z.seg", 0, 1.0), ("a.seg", 1, 4.0)] {
+        let input = (SeriesId(1), sample(2, value));
+        engine.append(&mut wal, input.0, input.1).unwrap();
+        engine
+            .seal_file_at_level(&at(name), segment_image(&[input]), level)
+            .unwrap();
+    }
+    drop(wal);
+    drop(file);
+    // The samples are in the segments; the log only gave them to the engine.
+    fs::remove_file(at("ingest.wal")).unwrap();
+    let pinned = engine.snapshot().unwrap();
+    let inventory = pinned.levels().unwrap();
+    let plan = plan_compaction(&inventory, 0, u64::MAX).unwrap().unwrap();
+    let both = segment_image(&[(SeriesId(1), sample(2, 1.0)), (SeriesId(1), sample(2, 4.0))]);
+    assert_eq!(run_range(&fixture.0, "0", "9", &["1"]).stdout.len(), 40);
+    engine
+        .compact_file(&pinned, &plan, &at("c.seg"), both)
+        .unwrap();
+    assert_eq!(run_range(&fixture.0, "0", "9", &["1"]).stdout.len(), 40);
+}
