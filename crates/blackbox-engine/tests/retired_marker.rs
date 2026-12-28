@@ -1,7 +1,7 @@
 use blackbox_engine::{
     engine::{Engine, EngineError},
     expire::ExpireError,
-    head::Head,
+    head::{Head, RestoreError},
     retention::RetentionPolicy,
     seal::SealError,
 };
@@ -122,4 +122,49 @@ fn a_marker_that_cannot_be_written_retires_nothing() {
     assert_eq!(snapshot.levels().unwrap().len(), 2);
     fs::remove_dir(store.0.join("b.seg.retired.tmp")).unwrap();
     assert_eq!(engine.expire(ALL, 2).unwrap(), 2);
+}
+
+/// Recovers from the named files of `store`.
+fn recover(store: &Store, names: &[&str]) -> Result<Engine, RestoreError> {
+    let sealed = names.iter().map(|name| {
+        let path = store.0.join(name);
+        let image = fs::read(&path).unwrap();
+        (path, image)
+    });
+    Engine::recover(Head::new(1, 4), sealed.collect(), &mut store.wal())
+}
+
+#[test]
+fn a_recovered_retired_file_is_queued_for_removal() {
+    let store = Store::new("queued");
+    let engine = Engine::new(Head::new(1, 4));
+    store.seal(&engine, "a.seg", 1);
+    assert_eq!(engine.expire(ALL, 1).unwrap(), 1);
+
+    let engine = recover(&store, &["a.seg"]).unwrap();
+
+    assert!(engine.snapshot().unwrap().levels().unwrap().is_empty());
+    engine.retry_retired().unwrap();
+    assert!(!store.0.join("a.seg").exists());
+    assert!(!store.0.join("a.seg.retired").exists());
+}
+
+#[test]
+fn a_damaged_marker_stops_recovery() {
+    let store = Store::new("damaged");
+    store.seal(&Engine::new(Head::new(1, 4)), "a.seg", 1);
+    fs::write(store.0.join("a.seg.retired"), b"BRT1").unwrap();
+
+    let refused = recover(&store, &["a.seg"]).err();
+
+    assert!(
+        matches!(
+            refused,
+            Some(RestoreError::Marker {
+                kind: std::io::ErrorKind::InvalidData,
+                ..
+            })
+        ),
+        "{refused:?}"
+    );
 }
