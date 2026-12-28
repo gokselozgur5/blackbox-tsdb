@@ -203,7 +203,7 @@ impl Engine {
                 })
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let mut listed = Vec::new();
+        let mut lists = Vec::new();
         for (path, image) in paths.iter().zip(&images) {
             let entries = replaces::read(path, image).map_err(|error| RestoreError::Replaces {
                 path: path.clone(),
@@ -211,8 +211,20 @@ impl Engine {
             })?;
             // Queuing the file that owns the list would remove the only copy.
             let own = Replaced::new(path, image);
-            listed.extend(entries.into_iter().filter(|entry| *entry != own));
+            let entries: Vec<_> = entries.into_iter().filter(|entry| *entry != own).collect();
+            lists.push((own, entries));
         }
+        // With a reused name two files can list each other. The later output
+        // has the longer list and stays; files with equal lists both stay.
+        let replaced: Vec<_> = lists
+            .iter()
+            .map(|(own, entries)| {
+                lists.iter().any(|(other, listed)| {
+                    listed.contains(own)
+                        && (!entries.contains(other) || listed.len() > entries.len())
+                })
+            })
+            .collect();
         if let Some((mark, found)) = decided {
             let file = |i: usize| (paths[i].as_path(), images[i].as_slice());
             let files: Vec<_> = found.into_iter().map(file).collect();
@@ -224,9 +236,13 @@ impl Engine {
             .collect();
         // Retired and replaced files are not published, only queued for removal.
         let mut pending = Vec::new();
-        let files = paths.iter().cloned().zip(images).zip(retired);
-        let live = files.filter_map(|((path, image), retired)| {
-            if retired || listed.contains(&Replaced::new(&path, &image)) {
+        let files = paths
+            .iter()
+            .cloned()
+            .zip(images)
+            .zip(retired.into_iter().zip(replaced));
+        let live = files.filter_map(|((path, image), (retired, replaced))| {
+            if retired || replaced {
                 pending.push(RetiredSegment::released(path, image.len() as u64));
                 return None;
             }
