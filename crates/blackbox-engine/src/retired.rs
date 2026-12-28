@@ -1,5 +1,6 @@
 //! The `<segment>.retired` file: retention removed this image from the inventory.
 
+use crate::replaces::is_absent;
 use blackbox_wal::crc32c;
 use std::{
     fs, io,
@@ -13,12 +14,6 @@ pub fn marker_path(segment: &Path) -> PathBuf {
     let mut name = segment.as_os_str().to_owned();
     name.push(".retired");
     name.into()
-}
-
-/// A name that is too long for a marker cannot have one.
-fn absent(error: &io::Error) -> bool {
-    use io::ErrorKind::{InvalidFilename, NotFound};
-    matches!(error.kind(), NotFound | InvalidFilename)
 }
 
 // magic, image length and crc, then the crc of all bytes before it.
@@ -35,9 +30,10 @@ fn encode(image: &[u8]) -> Vec<u8> {
 ///
 /// A marker that was written for another image of the same name says nothing.
 pub fn is_retired(segment: &Path, image: &[u8]) -> io::Result<bool> {
-    let bytes = match fs::read(marker_path(segment)) {
+    let marker = marker_path(segment);
+    let bytes = match fs::read(&marker) {
         Ok(bytes) => bytes,
-        Err(error) if absent(&error) => return Ok(false),
+        Err(error) if is_absent(&marker, &error) => return Ok(false),
         Err(error) => return Err(error),
     };
     let sound = bytes.len() == 20
@@ -80,7 +76,7 @@ pub(crate) fn remove_orphan(segment: &Path) -> io::Result<()> {
     let marker = marker_path(segment);
     match fs::symlink_metadata(&marker) {
         Ok(_) => {}
-        Err(error) if absent(&error) => return Ok(()),
+        Err(error) if is_absent(&marker, &error) => return Ok(()),
         Err(error) => return Err(error),
     }
     match fs::symlink_metadata(segment) {

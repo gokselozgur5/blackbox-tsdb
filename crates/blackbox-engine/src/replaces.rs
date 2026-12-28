@@ -78,9 +78,9 @@ pub(crate) fn write(segment: &Path, output: &[u8], entries: &[Replaced]) -> io::
     crate::retire::write_durably(&list_path(segment), &bytes)
 }
 
-// A file name over 255 bytes cannot belong to any list. A path that is too long
-// says nothing about the list, which can exist under a shorter path.
-fn is_absent(list: &Path, error: &io::Error) -> bool {
+// A file name over 255 units cannot belong to any sidecar file. A path that is
+// too long says nothing about the file, which can exist under a shorter path.
+pub(crate) fn is_absent(list: &Path, error: &io::Error) -> bool {
     match error.kind() {
         io::ErrorKind::NotFound => true,
         io::ErrorKind::InvalidFilename => list.file_name().is_some_and(|name| name.len() > 255),
