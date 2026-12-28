@@ -8,6 +8,7 @@ use std::time::SystemTime;
 
 use blackbox_engine::checkpoint::{unsealed_records, CheckpointError};
 use blackbox_engine::head::RestoreError;
+use blackbox_engine::replaces::{self, Replaced};
 use blackbox_query::merge::merge;
 use blackbox_segment::blocks::{Sample as BlockSample, SeriesId as BlockSeries};
 use blackbox_segment::footer::SegmentError;
@@ -259,9 +260,22 @@ fn load_segments(
         known.sort_by(|a, b| a.0.cmp(&b.0));
         if !changed {
             known.retain(|(path, ..)| listed.binary_search_by(|(name, _)| name.cmp(path)).is_ok());
+            drop_replaced(&mut known)?;
             return Ok(known);
         }
     }
+}
+
+/// Drops the images that a compaction output among `segments` stands for.
+fn drop_replaced(segments: &mut Vec<Segment>) -> Result<(), RangeError> {
+    let mut replaced = Vec::new();
+    for (path, image, _) in segments.iter() {
+        replaced.extend(replaces::read(path, image).map_err(RangeError::Io)?);
+    }
+    if !replaced.is_empty() {
+        segments.retain(|(path, image, _)| !replaced.contains(&Replaced::new(path, image)));
+    }
+    Ok(())
 }
 
 /// Returns the log bytes, or `None` for a log that is missing or has no header yet.
