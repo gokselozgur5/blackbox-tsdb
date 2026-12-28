@@ -610,3 +610,42 @@ fn a_read_after_compaction_returns_each_sample_once() {
         .unwrap();
     assert_eq!(run_range(&fixture.0, "0", "9", &["1"]).stdout.len(), 40);
 }
+
+#[test]
+fn a_read_leaves_out_retired_segments_and_what_they_replaced() {
+    use blackbox_engine::{compaction::plan_compaction, retention::RetentionPolicy};
+    let fixture = Fixture::create();
+    let at = |name: &str| fixture.0.join(name);
+    let engine = Engine::new(Head::new(2, 8));
+    write_wal(&at("ingest.wal"), &[]);
+    let mut file = lock_wal(&fixture.0);
+    let mut wal = WalAppender::open(&mut file).unwrap();
+    let one = |t_ns| (SeriesId(1), sample(t_ns, 1.0));
+    for (name, level, t_ns) in [("a.seg", 0, 1), ("b.seg", 1, 1), ("c.seg", 3, 3)] {
+        engine.append(&mut wal, SeriesId(1), one(t_ns).1).unwrap();
+        engine
+            .seal_file_at_level(&at(name), segment_image(&[one(t_ns)]), level)
+            .unwrap();
+    }
+    drop(wal);
+    drop(file);
+    fs::remove_file(at("ingest.wal")).unwrap();
+    let rows = || run_range(&fixture.0, "0", "9", &["1"]).stdout;
+    // a.seg and b.seg become d.seg, and stay on disk behind the older snapshot.
+    let pinned = engine.snapshot().unwrap();
+    let inventory = pinned.levels().unwrap();
+    let plan = plan_compaction(&inventory, 0, u64::MAX).unwrap().unwrap();
+    let merged = segment_image(&[one(1), one(1)]);
+    engine
+        .compact_file(&pinned, &plan, &at("d.seg"), merged)
+        .unwrap();
+    let policy = RetentionPolicy {
+        max_age_ns: Some(0),
+        max_bytes: None,
+    };
+
+    assert_eq!(engine.expire(policy, 3).unwrap(), 1);
+
+    assert!(at("a.seg").exists() && at("d.seg").exists());
+    assert_eq!(rows(), row(1, 3, 1.0));
+}
