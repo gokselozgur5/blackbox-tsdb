@@ -78,12 +78,22 @@ pub(crate) fn write(segment: &Path, output: &[u8], entries: &[Replaced]) -> io::
     crate::retire::write_durably(&list_path(segment), &bytes)
 }
 
+// The unit of the 255 limit: UTF-16 units on APFS, bytes elsewhere.
+fn name_units(name: &std::ffi::OsStr) -> usize {
+    match name.to_str() {
+        Some(text) if cfg!(target_os = "macos") => text.encode_utf16().count(),
+        _ => name.len(),
+    }
+}
+
 // A file name over 255 units cannot belong to any sidecar file. A path that is
 // too long says nothing about the file, which can exist under a shorter path.
 pub(crate) fn is_absent(list: &Path, error: &io::Error) -> bool {
     match error.kind() {
         io::ErrorKind::NotFound => true,
-        io::ErrorKind::InvalidFilename => list.file_name().is_some_and(|name| name.len() > 255),
+        io::ErrorKind::InvalidFilename => {
+            list.file_name().is_some_and(|name| name_units(name) > 255)
+        }
         _ => false,
     }
 }
