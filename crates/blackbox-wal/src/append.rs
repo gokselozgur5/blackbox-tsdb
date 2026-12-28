@@ -23,22 +23,32 @@ pub enum BatchError {
 }
 
 // Sample records that no committed seal covers, and how many of them the
-// last begin mark saw.
+// last begin mark saw. `last` is a committed mark that no other mark followed
+// and how many records it covered.
 #[derive(Default)]
 struct Coverage {
     unsealed: usize,
     cut: usize,
+    last: Option<(SealMark, usize)>,
 }
 
 impl Coverage {
-    fn mark(&mut self, kind: MarkKind) {
-        match kind {
+    fn mark(&mut self, mark: &SealMark) {
+        let last = self.last.take();
+        match mark.kind() {
             MarkKind::Begin => self.cut = self.unsealed,
             MarkKind::Committed => {
-                self.unsealed = self.unsealed.saturating_sub(self.cut);
+                let covered = self.cut.min(self.unsealed);
+                self.unsealed -= covered;
+                self.last = Some((mark.clone(), covered));
                 self.cut = 0;
             }
-            MarkKind::Aborted => self.cut = 0,
+            // Directly after its committed mark, this takes the commit back.
+            MarkKind::Aborted => {
+                let taken_back = last.filter(|(commit, _)| commit.aborted() == *mark);
+                self.unsealed += taken_back.map_or(0, |(_, covered)| covered);
+                self.cut = 0;
+            }
         }
     }
 }
@@ -60,7 +70,7 @@ fn scan_timestamps(bytes: &[u8]) -> Result<Scan, AppendError> {
                 timestamps.insert(series, sample.t_ns);
                 coverage.unsealed += 1;
             }
-            WalRecord::Mark(mark) => coverage.mark(mark.kind()),
+            WalRecord::Mark(mark) => coverage.mark(&mark),
         }
         offset += consumed;
     }
@@ -135,7 +145,7 @@ impl<'a, B: crate::AppendIo + ?Sized> WalAppender<'a, B> {
         let end = self.batch_end(&[])?;
         let bytes = mark.encode(end as u64).map_err(AppendError::Storage)?;
         self.persist(&bytes)?;
-        self.coverage.mark(mark.kind());
+        self.coverage.mark(mark);
         Ok(())
     }
 
@@ -197,6 +207,14 @@ impl<'a, B: crate::AppendIo + ?Sized> WalAppender<'a, B> {
     /// Returns the number of sample records that no committed seal mark covers.
     pub fn unsealed_records(&self) -> usize {
         self.coverage.unsealed
+    }
+
+    /// Returns how many records `commit` covered if it is the last seal mark
+    /// of the log, so that its aborted form would take the commit back.
+    pub fn records_taken_back(&self, commit: &SealMark) -> Option<usize> {
+        let last = self.coverage.last.as_ref();
+        last.filter(|(mark, _)| mark == commit)
+            .map(|&(_, covered)| covered)
     }
 
     /// Returns the creation time that the header held when the session opened.
