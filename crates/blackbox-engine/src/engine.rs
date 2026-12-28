@@ -8,7 +8,7 @@ pub use pin_report::PinReport;
 use crate::{
     budget::BudgetError,
     checkpoint,
-    expire::{expired_paths, ExpireError},
+    expire::{expired_paths, mark_expired, ExpireError},
     head::{Head, HeadError, RestoreError},
     retention::RetentionPolicy,
     retire::{self, same_destination, same_file, RetiredSegment},
@@ -263,13 +263,24 @@ impl Engine {
     ///
     /// Supply a nondecreasing watermark in the sample time domain. Segments
     /// published by `seal` have no registered file and remain outside retention.
+    ///
+    /// A `<file>.retired` marker is durable for every expired file before the
+    /// new inventory is published, so [Self::recover] leaves the file out. If
+    /// a marker cannot be written, nothing is retired.
     pub fn expire(&self, policy: RetentionPolicy, watermark_ns: i64) -> Result<usize, ExpireError> {
         let mut pending = self.writer.lock().map_err(|_| ExpireError::Poisoned)?;
-        let mut state = self.state.lock().map_err(|_| ExpireError::Poisoned)?;
-        let paths = expired_paths(&state, policy, watermark_ns)?;
+        // Only the holder of the writer lock changes the state, so readers need
+        // not wait while the markers are written.
+        let current = self
+            .state
+            .lock()
+            .map_err(|_| ExpireError::Poisoned)?
+            .clone();
+        let paths = expired_paths(&current, policy, watermark_ns)?;
         let count = paths.len();
         if count != 0 {
-            let mut next = state.clone();
+            mark_expired(&current, &paths)?;
+            let mut next = current.clone();
             Arc::make_mut(&mut next.sealed).retain(|segment| {
                 if let Some(path) = segment
                     .path
@@ -282,7 +293,7 @@ impl Engine {
                     true
                 }
             });
-            *state = next;
+            *self.state.lock().map_err(|_| ExpireError::Poisoned)? = next;
         }
         Ok(count)
     }
