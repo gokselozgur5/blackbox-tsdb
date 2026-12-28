@@ -81,3 +81,21 @@ fn only_a_committed_seal_covers_the_records_its_begin_saw() {
     assert_eq!(wal.unsealed_records(), 1);
     assert_eq!(reopened_count(&mut log), 1);
 }
+
+#[test]
+fn an_aborted_mark_after_its_commit_restores_the_covered_records() {
+    let mut log = empty_log();
+    let mut wal = WalAppender::open(&mut log).unwrap();
+    wal.append_batch(&[SAMPLE, SAMPLE]).unwrap();
+    let begin = SealMark::begin(1, 2, b"segment").unwrap();
+    wal.append_mark(&begin).unwrap();
+    wal.append_mark(&begin.committed()).unwrap();
+    wal.append(SAMPLE.0, SAMPLE.1).unwrap();
+    assert_eq!(wal.records_taken_back(&begin.committed()), Some(2));
+    let mut wal = WalAppender::open(&mut log).unwrap();
+    assert_eq!(wal.records_taken_back(&begin.committed()), Some(2));
+    wal.append_mark(&begin.aborted()).unwrap();
+    assert_eq!(wal.records_taken_back(&begin.committed()), None);
+    assert_eq!(wal.unsealed_records(), 3);
+    assert_eq!(reopened_count(&mut log), 3);
+}
