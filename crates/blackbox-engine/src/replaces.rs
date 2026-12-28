@@ -1,4 +1,7 @@
 //! The `<output>.replaces` file: the images that a compaction output stands for.
+//!
+//! A compaction output name may be at most 242 bytes, so that the name of its
+//! staging list (name + `.replaces.tmp`) stays within 255 bytes.
 
 use blackbox_wal::crc32c;
 use std::{
