@@ -11,6 +11,7 @@ pub mod replaces;
 mod reservations;
 pub mod retention;
 mod retire;
+pub mod retired;
 mod rewrite;
 pub mod seal;
 pub mod snapshot;
