@@ -18,7 +18,8 @@ use std::{
 /// The seal marks of a log do not allow it to be restored.
 #[derive(Debug, PartialEq, Eq)]
 pub enum CheckpointError {
-    /// The mark at `offset` does not close an open seal of the same image.
+    /// The mark at `offset` does not close an open seal of the same image, and
+    /// is no abort directly after the commit of that image.
     UnmatchedMark { offset: u64 },
     /// The seal begun at `offset` is unresolved; only recovery can decide it.
     OpenSeal { offset: u64 },
@@ -313,6 +314,8 @@ pub(crate) fn scan(wal: &[u8]) -> Result<Log, RestoreError> {
     let mut open: Option<(SealMark, usize, u64)> = None;
     let mut followed = Vec::new();
     let mut committed = Vec::new();
+    // No mark followed the last committed one.
+    let mut committed_last = false;
     let mut offset = WAL_HEADER_LEN;
     while offset < wal.len() {
         let (record, consumed) =
@@ -322,6 +325,25 @@ pub(crate) fn scan(wal: &[u8]) -> Result<Log, RestoreError> {
             WalRecord::Mark(mark) if mark.kind() == MarkKind::Begin => {
                 let next = (mark, unsealed.len(), offset as u64);
                 followed.extend(open.replace(next).map(|(earlier, ..)| earlier));
+                committed_last = false;
+            }
+            // The commit was not acknowledged: its sync failed. The samples are
+            // unsealed again and its file must not be read beside them.
+            WalRecord::Mark(mark)
+                if mark.kind() == MarkKind::Aborted
+                    && committed_last
+                    && committed
+                        .last()
+                        .is_some_and(|(begin, _): &(SealMark, Records)| {
+                            mark == begin.aborted()
+                        }) =>
+            {
+                if let Some((begin, mut records)) = committed.pop() {
+                    records.append(&mut unsealed);
+                    unsealed = records;
+                    followed.push(begin);
+                }
+                committed_last = false;
             }
             WalRecord::Mark(mark) => {
                 let unmatched = CheckpointError::UnmatchedMark {
@@ -331,7 +353,8 @@ pub(crate) fn scan(wal: &[u8]) -> Result<Log, RestoreError> {
                     .take()
                     .filter(|(begin, ..)| mark == begin.committed() || mark == begin.aborted())
                     .ok_or(RestoreError::Checkpoint(unmatched))?;
-                if mark.kind() == MarkKind::Committed {
+                committed_last = mark.kind() == MarkKind::Committed;
+                if committed_last {
                     committed.push((begin, unsealed.drain(..cut).collect()));
                 }
             }

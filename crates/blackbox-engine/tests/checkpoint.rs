@@ -319,6 +319,13 @@ fn a_resolution_without_its_open_seal_is_refused() {
         vec![begin.aborted()],
         vec![begin.clone(), other.committed()],
         vec![begin.clone(), begin.aborted(), begin.committed()],
+        vec![begin.clone(), begin.committed(), other.aborted()],
+        vec![
+            begin.clone(),
+            begin.committed(),
+            begin.aborted(),
+            begin.aborted(),
+        ],
     ] {
         let store = Store::new("unmatched");
         let mut file = store.wal();
