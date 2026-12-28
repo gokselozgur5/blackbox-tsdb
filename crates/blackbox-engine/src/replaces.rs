@@ -68,6 +68,17 @@ pub(crate) fn write(segment: &Path, output: &[u8], entries: &[Replaced]) -> io::
     fs::File::open(parent)?.sync_all()
 }
 
+/// Remove the list of `segment`, but only once the segment itself is gone.
+pub(crate) fn remove_orphan(segment: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(segment) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            crate::retire::unlink_file(&list_path(segment))
+        }
+        Ok(_) => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
 /// Returns the images that `segment`, holding `output`, stands for.
 ///
 /// A segment without a list, or with a list that was written for another

@@ -91,6 +91,23 @@ fn fresh_destination(
     Ok(())
 }
 
+/// The list for an output: every input and what each input stood for itself.
+fn replaced_images(
+    snapshot: &Snapshot,
+    selected: &[bool],
+) -> std::io::Result<Vec<crate::replaces::Replaced>> {
+    use crate::replaces::{read, Replaced};
+
+    let mut entries = Vec::new();
+    for (segment, _) in snapshot.sealed.iter().zip(selected).filter(|(_, s)| **s) {
+        if let Some(path) = &segment.path {
+            entries.push(Replaced::new(path, &segment.image));
+            entries.extend(read(path, &segment.image)?);
+        }
+    }
+    Ok(entries)
+}
+
 fn discard_unpublished(path: &std::path::Path) -> Result<(), Error> {
     use crate::seal::SealError;
 
@@ -98,7 +115,7 @@ fn discard_unpublished(path: &std::path::Path) -> Result<(), Error> {
         crate::retire::unlink_file(&candidate)
             .map_err(|error| Error::Storage(SealError::Inspect(error)))?;
     }
-    Ok(())
+    crate::replaces::remove_orphan(path).map_err(|error| Error::Storage(SealError::Inspect(error)))
 }
 
 fn replace_segments(
@@ -170,6 +187,10 @@ impl super::Engine {
             storage_path: None,
         });
         drop(pending);
+        let destination = output.path.as_deref().unwrap();
+        replaced_images(&current, &selected)
+            .and_then(|entries| crate::replaces::write(destination, &output.image, &entries))
+            .map_err(|error| Error::Storage(SealError::Write(error)))?;
         seal(storage, &output.image, || ()).map_err(Error::Storage)?;
         let mut pending = self.writer.lock().map_err(|_| Error::Poisoned)?;
         let live = self.snapshot().map_err(|_| Error::Poisoned)?;
