@@ -93,6 +93,8 @@ impl Engine {
     /// Supply images in publication order and a head carrying the limits.
     /// Restored images have no registered file, so retention skips them:
     /// this call takes bytes only. Use [Self::recover] to register files.
+    /// It cannot read retired markers either: leave out every image for which
+    /// [is_retired](crate::retired::is_retired) is true.
     /// See [Head::restored] and [Head::replayed] for the input contract.
     ///
     /// Every generation needs its own destination name. This call learns no

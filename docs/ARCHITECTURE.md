@@ -46,6 +46,23 @@ flowchart TD
 | `.seg` Block | `16+M B` | `block_crc32c: u32 (0..4)`, `series_id: u32 (4..8)`, `samples: u32 (8..12)`, `bit_len: u32 (12..16)`, `bitstream (16..16+M)` |
 | `.seg` Index & Footer | `32*K+16 B` | `K` entries of `(series_id, count, min_t_ns, max_t_ns, offset, len)` followed by `(index_offset: u64, idx_crc32c: u32, *b"GESB")` |
 | `<name>.seg.replaces` | `20+` B | `*b"BRP1"`, `output_len: u64`, `output_crc32c: u32`, one `(len: u64, crc32c: u32, name_len: u16, name)` per replaced image, then `crc32c: u32` of all bytes before it |
+| `<name>.seg.retired` | `20 B` | `*b"BRT1"`, `image_len: u64`, `image_crc32c: u32`, then `crc32c: u32` of all bytes before it |
+
+A `.retired` file says that retention removed the image of that length and checksum from the inventory.
+
+It is written through `<name>.seg.retired.tmp`, synced, renamed and made durable with its directory before `expire` publishes the new inventory.
+
+If one marker cannot be written, `expire` removes the markers it wrote and retires nothing.
+
+The files that a retired compaction output still lists in `.replaces` are marked too.
+
+`recover` leaves a marked file out of the inventory and queues it for cleanup; `range` and `plan` leave it out of their results.
+
+Cleanup removes the segment first and the marker second, and a marker whose segment is gone is removed before its name is published again.
+
+A marker for another image of the same name is ignored, and a damaged marker is an error.
+
+`reopen` takes bytes without names and cannot read markers, so its caller must leave out the images for which `retired::is_retired` is true.
 
 ## 4. Locked Core Rust Types & Trait Contracts
 
