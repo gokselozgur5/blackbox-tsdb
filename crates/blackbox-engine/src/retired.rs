@@ -101,3 +101,37 @@ pub(crate) fn claim(destination: &Path, image: &[u8]) -> io::Result<bool> {
     let marked = fs::symlink_metadata(destination).is_ok() && is_retired(destination, image)?;
     Ok(!marked)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("bbx-retired-{tag}-{}", std::process::id()));
+        fs::create_dir(&dir).expect("create test dir");
+        dir
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_marker_behind_a_too_long_path_is_not_absent() {
+        let dir = test_dir("path");
+        mark(&dir.join("a.seg"), b"x").expect("write marker");
+        // The same file through a path of more than 4096 bytes.
+        let retired = is_retired(&dir.join("./".repeat(2500)).join("a.seg"), b"x");
+        fs::remove_dir_all(&dir).expect("remove test dir");
+        let error = retired.expect_err("the marker exists");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidFilename);
+    }
+
+    #[test]
+    fn long_segment_name_has_no_marker() {
+        let dir = test_dir("long");
+        let segment = dir.join(format!("{}.seg", "a".repeat(246)));
+        let retired = is_retired(&segment, b"x");
+        let removed = remove_orphan(&segment);
+        fs::remove_dir(&dir).expect("remove test dir");
+        assert!(!retired.expect("is retired"));
+        removed.expect("remove orphan");
+    }
+}
