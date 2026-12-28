@@ -40,13 +40,15 @@ pub struct Engine {
 // frame of a failed append. `shrunk` tells that the foreign samples arose
 // because a log with the same created_ns became shorter. Changes need the writer
 // lock.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 struct Outside {
     count: usize,
     foreign: usize,
     log: Option<(i64, usize)>,
     failed: Option<usize>,
     shrunk: bool,
+    /// The committed mark of the last checkpointed seal, if writing it failed.
+    unacknowledged: Option<SealMark>,
 }
 
 impl Outside {
@@ -432,22 +434,37 @@ impl Engine {
                     if found.map_err(EngineError::Seal)? == Destination::Different {
                         return Err(EngineError::Seal(SealError::Collision));
                     }
-                    let logged = wal.unsealed_records();
-                    let sealed = sample_count(image);
                     let mut outside = self.outside()?;
-                    let mut next = *outside;
+                    let taken_back = outside.unacknowledged.as_ref().and_then(|commit| {
+                        let covered = wal.records_taken_back(commit)?;
+                        Some((commit.aborted(), covered))
+                    });
+                    let covered = taken_back.as_ref().map_or(0, |&(_, covered)| covered);
+                    let logged = wal.unsealed_records() + covered;
+                    let sealed = sample_count(image);
+                    let mut next = outside.clone();
                     next.follow(wal.created_ns(), wal.written_end(), sealed);
                     let lost = next.shrunk && next.foreign > 0;
                     if lost || logged + next.foreign > sealed + next.count {
                         return Err(EngineError::UnsealedRecords { logged, sealed });
                     }
                     *outside = next;
+                    drop(outside);
+                    // The samples of the unacknowledged commit are part of this seal.
+                    if let Some((abort, _)) = taken_back {
+                        wal.append_mark(&abort).map_err(EngineError::Checkpoint)?;
+                    }
                     mark.clone()
                 }
                 _ => mark.committed(),
             };
-            wal.append_mark(&record).map_err(EngineError::Checkpoint)?;
+            let written = wal.append_mark(&record);
             let mut outside = self.outside()?;
+            if kind == MarkKind::Committed {
+                // The mark can be in the log although its sync failed.
+                outside.unacknowledged = written.is_err().then_some(record);
+            }
+            written.map_err(EngineError::Checkpoint)?;
             outside.follow(wal.created_ns(), wal.written_end(), sample_count(image));
             if kind == MarkKind::Committed {
                 outside.count = 0;
@@ -464,6 +481,8 @@ impl Engine {
                 let mut outside = self.outside()?;
                 let foreign = std::mem::take(&mut outside.foreign);
                 outside.count += sample_count(image).saturating_sub(foreign);
+                // This file holds the samples of an unacknowledged commit.
+                outside.unacknowledged = None;
             }
             Ok(())
         }
