@@ -130,4 +130,16 @@ mod tests {
         assert!(!retired.expect("is retired"));
         removed.expect("remove orphan");
     }
+
+    #[test]
+    fn an_unreadable_marker_is_named() {
+        let dir = test_dir("named");
+        let segment = dir.join("a.seg");
+        let marker = marker_path(&segment);
+        fs::create_dir(&marker).expect("create directory at the marker path");
+        let retired = is_retired(&segment, b"x");
+        fs::remove_dir_all(&dir).expect("remove test dir");
+        let text = retired.expect_err("unreadable marker").to_string();
+        assert!(text.starts_with(&marker.display().to_string()), "{text}");
+    }
 }
