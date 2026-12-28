@@ -9,6 +9,7 @@ use std::time::SystemTime;
 use blackbox_engine::checkpoint::{unsealed_records, CheckpointError};
 use blackbox_engine::head::RestoreError;
 use blackbox_engine::replaces::{self, Replaced};
+use blackbox_engine::retired;
 use blackbox_query::merge::merge;
 use blackbox_segment::blocks::{Sample as BlockSample, SeriesId as BlockSeries};
 use blackbox_segment::footer::SegmentError;
@@ -278,6 +279,20 @@ fn drop_replaced(segments: &mut Vec<Segment>) -> Result<(), RangeError> {
     Ok(())
 }
 
+/// Drops the images that retention retired. Their files still count for the
+/// seal marks of the log, so call this after the log was matched with them.
+fn drop_retired(segments: &mut Vec<Segment>) -> Result<(), RangeError> {
+    let mut failure = None;
+    segments.retain(|(path, image, _)| match retired::is_retired(path, image) {
+        Ok(retired) => !retired,
+        Err(error) => {
+            failure.get_or_insert(error);
+            true
+        }
+    });
+    failure.map_or(Ok(()), |error| Err(RangeError::Io(error)))
+}
+
 /// Returns the log bytes, or `None` for a log that is missing or has no header yet.
 fn read_log(path: &Path) -> Result<Option<Vec<u8>>, RangeError> {
     if !path.exists() {
@@ -474,6 +489,7 @@ pub fn stream_range(
         Some(bytes) => load_head(bytes, &mut segments)?,
         None => Vec::new(),
     };
+    drop_retired(&mut segments)?;
     let mut sources = Vec::new();
     for &series in channels {
         for samples in channel_cursors(series, &segments, &head, start_ns, end_ns)? {
