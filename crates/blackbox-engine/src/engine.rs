@@ -100,8 +100,9 @@ impl Engine {
     ///
     /// Every generation needs its own destination name. This call learns no
     /// file names, so it cannot read replaces lists and publishes compaction
-    /// inputs next to their output. For the same reason a later seal into the name of an older file with the same
-    /// bytes reports success without writing a second copy.
+    /// inputs next to their output. For the same reason a later seal into the
+    /// name of an older file with the same bytes reports success without
+    /// writing a second copy.
     ///
     /// Images equal to the image of a retried seal are refused with
     /// `ReplacedImage` when there are more of them than this log committed.
@@ -172,6 +173,8 @@ impl Engine {
     /// An image that the [replaces] list of a supplied file names is treated
     /// the same way. A file's own entry in its list is ignored. A list that
     /// cannot be read fails with `Replaces` and changes nothing.
+    /// When two files list each other, only the one with the longer list, the
+    /// later output, is published. With lists of equal length both are.
     ///
     /// [replaces]: crate::replaces
     pub fn recover<B: AppendIo + ?Sized>(
