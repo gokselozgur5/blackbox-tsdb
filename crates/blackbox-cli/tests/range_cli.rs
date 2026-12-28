@@ -695,6 +695,48 @@ fn a_read_returns_each_sample_once_when_an_output_is_removed() {
     assert_eq!(output.stdout.len(), 40);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_read_leaves_out_a_retired_segment_that_is_removed_during_the_read() {
+    use blackbox_engine::retention::RetentionPolicy;
+    let fixture = Fixture::create();
+    let at = |name: &str| fixture.0.join(name);
+    let engine = Engine::new(Head::new(2, 8));
+    write_wal(&at("ingest.wal"), &[]);
+    let mut file = lock_wal(&fixture.0);
+    let mut wal = WalAppender::open(&mut file).unwrap();
+    engine
+        .append(&mut wal, SeriesId(1), sample(1, 1.0))
+        .unwrap();
+    let image = segment_image(&[(SeriesId(1), sample(1, 1.0))]);
+    engine.seal_file_at_level(&at("a.seg"), image, 0).unwrap();
+    drop(wal);
+    drop(file);
+    fs::remove_file(at("ingest.wal")).unwrap();
+    let policy = RetentionPolicy {
+        max_age_ns: Some(0),
+        max_bytes: None,
+    };
+    assert_eq!(engine.expire(policy, 3).unwrap(), 1);
+    assert!(at("a.seg.retired").exists());
+    let made = Command::new("mkfifo").arg(at("y.seg")).status().unwrap();
+    assert!(made.success());
+    let dir = fixture.0.clone();
+    let read = std::thread::spawn(move || run_range(&dir, "0", "99", &["1"]));
+    // This open returns once the reader has read a.seg and opened y.seg.
+    let mut options = fs::OpenOptions::new();
+    let mut pipe = options.write(true).open(at("y.seg")).unwrap();
+    engine.retry_retired().unwrap();
+    assert!(!at("a.seg").exists() && !at("a.seg.retired").exists());
+    let image = segment_image(&[(SeriesId(1), sample(200, 1.0))]);
+    std::io::Write::write_all(&mut pipe, &image).unwrap();
+    drop(pipe);
+    let output = read.join().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    assert!(output.stdout.is_empty(), "{:?}", output.stdout);
+}
+
 #[test]
 fn a_read_finishes_while_old_segments_are_slowly_removed() {
     let fixture = Fixture::create();
@@ -703,14 +745,17 @@ fn a_read_finishes_while_old_segments_are_slowly_removed() {
         write_segment(&path, &[(SeriesId(1), sample(t, 1.0))]);
     }
     let dir = fixture.0.clone();
+    let done = Arc::new(AtomicBool::new(false));
+    let stop = done.clone();
     let remover = std::thread::spawn(move || {
-        for t in 1..=500 {
+        for t in (1..=500).take_while(|_| !stop.load(Ordering::Relaxed)) {
             fs::remove_file(dir.join(format!("g{t}.seg"))).unwrap();
-            std::thread::sleep(Duration::from_millis(20));
+            std::thread::sleep(Duration::from_millis(40));
         }
     });
     let output = run_range(&fixture.0, "4001", "6000", &["1"]);
     let waited = remover.is_finished();
+    done.store(true, Ordering::Relaxed);
     remover.join().unwrap();
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(output.stdout.len(), 2000 * 20);
