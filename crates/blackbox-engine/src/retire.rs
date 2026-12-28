@@ -43,7 +43,8 @@ pub(crate) fn retry(
         } else {
             unlink(&segment.path)
         };
-        match result {
+        // The list of a compaction output goes only after the output itself.
+        match result.and_then(|()| crate::replaces::remove_orphan(&segment.path)) {
             Ok(()) => false,
             Err(source) => {
                 segment.unlinked |= std::fs::symlink_metadata(&segment.path)
