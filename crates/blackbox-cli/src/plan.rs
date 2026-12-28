@@ -1,6 +1,7 @@
 use std::{collections::HashMap, fs, io, io::Write, path::Path, path::PathBuf};
 
 use blackbox_engine::retention::{plan_retention, RetentionPolicy, SealedSegment};
+use blackbox_engine::retired;
 use blackbox_segment::footer::SegmentHeader;
 
 use crate::range::{holds_all, is_gone, list_once, read_segment, Identity, RangeError};
@@ -113,6 +114,10 @@ fn scan<'a>(
             Err(error) if is_gone(&path, &error) => return Ok(None),
             Err(error) => return Err(named(&path, error)),
         };
+        // A retired file is no part of the inventory that retention looks at.
+        if retired::is_retired(&path, &image).map_err(|error| named(&path, error))? {
+            continue;
+        }
         let header = SegmentHeader::parse(&image).map_err(|error| invalid(error.to_string()))?;
         let size = image.len() as u64;
         kept.insert(path.clone(), (opened, header.max_t_ns, size));
