@@ -282,7 +282,8 @@ fn reopen_does_not_read_a_retry_after_an_unsynced_commit_twice() {
 fn an_open_retry_after_an_unsynced_commit_is_not_read_twice() {
     let store = Store::new("unsynced-commit-open");
     let engine = interrupted_at(&store, 6);
-    seal_into(&store, &engine, "g2.seg", None, &[100], true);
+    // The aborted mark of the first commit moves the committed mark to call 5.
+    seal_failing_at(&store, &engine, "g2.seg", None, &[100], Some(5));
     let read = recover(&store, &["g1.seg", "g2.seg"]);
     assert_eq!(read, replaced(&store, "g1.seg"));
     assert_eq!(recover(&store, &["g2.seg"]), Ok(vec![100]));
@@ -595,4 +596,14 @@ fn a_failed_append_of_an_equal_sample_does_not_hide_a_retried_seal() {
     let read = recover(&store, &["g1.seg", "g2.seg"]);
     assert_eq!(read, replaced(&store, "g1.seg"));
     assert_eq!(recover(&store, &["g2.seg"]), Ok(vec![100, 100]));
+}
+
+#[test]
+fn an_unmarked_retry_keeps_the_first_file_of_an_unsynced_commit() {
+    let store = Store::new("unsynced-commit-unmarked");
+    let engine = interrupted_at(&store, 6);
+    engine.seal_file(&store.file("g1.seg"), image()).unwrap();
+    seal_into(&store, &engine, "g2.seg", Some(101), &[101], false);
+    let read = recover(&store, &["g1.seg", "g2.seg"]);
+    assert_eq!(read, Ok(vec![100, 101]));
 }
