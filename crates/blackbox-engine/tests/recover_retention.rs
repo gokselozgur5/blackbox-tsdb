@@ -1,12 +1,12 @@
 use blackbox_engine::{
     compaction::plan_compaction,
     engine::Engine,
-    head::Head,
+    head::{Head, RestoreError},
     replaces::{list_path, read, Replaced},
     retention::RetentionPolicy,
 };
 use blackbox_wal::{crc32c, LockedWal, Sample, SeriesId, WalAppender, WalHeader};
-use std::{fs, path::PathBuf};
+use std::{fs, io::ErrorKind, path::PathBuf};
 
 mod common;
 
@@ -149,5 +149,28 @@ fn recover_keeps_an_output_that_its_own_list_names() {
     assert_eq!(snapshot.scan(SeriesId(1), 0, 9).unwrap().len(), 1);
     engine.retry_retired().unwrap();
     assert!(segment.exists());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn recover_refuses_a_damaged_replaces_list() {
+    let dir = scratch("damaged-list");
+    let segment = dir.join("a.seg");
+    fs::write(list_path(&segment), b"not a list").unwrap();
+    let log = dir.join("head.wal");
+    let header = WalHeader {
+        flags: 0,
+        created_ns: 0,
+    };
+    fs::write(&log, header.encode()).unwrap();
+    let file = fs::OpenOptions::new().read(true).write(true).open(log);
+    let mut log = LockedWal::lock(file.unwrap()).unwrap();
+    let sealed = vec![(segment.clone(), image(2))];
+    let refused = Engine::recover(Head::new(1, 4), sealed, &mut log).err();
+    let expected = RestoreError::Replaces {
+        path: segment,
+        kind: ErrorKind::InvalidData,
+    };
+    assert_eq!(refused, Some(expected));
     fs::remove_dir_all(dir).unwrap();
 }
