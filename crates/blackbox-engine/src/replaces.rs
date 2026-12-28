@@ -68,11 +68,25 @@ pub(crate) fn write(segment: &Path, output: &[u8], entries: &[Replaced]) -> io::
     fs::File::open(parent)?.sync_all()
 }
 
+// A name that is too long for the filesystem cannot belong to any list.
+fn is_absent(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::InvalidFilename
+    )
+}
+
 /// Remove the list of `segment`, but only once the segment itself is gone.
 pub(crate) fn remove_orphan(segment: &Path) -> io::Result<()> {
     match fs::symlink_metadata(segment) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            crate::retire::unlink_file(&list_path(segment))
+            // Without a list there is nothing to unlink, so no directory sync.
+            let list = list_path(segment);
+            match fs::symlink_metadata(&list) {
+                Ok(_) => crate::retire::unlink_file(&list),
+                Err(error) if is_absent(&error) => Ok(()),
+                Err(error) => Err(error),
+            }
         }
         Ok(_) => Ok(()),
         Err(error) => Err(error),
@@ -86,7 +100,7 @@ pub(crate) fn remove_orphan(segment: &Path) -> io::Result<()> {
 pub fn read(segment: &Path, output: &[u8]) -> io::Result<Vec<Replaced>> {
     let bytes = match fs::read(list_path(segment)) {
         Ok(bytes) => bytes,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) if is_absent(&error) => return Ok(Vec::new()),
         Err(error) => return Err(error),
     };
     decode(&bytes, output).ok_or_else(|| {
