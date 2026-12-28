@@ -716,3 +716,47 @@ fn a_read_finishes_while_old_segments_are_slowly_removed() {
     assert_eq!(output.stdout.len(), 2000 * 20);
     assert!(!waited, "the read waited for the removals");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_read_starts_over_when_an_output_is_removed_before_its_list_is_read() {
+    use blackbox_engine::compaction::plan_compaction;
+    let fixture = Fixture::create();
+    let at = |name: &str| fixture.0.join(name);
+    let engine = Engine::new(Head::new(2, 8));
+    write_wal(&at("ingest.wal"), &[]);
+    let mut file = lock_wal(&fixture.0);
+    let mut wal = WalAppender::open(&mut file).unwrap();
+    for (name, level, value) in [("z.seg", 0, 1.0), ("a.seg", 1, 4.0)] {
+        let input = (SeriesId(1), sample(2, value));
+        engine.append(&mut wal, input.0, input.1).unwrap();
+        let image = segment_image(&[input]);
+        engine.seal_file_at_level(&at(name), image, level).unwrap();
+    }
+    drop(wal);
+    drop(file);
+    fs::remove_file(at("ingest.wal")).unwrap();
+    let pinned = engine.snapshot().unwrap();
+    let inventory = pinned.levels().unwrap();
+    let plan = plan_compaction(&inventory, 0, u64::MAX).unwrap().unwrap();
+    let both = segment_image(&[(SeriesId(1), sample(2, 1.0)), (SeriesId(1), sample(2, 4.0))]);
+    engine
+        .compact_file(&pinned, &plan, &at("c.seg"), both.clone())
+        .unwrap();
+    // A pipe in place of the output stops the reader inside the read of c.seg.
+    fs::remove_file(at("c.seg")).unwrap();
+    let made = Command::new("mkfifo").arg(at("c.seg")).status().unwrap();
+    assert!(made.success());
+    let dir = fixture.0.clone();
+    let read = std::thread::spawn(move || run_range(&dir, "0", "9", &["1"]));
+    let mut options = fs::OpenOptions::new();
+    let mut pipe = options.write(true).open(at("c.seg")).unwrap();
+    fs::remove_file(at("c.seg")).unwrap();
+    fs::remove_file(at("c.seg.replaces")).unwrap();
+    std::io::Write::write_all(&mut pipe, &both).unwrap();
+    drop(pipe);
+    let output = read.join().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    assert_eq!(output.stdout.len(), 40);
+}
