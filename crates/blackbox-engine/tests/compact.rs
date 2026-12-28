@@ -306,3 +306,37 @@ fn a_list_without_its_output_replaces_nothing() {
     let z = Replaced::new(&fixture.0.join("z.seg"), &image(&[FIRST]));
     assert!(listed.contains(&z) && listed.len() == 2);
 }
+
+#[test]
+fn a_later_output_lists_earlier_inputs_and_the_list_goes_with_its_output() {
+    let fixture = Fixture::new();
+    let engine = fixture.overlapping();
+    let oldest = engine.snapshot().unwrap();
+    let inventory = oldest.levels().unwrap();
+    let plan = plan_compaction(&inventory, 0, u64::MAX).unwrap().unwrap();
+    let first = fixture.0.join("c.seg");
+    engine
+        .compact_file(&oldest, &plan, &first, replacement())
+        .unwrap();
+    // A level two segment gives the output of level one a group to join.
+    fixture.seal(&engine, "e.seg", 2, &[(2, 8.0)]);
+    let older = engine.snapshot().unwrap();
+    let inventory = older.levels().unwrap();
+    let plan = plan_compaction(&inventory, 1, u64::MAX).unwrap().unwrap();
+    let second = fixture.0.join("d.seg");
+    let all = image(&[&[FIRST, SECOND, &[(2, 8.0)]].concat()]);
+    engine
+        .compact_file(&older, &plan, &second, all.clone())
+        .unwrap();
+    // c.seg and e.seg, and z.seg and a.seg from the list of c.seg.
+    assert_eq!(read(&second, &all).unwrap().len(), 4);
+
+    // Only c.seg is released; the first snapshot still pins z.seg and a.seg.
+    drop(older);
+    let failed = engine.retry_retired_with(|_| Err(io::Error::other("kept")));
+    assert!(failed.is_err() && list_path(&first).exists());
+    engine.retry_retired().unwrap();
+    assert!(!first.exists() && !list_path(&first).exists());
+    assert!(fixture.0.join("z.seg").exists() && list_path(&second).exists());
+    drop(oldest);
+}
