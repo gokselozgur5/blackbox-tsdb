@@ -324,14 +324,24 @@ fn seal_into(
     times: &[i64],
     fails: bool,
 ) {
+    // The committed mark is call 5 after a new sample and call 3 without one.
+    let call = if sample.is_some() { 5 } else { 3 };
+    seal_failing_at(store, engine, name, sample, times, fails.then_some(call));
+}
+
+/// [seal_into] failing at the given call of the log, if any.
+fn seal_failing_at(
+    store: &Store,
+    engine: &Engine,
+    name: &str,
+    sample: Option<i64>,
+    times: &[i64],
+    call: Option<usize>,
+) {
     let mut log = RecordingIo::new(store.wal());
-    if fails {
-        // The committed mark is call 5 after a new sample and call 3 without one.
+    if let Some(call) = call {
         let kind = io::ErrorKind::Other;
-        log.inject(
-            if sample.is_some() { 5 } else { 3 },
-            InjectedFault::Fail { kind },
-        );
+        log.inject(call, InjectedFault::Fail { kind });
     }
     let mut wal = WalAppender::open(&mut log).unwrap();
     if let Some(t_ns) = sample {
@@ -341,7 +351,11 @@ fn seal_into(
     let result = engine.seal_file_checkpointed(&mut wal, &store.file(name), image_of(times));
     let unresolved = matches!(result, Err(EngineError::Checkpoint(_)));
     assert!(
-        if fails { unresolved } else { result.is_ok() },
+        if call.is_some() {
+            unresolved
+        } else {
+            result.is_ok()
+        },
         "{result:?}"
     );
 }
