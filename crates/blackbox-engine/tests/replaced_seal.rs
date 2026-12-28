@@ -607,3 +607,24 @@ fn an_unmarked_retry_keeps_the_first_file_of_an_unsynced_commit() {
     let read = recover(&store, &["g1.seg", "g2.seg"]);
     assert_eq!(read, Ok(vec![100, 101]));
 }
+
+#[test]
+fn the_first_file_of_an_unsynced_commit_is_refused_until_the_retry_covers_it() {
+    for (name, call, refused) in [
+        ("g1.seg", 2, true),
+        ("g1.seg", 3, true),
+        ("g1.seg", 4, false),
+        ("g2.seg", 4, true),
+    ] {
+        let store = Store::new(&format!("unsynced-commit-{call}-{name}"));
+        let engine = interrupted_at(&store, 6);
+        seal_failing_at(&store, &engine, name, None, &[100], Some(call));
+        let read = recover(&store, &["g1.seg"]);
+        let expected = if refused {
+            replaced(&store, "g1.seg")
+        } else {
+            Ok(vec![100])
+        };
+        assert_eq!(read, expected, "retry into {name} failing at {call}");
+    }
+}
