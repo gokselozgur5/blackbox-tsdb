@@ -1,4 +1,9 @@
-use blackbox_engine::{engine::Engine, head::Head, retention::RetentionPolicy};
+use blackbox_engine::{
+    engine::{Engine, EngineError},
+    head::Head,
+    retention::RetentionPolicy,
+    seal::SealError,
+};
 use blackbox_wal::{LockedWal, Sample, SeriesId, WalAppender, WalHeader};
 use std::{fs, path::PathBuf};
 
@@ -56,4 +61,42 @@ fn cleanup_removes_the_marker_after_the_file() {
     engine.retry_retired().unwrap();
     assert!(!store.0.join("a.seg").exists());
     assert!(!store.0.join("a.seg.retired").exists());
+}
+
+#[test]
+fn a_left_over_marker_does_not_outlive_its_name() {
+    let store = Store::new("orphan");
+    let engine = Engine::new(Head::new(1, 4));
+    store.seal(&engine, "a.seg", 1);
+    assert_eq!(engine.expire(ALL, 1).unwrap(), 1);
+    // As after a stop between the two removals of a cleanup.
+    fs::remove_file(store.0.join("a.seg")).unwrap();
+
+    store.seal(&Engine::new(Head::new(1, 4)), "a.seg", 1);
+
+    assert!(!store.0.join("a.seg.retired").exists());
+}
+
+#[test]
+fn a_retired_image_is_not_published_into_its_own_file_again() {
+    let store = Store::new("marked");
+    let engine = Engine::new(Head::new(1, 4));
+    store.seal(&engine, "a.seg", 1);
+    assert_eq!(engine.expire(ALL, 1).unwrap(), 1);
+    let fresh = Engine::new(Head::new(1, 4));
+    let image = common::image(&[(1, &[(1, 1.0)])]);
+    let mut file = store.wal();
+    let mut wal = WalAppender::open(&mut file).unwrap();
+    let sample = Sample {
+        t_ns: 1,
+        value: 1.0,
+    };
+    fresh.append(&mut wal, SeriesId(1), sample).unwrap();
+
+    let refused = fresh.seal_file(&store.0.join("a.seg"), image);
+
+    assert!(
+        matches!(refused, Err(EngineError::Seal(SealError::Collision))),
+        "{refused:?}"
+    );
 }
