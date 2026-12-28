@@ -223,3 +223,33 @@ fn the_preview_ends_while_segments_are_still_being_removed() {
 fn the_preview_ends_while_segments_are_removed_quickly() {
     preview_ends_during_removals("quick-expiry", Duration::from_millis(5));
 }
+
+#[test]
+fn a_retired_segment_is_not_counted_by_the_preview() {
+    let dir = store("retired");
+    let header = WalHeader {
+        flags: 0,
+        created_ns: 0,
+    };
+    fs::write(dir.join("ingest.wal"), header.encode()).unwrap();
+    let file = fs::File::options()
+        .read(true)
+        .append(true)
+        .open(dir.join("ingest.wal"));
+    let mut wal = LockedWal::lock(file.unwrap()).unwrap();
+    let sealed = ["a.seg", "b.seg"]
+        .map(|name| (dir.join(name), fs::read(dir.join(name)).unwrap()))
+        .into();
+    let engine = Engine::recover(Head::default(), sealed, &mut wal).unwrap();
+    let policy = RetentionPolicy {
+        max_age_ns: Some(5),
+        max_bytes: None,
+    };
+    assert_eq!(engine.expire(policy, 10).unwrap(), 1);
+
+    let shown = preview(&dir, "--max-age", "5");
+
+    let retained = image(10).len();
+    assert_eq!(shown, format!("total retained_bytes={retained}\n"));
+    fs::remove_dir_all(dir).unwrap();
+}
