@@ -5,8 +5,7 @@
 
 use blackbox_wal::crc32c;
 use std::{
-    fs,
-    io::{self, Write},
+    fs, io,
     path::{Path, PathBuf},
 };
 
@@ -59,16 +58,7 @@ fn encode(output: &[u8], entries: &[Replaced]) -> io::Result<Vec<u8>> {
 /// Durably write the list of `segment` before the `output` image is published.
 pub(crate) fn write(segment: &Path, output: &[u8], entries: &[Replaced]) -> io::Result<()> {
     let bytes = encode(output, entries)?;
-    let destination = list_path(segment);
-    let mut staging = destination.clone().into_os_string();
-    staging.push(".tmp");
-    crate::retire::unlink_file(Path::new(&staging))?;
-    let mut file = fs::File::create_new(&staging)?;
-    file.write_all(&bytes)?;
-    file.sync_all()?;
-    fs::rename(&staging, &destination)?;
-    let parent = destination.parent().ok_or(io::ErrorKind::InvalidInput)?;
-    fs::File::open(parent)?.sync_all()
+    crate::retire::write_durably(&list_path(segment), &bytes)
 }
 
 // A file name over 255 bytes cannot belong to any list. A path that is too long
