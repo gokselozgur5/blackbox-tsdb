@@ -192,7 +192,12 @@ impl super::Engine {
         crate::retired::claim(destination, &output.image)
             .map_err(|error| Error::Storage(SealError::Inspect(error)))?;
         replaced_images(&current, &selected)
-            .and_then(|entries| crate::replaces::write(destination, &output.image, &entries))
+            .and_then(|mut entries| {
+                // An earlier output of the same name and image may be listed.
+                let own = crate::replaces::Replaced::new(destination, &output.image);
+                entries.retain(|entry| *entry != own);
+                crate::replaces::write(destination, &output.image, &entries)
+            })
             .map_err(|error| Error::Storage(SealError::Write(error)))?;
         seal(storage, &output.image, || ()).map_err(Error::Storage)?;
         let mut pending = self.writer.lock().map_err(|_| Error::Poisoned)?;
