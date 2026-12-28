@@ -88,3 +88,13 @@ pub(crate) fn remove_orphan(segment: &Path) -> io::Result<()> {
         Err(error) => Err(error),
     }
 }
+
+/// Prepare `destination` for a publication of `image`.
+///
+/// Returns false if the file is there and marked as retired for this image. A
+/// marker whose file is gone is removed, so that it cannot hide the new file.
+pub(crate) fn claim(destination: &Path, image: &[u8]) -> io::Result<bool> {
+    remove_orphan(destination)?;
+    let marked = fs::symlink_metadata(destination).is_ok() && is_retired(destination, image)?;
+    Ok(!marked)
+}

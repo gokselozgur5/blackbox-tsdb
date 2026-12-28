@@ -188,6 +188,9 @@ impl super::Engine {
         });
         drop(pending);
         let destination = output.path.as_deref().unwrap();
+        // The path is absent, so only a left-over marker can be there.
+        crate::retired::claim(destination, &output.image)
+            .map_err(|error| Error::Storage(SealError::Inspect(error)))?;
         replaced_images(&current, &selected)
             .and_then(|entries| crate::replaces::write(destination, &output.image, &entries))
             .map_err(|error| Error::Storage(SealError::Write(error)))?;

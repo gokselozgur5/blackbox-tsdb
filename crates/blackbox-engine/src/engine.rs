@@ -577,6 +577,14 @@ impl Engine {
         {
             return Err(EngineError::HeadMismatch);
         }
+        let claimed = destination.map(|path| crate::retired::claim(path, &image));
+        if !claimed
+            .transpose()
+            .map_err(inspect_destination)?
+            .unwrap_or(true)
+        {
+            return Err(EngineError::Seal(SealError::Collision));
+        }
         let _pending = state
             .head
             .reserve_image(image.capacity())
