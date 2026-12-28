@@ -1,6 +1,8 @@
-use blackbox_engine::{engine::Engine, head::Head, retention::RetentionPolicy};
+use blackbox_engine::{
+    compaction::plan_compaction, engine::Engine, head::Head, retention::RetentionPolicy,
+};
 use blackbox_segment::{blocks, directory::DirectoryEntry};
-use blackbox_wal::{crc32c, LockedWal, WalHeader};
+use blackbox_wal::{crc32c, LockedWal, Sample, SeriesId, WalAppender, WalHeader};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -187,6 +189,42 @@ fn a_segment_that_disappears_is_listed_again() {
         done.store(true, Ordering::Relaxed);
         runs.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
     });
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_preview_leaves_out_compaction_inputs_that_are_still_on_disk() {
+    let dir = std::env::temp_dir().join(format!("blackbox-plan-inputs-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let header = WalHeader {
+        flags: 0,
+        created_ns: 0,
+    };
+    fs::write(dir.join("ingest.wal"), header.encode()).unwrap();
+    let mut options = fs::File::options();
+    let file = options.read(true).write(true).open(dir.join("ingest.wal"));
+    let mut file = LockedWal::lock(file.unwrap()).unwrap();
+    let mut wal = WalAppender::open(&mut file).unwrap();
+    let engine = Engine::new(Head::new(2, 8));
+    for (name, level, value) in [("z.seg", 0, 1.0), ("a.seg", 1, 4.0)] {
+        let sample = Sample { t_ns: 2, value };
+        engine.append(&mut wal, SeriesId(1), sample).unwrap();
+        engine
+            .seal_file_at_level(&dir.join(name), image_of(2, &[value]), level)
+            .unwrap();
+    }
+    // The snapshot keeps the inputs on disk.
+    let pinned = engine.snapshot().unwrap();
+    let inventory = pinned.levels().unwrap();
+    let plan = plan_compaction(&inventory, 0, u64::MAX).unwrap().unwrap();
+    let merged = image_of(2, &[1.0, 4.0]);
+    engine
+        .compact_file(&pinned, &plan, &dir.join("c.seg"), merged.clone())
+        .unwrap();
+    assert!(dir.join("a.seg").exists() && dir.join("z.seg").exists());
+    assert_eq!(merged.len(), 120);
+    let shown = preview(&dir, "--max-bytes", "120");
+    assert_eq!(shown, "total retained_bytes=120\n");
     fs::remove_dir_all(dir).unwrap();
 }
 
