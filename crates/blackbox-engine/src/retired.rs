@@ -34,7 +34,10 @@ pub fn is_retired(segment: &Path, image: &[u8]) -> io::Result<bool> {
     let bytes = match fs::read(&marker) {
         Ok(bytes) => bytes,
         Err(error) if is_absent(&marker, &error) => return Ok(false),
-        Err(error) => return Err(error),
+        Err(error) => {
+            let message = format!("{}: {error}", marker.display());
+            return Err(io::Error::new(error.kind(), message));
+        }
     };
     let sound = bytes.len() == 20
         && bytes.starts_with(MAGIC)
