@@ -20,8 +20,8 @@ use blackbox_wal::{
     WAL_HEADER_LEN,
 };
 
-/// The path, the image and the file identity of one segment.
-type Segment = (PathBuf, Vec<u8>, Identity);
+/// The path, the image, the file identity and the replaced images of one segment.
+type Segment = (PathBuf, Vec<u8>, Identity, Vec<Replaced>);
 
 /// What tells apart two files that had the same name.
 #[derive(PartialEq)]
@@ -125,10 +125,10 @@ fn load_head(
     let paths: Vec<PathBuf> = segments.iter().map(|(path, ..)| path.clone()).collect();
     let images: Vec<Vec<u8>> = segments
         .iter_mut()
-        .map(|(_, image, _)| std::mem::take(image))
+        .map(|(_, image, ..)| std::mem::take(image))
         .collect();
     let samples = unsealed_records(bytes, &paths, &images);
-    for ((_, image, _), taken) in segments.iter_mut().zip(images) {
+    for ((_, image, ..), taken) in segments.iter_mut().zip(images) {
         *image = taken;
     }
     samples.map_err(|error| head_error(bytes, error))
@@ -222,6 +222,7 @@ pub(crate) fn holds_all(first: &[(PathBuf, Identity)], second: &[(PathBuf, Ident
 /// entry of the one before it, which for the first pass is `listed`. New names
 /// alone cause no new round. A segment that is published, merged and removed
 /// between or during two listings is in neither of them and is not detected.
+/// The replaces list of an image is read with the image and kept with it.
 fn load_segments(
     dir: &Path,
     mut known: Vec<Segment>,
@@ -243,7 +244,14 @@ fn load_segments(
             }
             match read_segment(path) {
                 Ok((image, found)) if found == *identity => {
-                    fresh.push((path.clone(), image, found));
+                    let replaced = replaces::read(path, &image).map_err(RangeError::Io)?;
+                    // A list is removed only after its output, so an output that is
+                    // still in place here proves that its list was seen.
+                    if !still_in_place(path, identity)? {
+                        changed = true;
+                        break;
+                    }
+                    fresh.push((path.clone(), image, found, replaced));
                 }
                 // Another file now has the name, so the listing is out of date.
                 Ok(_) => {
@@ -261,46 +269,34 @@ fn load_segments(
         known.sort_by(|a, b| a.0.cmp(&b.0));
         if !changed {
             known.retain(|(path, ..)| listed.binary_search_by(|(name, _)| name.cmp(path)).is_ok());
-            drop_replaced(&mut known)?;
-            // A list is removed only after its output, so an output that is
-            // still in place here proves that its list was seen.
-            if still_in_place(&known)? {
-                return Ok(known);
-            }
+            drop_replaced(&mut known);
+            return Ok(known);
         }
     }
 }
 
-/// Returns true if every path still names the file that its image was read from.
-fn still_in_place(segments: &[Segment]) -> Result<bool, RangeError> {
-    for (path, _, identity) in segments {
-        match fs::metadata(path) {
-            Ok(now) if Identity::of(&now) == *identity => {}
-            Ok(_) => return Ok(false),
-            Err(error) if is_gone(path, &error) => return Ok(false),
-            Err(error) => return Err(RangeError::Io(error)),
-        }
+/// Returns true if `path` still names the file with this identity.
+fn still_in_place(path: &Path, identity: &Identity) -> Result<bool, RangeError> {
+    match fs::metadata(path) {
+        Ok(now) => Ok(Identity::of(&now) == *identity),
+        Err(error) if is_gone(path, &error) => Ok(false),
+        Err(error) => Err(RangeError::Io(error)),
     }
-    Ok(true)
 }
 
 /// Drops the images that a compaction output among `segments` stands for.
-fn drop_replaced(segments: &mut Vec<Segment>) -> Result<(), RangeError> {
-    let mut replaced = Vec::new();
-    for (path, image, _) in segments.iter() {
-        replaced.extend(replaces::read(path, image).map_err(RangeError::Io)?);
-    }
+fn drop_replaced(segments: &mut Vec<Segment>) {
+    let replaced: Vec<Replaced> = segments.iter().flat_map(|s| s.3.clone()).collect();
     if !replaced.is_empty() {
-        segments.retain(|(path, image, _)| !replaced.contains(&Replaced::new(path, image)));
+        segments.retain(|(path, image, ..)| !replaced.contains(&Replaced::new(path, image)));
     }
-    Ok(())
 }
 
 /// Drops the images that retention retired. Their files still count for the
 /// seal marks of the log, so call this after the log was matched with them.
 fn drop_retired(segments: &mut Vec<Segment>) -> Result<(), RangeError> {
     let mut failure = None;
-    segments.retain(|(path, image, _)| match retired::is_retired(path, image) {
+    segments.retain(|(path, image, ..)| match retired::is_retired(path, image) {
         Ok(retired) => !retired,
         Err(error) => {
             failure.get_or_insert(error);
@@ -381,7 +377,7 @@ fn earlier_store(
         offset += consumed;
     }
     let mut dropped = Vec::new();
-    for (path, image, _) in segments {
+    for (path, image, ..) in segments {
         let (after, named) = marks.get(path.file_name()?.to_str()?)?;
         let same = named.iter().any(|mark| mark.names_image(image));
         same.then_some(())?;
@@ -466,7 +462,7 @@ fn channel_cursors(
     end_ns: i64,
 ) -> Result<Vec<Vec<BlockSample>>, RangeError> {
     let mut cursors = Vec::new();
-    for (_, image, _) in segments {
+    for (_, image, ..) in segments {
         let view = IndexedSegmentView::open(image).map_err(RangeError::InvalidSegment)?;
         let scan = view
             .scan_series(BlockSeries(series.0), start_ns, end_ns)
@@ -654,6 +650,7 @@ mod tests {
                 name.into(),
                 b"ok".to_vec(),
                 listing(&[(name, 2)]).remove(0).1,
+                Vec::new(),
             )
         };
         let push =
