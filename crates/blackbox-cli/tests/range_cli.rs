@@ -649,3 +649,48 @@ fn a_read_leaves_out_retired_segments_and_what_they_replaced() {
     assert!(at("a.seg").exists() && at("d.seg").exists());
     assert_eq!(rows(), row(1, 3, 1.0));
 }
+
+#[cfg(unix)]
+#[test]
+fn a_read_returns_each_sample_once_when_an_output_is_removed() {
+    use blackbox_engine::compaction::plan_compaction;
+    let fixture = Fixture::create();
+    let at = |name: &str| fixture.0.join(name);
+    let engine = Engine::new(Head::new(2, 8));
+    write_wal(&at("ingest.wal"), &[]);
+    let mut file = lock_wal(&fixture.0);
+    let mut wal = WalAppender::open(&mut file).unwrap();
+    for (name, level, value) in [("z.seg", 0, 1.0), ("a.seg", 1, 4.0)] {
+        let input = (SeriesId(1), sample(2, value));
+        engine.append(&mut wal, input.0, input.1).unwrap();
+        let image = segment_image(&[input]);
+        engine.seal_file_at_level(&at(name), image, level).unwrap();
+    }
+    drop(wal);
+    drop(file);
+    fs::remove_file(at("ingest.wal")).unwrap();
+    // The held snapshot keeps the inputs on disk after the compaction.
+    let pinned = engine.snapshot().unwrap();
+    let inventory = pinned.levels().unwrap();
+    let plan = plan_compaction(&inventory, 0, u64::MAX).unwrap().unwrap();
+    let both = segment_image(&[(SeriesId(1), sample(2, 1.0)), (SeriesId(1), sample(2, 4.0))]);
+    engine
+        .compact_file(&pinned, &plan, &at("c.seg"), both)
+        .unwrap();
+    let made = Command::new("mkfifo").arg(at("y.seg")).status().unwrap();
+    assert!(made.success());
+    let dir = fixture.0.clone();
+    let read = std::thread::spawn(move || run_range(&dir, "0", "9", &["1"]));
+    // This open returns once the reader has read c.seg and opened y.seg.
+    let mut options = fs::OpenOptions::new();
+    let mut pipe = options.write(true).open(at("y.seg")).unwrap();
+    fs::remove_file(at("c.seg")).unwrap();
+    fs::remove_file(at("c.seg.replaces")).unwrap();
+    let image = segment_image(&[(SeriesId(1), sample(100, 1.0))]);
+    std::io::Write::write_all(&mut pipe, &image).unwrap();
+    drop(pipe);
+    let output = read.join().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    assert_eq!(output.stdout.len(), 40);
+}
