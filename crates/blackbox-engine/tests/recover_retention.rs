@@ -1,12 +1,21 @@
-use blackbox_engine::{engine::Engine, head::Head, retention::RetentionPolicy};
+use blackbox_engine::{
+    compaction::plan_compaction, engine::Engine, head::Head, retention::RetentionPolicy,
+};
 use blackbox_wal::{LockedWal, Sample, SeriesId, WalAppender, WalHeader};
-use std::fs;
+use std::{fs, path::PathBuf};
 
 mod common;
 
 /// Builds a segment holding one sample of series 1.
 fn image(t_ns: i64) -> Vec<u8> {
     common::image(&[(1, &[(t_ns, 1.0)])])
+}
+
+/// An empty directory for one test.
+fn scratch(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("blackbox-recover-{tag}-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    dir
 }
 
 #[test]
@@ -56,4 +65,49 @@ fn a_recovered_segment_expires_with_its_file() {
     assert!(!old.exists());
     assert!(kept.exists());
     fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn recover_leaves_out_the_inputs_that_an_output_lists() {
+    let dir = scratch("listed");
+    let header = WalHeader {
+        flags: 0,
+        created_ns: 0,
+    };
+    let open = |name: &str| {
+        let path = dir.join(name);
+        fs::write(&path, header.encode()).unwrap();
+        let file = fs::OpenOptions::new().read(true).write(true).open(path);
+        LockedWal::lock(file.unwrap()).unwrap()
+    };
+    let [z, a, c] = ["z.seg", "a.seg", "c.seg"].map(|name| dir.join(name));
+    let engine = Engine::new(Head::new(1, 4));
+    let mut log = open("first.wal");
+    let mut wal = WalAppender::open(&mut log).unwrap();
+    let sample = Sample {
+        t_ns: 2,
+        value: 1.0,
+    };
+    for (level, path) in [&z, &a].into_iter().enumerate() {
+        engine.append(&mut wal, SeriesId(1), sample).unwrap();
+        engine
+            .seal_file_at_level(path, image(2), level as u32)
+            .unwrap();
+    }
+    // The pinned snapshot keeps the inputs on disk.
+    let pinned = engine.snapshot().unwrap();
+    let inventory = pinned.levels().unwrap();
+    let plan = plan_compaction(&inventory, 0, u64::MAX).unwrap().unwrap();
+    let output = common::image(&[(1, &[(2, 1.0), (2, 1.0)])]);
+    engine.compact_file(&pinned, &plan, &c, output).unwrap();
+    drop((engine, pinned));
+
+    let read = |path: &PathBuf| (path.clone(), fs::read(path).unwrap());
+    let sealed = vec![read(&z), read(&a), read(&c)];
+    let engine = Engine::recover(Head::new(1, 4), sealed, &mut open("second.wal")).unwrap();
+    let snapshot = engine.snapshot().unwrap();
+    assert_eq!(snapshot.scan(SeriesId(1), 0, 9).unwrap(), [sample, sample]);
+    engine.retry_retired().unwrap();
+    assert!(!z.exists() && !a.exists() && c.exists());
+    fs::remove_dir_all(dir).unwrap();
 }
