@@ -28,6 +28,11 @@ pub enum RestoreError {
         path: std::path::PathBuf,
         kind: std::io::ErrorKind,
     },
+    /// The replaces list of a supplied file could not be read.
+    Replaces {
+        path: std::path::PathBuf,
+        kind: std::io::ErrorKind,
+    },
 }
 
 /// Bounded per-series buffers for samples acknowledged during ingestion.
