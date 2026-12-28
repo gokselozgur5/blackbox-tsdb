@@ -262,9 +262,26 @@ fn load_segments(
         if !changed {
             known.retain(|(path, ..)| listed.binary_search_by(|(name, _)| name.cmp(path)).is_ok());
             drop_replaced(&mut known)?;
-            return Ok(known);
+            // A list is removed only after its output, so an output that is
+            // still in place here proves that its list was seen.
+            if still_in_place(&known)? {
+                return Ok(known);
+            }
         }
     }
+}
+
+/// Returns true if every path still names the file that its image was read from.
+fn still_in_place(segments: &[Segment]) -> Result<bool, RangeError> {
+    for (path, _, identity) in segments {
+        match fs::metadata(path) {
+            Ok(now) if Identity::of(&now) == *identity => {}
+            Ok(_) => return Ok(false),
+            Err(error) if is_gone(path, &error) => return Ok(false),
+            Err(error) => return Err(RangeError::Io(error)),
+        }
+    }
+    Ok(true)
 }
 
 /// Drops the images that a compaction output among `segments` stands for.
