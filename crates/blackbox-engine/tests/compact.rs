@@ -46,6 +46,12 @@ const SECOND: &[(i64, f64)] = &[(2, 4.0)];
 
 impl Fixture {
     fn append(&self, engine: &Engine, values: &[(i64, f64)]) {
+        for &(t_ns, value) in values {
+            self.append_series(engine, SERIES, Sample { t_ns, value });
+        }
+    }
+
+    fn append_series(&self, engine: &Engine, series: SeriesId, sample: Sample) {
         let path = self.0.join("head.wal");
         if !path.exists() {
             fs::write(
@@ -65,11 +71,7 @@ impl Fixture {
             .unwrap();
         let mut backend = LockedWal::lock(file).unwrap();
         let mut wal = WalAppender::open(&mut backend).unwrap();
-        for &(t_ns, value) in values {
-            engine
-                .append(&mut wal, SERIES, Sample { t_ns, value })
-                .unwrap();
-        }
+        engine.append(&mut wal, series, sample).unwrap();
     }
 
     fn seal(&self, engine: &Engine, name: &str, level: u32, samples: &[(i64, f64)]) {
@@ -339,4 +341,51 @@ fn a_later_output_lists_earlier_inputs_and_the_list_goes_with_its_output() {
     assert!(!first.exists() && !list_path(&first).exists());
     assert!(fixture.0.join("z.seg").exists() && list_path(&second).exists());
     drop(oldest);
+}
+
+#[test]
+fn a_reused_output_name_does_not_list_itself() {
+    let fixture = Fixture::new();
+    let engine = Engine::new(Default::default());
+    let kept: &[(i64, f64)] = &[(5, 1.0)];
+    let gone: &[(i64, f64)] = &[(1, 2.0), (9, 3.0)];
+    fixture.seal(&engine, "h.seg", 3, kept);
+    // One series per input: a series takes its timestamps only in order.
+    let other = |series| common::image(&[(series, gone)]);
+    for (series, level) in [(4, 2), (5, 4), (6, 5)] {
+        for &(t_ns, value) in gone {
+            let sample = Sample { t_ns, value };
+            fixture.append_series(&engine, SeriesId(series), sample);
+        }
+        let path = fixture.0.join(format!("x{series}.seg"));
+        engine
+            .seal_file_at_level(&path, other(series), level)
+            .unwrap();
+    }
+    engine.delete_range(1, 1).unwrap();
+    engine.delete_range(9, 9).unwrap();
+
+    let same = image(&[kept]);
+    for (source, name) in [(2, "c.seg"), (3, "d.seg"), (4, "c.seg")] {
+        let snapshot = engine.snapshot().unwrap();
+        let inventory = snapshot.levels().unwrap();
+        let plan = plan_compaction(&inventory, source, u64::MAX);
+        let output = fixture.0.join(name);
+        engine
+            .compact_file(&snapshot, &plan.unwrap().unwrap(), &output, same.clone())
+            .unwrap();
+        drop(snapshot);
+        engine.retry_retired().unwrap();
+    }
+
+    let output = fixture.0.join("c.seg");
+    let listed = read(&output, &same).unwrap();
+    assert!(!listed.contains(&Replaced::new(&output, &same)));
+    let listed_as = |name: &str, image: &[u8]| Replaced::new(&fixture.0.join(name), image);
+    for series in [4, 5, 6] {
+        let name = format!("x{series}.seg");
+        assert!(listed.contains(&listed_as(&name, &other(series))), "{name}");
+    }
+    assert!(listed.contains(&listed_as("h.seg", &same)));
+    assert!(listed.contains(&listed_as("d.seg", &same)));
 }
