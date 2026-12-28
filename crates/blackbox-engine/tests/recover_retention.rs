@@ -174,3 +174,58 @@ fn recover_refuses_a_damaged_replaces_list() {
     assert_eq!(refused, Some(expected));
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn recover_keeps_the_later_of_two_outputs_that_name_each_other() {
+    let dir = scratch("cycle");
+    let header = WalHeader {
+        flags: 0,
+        created_ns: 0,
+    };
+    let open = |name: &str| {
+        let path = dir.join(name);
+        fs::write(&path, header.encode()).unwrap();
+        let file = fs::OpenOptions::new().read(true).write(true).open(path);
+        LockedWal::lock(file.unwrap()).unwrap()
+    };
+    let engine = Engine::new(Head::default());
+    let mut log = open("first.wal");
+    let mut wal = WalAppender::open(&mut log).unwrap();
+    let (kept, gone) = ([(5, 1.0)].as_slice(), [(1, 2.0), (9, 3.0)].as_slice());
+    // One series per input: a series takes its timestamps only in order.
+    for (series, level, samples) in [(3, 3, kept), (4, 2, gone), (5, 4, gone), (6, 5, gone)] {
+        for &(t_ns, value) in samples {
+            let sample = Sample { t_ns, value };
+            engine.append(&mut wal, SeriesId(series), sample).unwrap();
+        }
+        let path = dir.join(format!("x{series}.seg"));
+        let image = common::image(&[(series, samples)]);
+        engine.seal_file_at_level(&path, image, level).unwrap();
+    }
+    engine.delete_range(1, 1).unwrap();
+    engine.delete_range(9, 9).unwrap();
+    let same = common::image(&[(3, kept)]);
+    // The second c.seg has the name and the image that the list of d.seg names.
+    for (source, name) in [(2, "c.seg"), (3, "d.seg"), (4, "c.seg")] {
+        engine.retry_retired().unwrap();
+        let basis = engine.snapshot().unwrap();
+        let inventory = basis.levels().unwrap();
+        let plan = plan_compaction(&inventory, source, u64::MAX);
+        let (plan, output) = (plan.unwrap().unwrap(), dir.join(name));
+        engine
+            .compact_file(&basis, &plan, &output, same.clone())
+            .unwrap();
+    }
+    drop(engine);
+
+    let [c, d, x] = ["c.seg", "d.seg", "x6.seg"].map(|name| dir.join(name));
+    let file = |path: &PathBuf| (path.clone(), fs::read(path).unwrap());
+    let sealed = vec![file(&c), file(&d), file(&x)];
+    let engine = Engine::recover(Head::default(), sealed, &mut open("second.wal")).unwrap();
+    let snapshot = engine.snapshot().unwrap();
+    assert_eq!(snapshot.scan(SeriesId(3), 0, 9).unwrap().len(), 1);
+    assert_eq!(snapshot.scan(SeriesId(6), 0, 9).unwrap(), []);
+    engine.retry_retired().unwrap();
+    assert!(c.exists() && !d.exists() && !x.exists());
+    fs::remove_dir_all(dir).unwrap();
+}
