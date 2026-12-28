@@ -53,8 +53,11 @@ pub(crate) fn retry(
         } else {
             unlink(&segment.path)
         };
-        // The list of a compaction output goes only after the output itself.
-        match result.and_then(|()| crate::replaces::remove_orphan(&segment.path)) {
+        // The list and the marker go only after the file itself.
+        let result = result
+            .and_then(|()| crate::replaces::remove_orphan(&segment.path))
+            .and_then(|()| crate::retired::remove_orphan(&segment.path));
+        match result {
             Ok(()) => false,
             Err(source) => {
                 segment.unlinked |= std::fs::symlink_metadata(&segment.path)

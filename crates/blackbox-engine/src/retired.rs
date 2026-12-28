@@ -73,3 +73,18 @@ pub(crate) fn mark_all(segment: &Path, image: &[u8], written: &mut Vec<PathBuf>)
     }
     Ok(())
 }
+
+/// Remove the marker of `segment`, but only once the segment itself is gone.
+pub(crate) fn remove_orphan(segment: &Path) -> io::Result<()> {
+    let marker = marker_path(segment);
+    if fs::symlink_metadata(&marker).is_err() {
+        return Ok(());
+    }
+    match fs::symlink_metadata(segment) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            crate::retire::unlink_file(&marker)
+        }
+        Ok(_) => Ok(()),
+        Err(error) => Err(error),
+    }
+}
