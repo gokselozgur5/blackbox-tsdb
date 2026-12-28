@@ -405,9 +405,12 @@ impl Engine {
     /// If the sync of the committed mark fails, the next checkpointed seal of
     /// this engine first writes the aborted form of that mark, so that the
     /// first file is refused too when a failed append repeated one of its
-    /// samples. A crash between that mark and the next begin mark makes
-    /// recovery refuse the file although no other segment holds its samples;
-    /// they are in the log.
+    /// samples. From that mark on, recovery can refuse the file although no
+    /// other segment holds its samples; they are in the log. This lasts until
+    /// the begin mark of a retry under the same name, or until a retry under
+    /// another name publishes its file. A failed write or sync of a mark
+    /// counts like a crash. To continue, remove the file that the error names
+    /// and recover again.
     ///
     /// Marks store the file name without its directory. Do not reuse a file
     /// name in another directory for the same log, not even after retention
