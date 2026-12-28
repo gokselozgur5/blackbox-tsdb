@@ -3,6 +3,7 @@ mod common;
 use blackbox_engine::{
     compaction::{plan_compaction, PublishCompactionError},
     engine::Engine,
+    replaces::{list_path, read, Replaced},
     seal::{Destination, FileSeal, SealError, SealStorage},
 };
 use blackbox_segment::{blocks::SeriesId as BlockSeries, views::IndexedSegmentView};
@@ -282,4 +283,26 @@ fn accepts_an_interleaved_identical_sample_when_replay_is_preserved() {
     assert_eq!(inventory.len(), 2);
     assert_eq!(inventory[0].level, 1);
     assert_eq!(inventory[1].level, 2);
+}
+
+#[test]
+fn a_list_without_its_output_replaces_nothing() {
+    let fixture = Fixture::new();
+    let engine = fixture.overlapping();
+    let pinned = engine.snapshot().unwrap();
+    let inventory = pinned.levels().unwrap();
+    let plan = plan_compaction(&inventory, 0, u64::MAX).unwrap().unwrap();
+    let output = fixture.0.join("c.seg");
+    let mut storage = InterruptRename(FileSeal::new(output.clone()));
+    assert!(engine
+        .compact_with(&pinned, &plan, &mut storage, replacement())
+        .is_err());
+    assert!(list_path(&output).exists());
+    assert!(!output.exists());
+    assert_eq!(replay(&engine.snapshot().unwrap()), replay(&pinned));
+    // Another image under the output's name is not the output of that list.
+    assert_eq!(read(&output, &image(&[SECOND])).unwrap(), []);
+    let listed = read(&output, &replacement()).unwrap();
+    let z = Replaced::new(&fixture.0.join("z.seg"), &image(&[FIRST]));
+    assert!(listed.contains(&z) && listed.len() == 2);
 }
