@@ -382,8 +382,8 @@ impl Engine {
     /// the seal and not read back: that append was never acknowledged. Samples
     /// appended before a log rotation do not count for the new log. The check
     /// compares counts, so it can miss records of another writer when the head
-    /// holds more than the log still counts, as after a committed mark that
-    /// reached the log although its sync failed.
+    /// holds more than the log still counts, as after a restart that followed a
+    /// committed mark which reached the log although its sync failed.
     /// A rotated log needs its own `created_ns`: a log with the same value and
     /// at least the same length is taken for the old one. So is one that ends
     /// where the frame of a failed append began: after an append of 100 and a
@@ -401,6 +401,13 @@ impl Engine {
     /// bytes of UTF-8.
     /// Retry with the same destination. After a retry under another name,
     /// recovery refuses the first file if it was published.
+    ///
+    /// If the sync of the committed mark fails, the next checkpointed seal of
+    /// this engine first writes the aborted form of that mark, so that the
+    /// first file is refused too when a failed append repeated one of its
+    /// samples. A crash between that mark and the next begin mark makes
+    /// recovery refuse the file although no other segment holds its samples;
+    /// they are in the log.
     ///
     /// Marks store the file name without its directory. Do not reuse a file
     /// name in another directory for the same log, not even after retention
