@@ -71,12 +71,14 @@ pub(crate) fn write(segment: &Path, output: &[u8], entries: &[Replaced]) -> io::
     fs::File::open(parent)?.sync_all()
 }
 
-// A name that is too long for the filesystem cannot belong to any list.
-fn is_absent(error: &io::Error) -> bool {
-    matches!(
-        error.kind(),
-        io::ErrorKind::NotFound | io::ErrorKind::InvalidFilename
-    )
+// A file name over 255 bytes cannot belong to any list. A path that is too long
+// says nothing about the list, which can exist under a shorter path.
+fn is_absent(list: &Path, error: &io::Error) -> bool {
+    match error.kind() {
+        io::ErrorKind::NotFound => true,
+        io::ErrorKind::InvalidFilename => list.file_name().is_some_and(|name| name.len() > 255),
+        _ => false,
+    }
 }
 
 /// Remove the list of `segment`, but only once the segment itself is gone.
@@ -87,7 +89,7 @@ pub(crate) fn remove_orphan(segment: &Path) -> io::Result<()> {
             let list = list_path(segment);
             match fs::symlink_metadata(&list) {
                 Ok(_) => crate::retire::unlink_file(&list),
-                Err(error) if is_absent(&error) => Ok(()),
+                Err(error) if is_absent(&list, &error) => Ok(()),
                 Err(error) => Err(error),
             }
         }
@@ -101,9 +103,10 @@ pub(crate) fn remove_orphan(segment: &Path) -> io::Result<()> {
 /// A segment without a list, or with a list that was written for another
 /// output of the same name, replaces nothing.
 pub fn read(segment: &Path, output: &[u8]) -> io::Result<Vec<Replaced>> {
-    let bytes = match fs::read(list_path(segment)) {
+    let list = list_path(segment);
+    let bytes = match fs::read(&list) {
         Ok(bytes) => bytes,
-        Err(error) if is_absent(&error) => return Ok(Vec::new()),
+        Err(error) if is_absent(&list, &error) => return Ok(Vec::new()),
         Err(error) => return Err(error),
     };
     decode(&bytes, output).ok_or_else(|| {
