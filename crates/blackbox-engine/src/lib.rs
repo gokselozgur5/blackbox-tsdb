@@ -7,6 +7,7 @@ pub mod engine;
 pub mod expire;
 pub mod head;
 pub mod levels;
+pub mod replaces;
 mod reservations;
 pub mod retention;
 mod retire;
